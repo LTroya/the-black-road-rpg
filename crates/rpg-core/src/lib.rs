@@ -3,6 +3,7 @@ pub mod casting;
 pub mod classes;
 pub mod combat;
 pub mod crafting;
+pub mod economy;
 pub mod ids;
 pub mod items;
 pub mod monsters;
@@ -49,6 +50,7 @@ mod tests {
 
         assert_eq!(registry.classes.len(), 4);
         assert!(registry.recipes.contains_key(&RecipeId::from("forge_adamantium_greatsword")));
+        assert_eq!(registry.economy.respec, crate::economy::RespecPricing::default());
     }
 
     #[test]

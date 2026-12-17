@@ -1,0 +1,11 @@
+# Gold sinks. Prices are tuned here, never in code.
+
+# Resetting allocated stat points (DELETE /api/characters/{character}/stats).
+[respec]
+# New heroes may reshuffle freely while they learn their class.
+free_through_level = 5
+base_gold = 50
+gold_per_level = 12
+# Every paid respec makes the next one 25% pricier, up to 8 steps (3x).
+repeat_step_percent = 25
+max_repeat_steps = 8

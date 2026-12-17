@@ -17,6 +17,7 @@ pub struct CharacterSheet {
     #[serde(flatten)]
     pub character: Character,
     pub available_stat_points: u32,
+    pub respec_cost_gold: u64,
     pub xp_progress: XpProgress,
     pub derived_stats: Option<DerivedStats>,
 }
@@ -28,6 +29,7 @@ impl CharacterSheet {
 
         Self {
             available_stat_points,
+            respec_cost_gold: character.respec_cost(registry),
             xp_progress: XpProgress::new(character.level_u8(), character.xp.max(0) as u64),
             derived_stats,
             character,
@@ -131,7 +133,13 @@ pub async fn allocate_stats(
     .await
 }
 
-pub async fn respec_stats(character_id: Uuid, account_id: Uuid) -> laravel::Result<Character> {
+/// Refunds every allocated point for the gold price in `data/economy.toml` (a gold sink that
+/// grows with level and with each paid respec).
+pub async fn respec_stats(
+    character_id: Uuid,
+    account_id: Uuid,
+    registry: &GameRegistry,
+) -> laravel::Result<Character> {
     db::transaction(async |_| {
         let mut character = lock_owned_character(character_id, account_id).await?;
 
@@ -139,10 +147,23 @@ pub async fn respec_stats(character_id: Uuid, account_id: Uuid) -> laravel::Resu
             laravel::abort!(409, "Cannot respec stat points while in an active lobby.");
         }
 
+        let cost = match registry.economy.respec.validate(
+            character.level_u8(),
+            character.paid_respecs.max(0) as u32,
+            character.allocated_stats().total(),
+            character.gold.max(0) as u64,
+        ) {
+            Ok(cost) => cost,
+            Err(error) => laravel::abort!(409, error.to_string()),
+        };
+        let paid = i32::from(cost > 0);
+
         update!(character {
             alloc_strength: 0,
             alloc_agility: 0,
             alloc_intelligence: 0,
+            gold -= cost as i64,
+            paid_respecs += paid,
         })
         .await?;
 

@@ -59,6 +59,7 @@ pub struct Inventory {
     pub xp_progress: XpProgress,
     pub allocated: PrimaryStats,
     pub available_stat_points: u32,
+    pub respec_cost_gold: u64,
     pub capacity: Capacity,
     pub equipment: Vec<PaperDollSlot>,
     pub backpack: Vec<ItemView>,
@@ -114,6 +115,7 @@ pub async fn load(character: &Character, registry: &GameRegistry) -> laravel::Re
         xp_progress: XpProgress::new(character.level_u8(), character.xp.max(0) as u64),
         allocated: character.allocated_stats(),
         available_stat_points: character.available_stat_points(),
+        respec_cost_gold: character.respec_cost(registry),
         capacity: Capacity {
             backpack: BACKPACK_SLOTS,
             backpack_used: backpack.len(),

@@ -8,6 +8,7 @@ use thiserror::Error;
 use crate::abilities::{AbilityDef, StatusEffectDef};
 use crate::classes::ClassDef;
 use crate::crafting::RecipeDef;
+use crate::economy::EconomyConfig;
 use crate::ids::{
     AbilityId, ClassId, ItemTemplateId, MonsterId, QuestId, RecipeId, SetId, StatusId, ZoneId,
 };
@@ -99,6 +100,7 @@ pub struct GameRegistry {
     pub zones: HashMap<ZoneId, ZoneDef>,
     pub monsters: HashMap<MonsterId, MonsterDef>,
     pub quests: HashMap<QuestId, QuestDef>,
+    pub economy: EconomyConfig,
 }
 
 impl GameRegistry {
@@ -111,8 +113,12 @@ impl GameRegistry {
         let zones_file: ZonesFile = read_toml(&dir.join("zones.toml"))?;
         let monsters_file: MonstersFile = read_toml(&dir.join("monsters.toml"))?;
         let quests_file: QuestsFile = read_toml(&dir.join("quests.toml"))?;
+        let economy: EconomyConfig = read_toml(&dir.join("economy.toml"))?;
 
-        let mut registry = Self::default();
+        let mut registry = Self {
+            economy,
+            ..Self::default()
+        };
 
         for c in classes_file.classes {
             insert_unique(&mut registry.classes, c.id.clone(), c, "class")?;

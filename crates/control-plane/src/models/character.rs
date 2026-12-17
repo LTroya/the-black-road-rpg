@@ -31,6 +31,8 @@ pub struct Character {
     pub alloc_intelligence: i32,
     #[default]
     pub unlocked_waypoints: Json<Vec<String>>,
+    #[default]
+    pub paid_respecs: i32,
     pub active_lobby_id: Option<Uuid>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -54,6 +56,14 @@ impl Character {
 
     pub fn available_stat_points(&self) -> u32 {
         available_stat_points(self.level_u8(), self.allocated_stats())
+    }
+
+    /// Gold the next stat respec costs (`data/economy.toml`).
+    pub fn respec_cost(&self, registry: &GameRegistry) -> u64 {
+        registry
+            .economy
+            .respec
+            .cost(self.level_u8(), self.paid_respecs.max(0) as u32)
     }
 
     pub fn is_in_active_lobby(&self) -> bool {

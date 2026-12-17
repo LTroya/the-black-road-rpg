@@ -244,11 +244,27 @@ func _render_progression(parent: VBoxContainer, cid: String) -> void:
 			_act(func() -> Dictionary: return await api.allocate_stats(cid, 1 if key == "strength" else 0, 1 if key == "agility" else 0, 1 if key == "intelligence" else 0), "+1 %s." % key.capitalize()))
 		r.add_child(btn)
 	if spent > 0:
-		var reset := UiKit.button("Reset")
-		reset.tooltip_text = "Refund every allocated point"
-		reset.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.respec_stats(cid), "Stat points refunded."))
-		r.add_child(reset)
+		r.add_child(respec_button(int(_inventory.get("respec_cost_gold", 0)), int(_inventory.get("gold", 0)),
+			func() -> void: _act(func() -> Dictionary: return await api.respec_stats(cid), "Stat points refunded.")))
 	parent.add_child(r)
+
+
+## Free respecs reset at once; paid ones (a gold sink priced by the server) ask for a second
+## click and are disabled when the purse is short.
+static func respec_button(cost: int, gold: int, on_confirm: Callable) -> Button:
+	var reset := UiKit.button("Reset" if cost <= 0 else "Reset (%s)" % UiKit.gold_text(cost))
+	reset.tooltip_text = "Refund every allocated point" + ("" if cost <= 0 else " for %s. Each paid respec raises the next price." % UiKit.gold_text(cost))
+	reset.disabled = cost > gold
+	if reset.disabled:
+		reset.tooltip_text = "A respec costs %s; you have %s." % [UiKit.gold_text(cost), UiKit.gold_text(gold)]
+	var armed := [cost <= 0]
+	reset.pressed.connect(func() -> void:
+		if armed[0]:
+			on_confirm.call()
+			return
+		armed[0] = true
+		reset.text = "Pay %s?" % UiKit.gold_text(cost))
+	return reset
 
 
 func _render_bonuses(parent: VBoxContainer) -> void:

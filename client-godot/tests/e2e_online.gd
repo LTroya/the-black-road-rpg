@@ -87,6 +87,9 @@ func _run() -> void:
 	var turned_in := await host.turn_in_quest(hero.id, "q_the_black_road")
 	_check(turned_in.ok and int(turned_in.data.get("xp_granted", 0)) == 60, "Turning in pays the quest rewards (%s)" % turned_in.error)
 
+	var post_inv := await host.inventory(hero.id)
+	_check(post_inv.ok and post_inv.data.has("respec_cost_gold") and int(post_inv.data.respec_cost_gold) == 0, "Low-level heroes respec for free (cost %s)" % str(post_inv.data.get("respec_cost_gold", "?") if post_inv.ok else post_inv.error))
+
 	var learn := await host.learn_profession(hero.id, "blacksmith")
 	_check(learn.ok, "Host learns a profession (%s)" % learn.error)
 	var second := await host.learn_profession(hero.id, "armorsmith")
@@ -118,6 +121,8 @@ func _run() -> void:
 		_check(got, "Traded item now belongs to the guest")
 
 	_check((await host.close_lobby(lobby_id)).ok, "Host closes the lobby")
+	var no_points := await host.respec_stats(hero.id)
+	_check(not no_points.ok and no_points.status == 409 and no_points.error.contains("no allocated"), "A respec with nothing allocated is refused (%s)" % no_points.error)
 	var removal := await host.request(HTTPClient.METHOD_DELETE, "/characters/%s" % hero.id)
 	_check(removal.status == 204, "A hero with trade history can be deleted (%s)" % removal.error)
 	var buddy_removal := await guest.request(HTTPClient.METHOD_DELETE, "/characters/%s" % buddy.id)

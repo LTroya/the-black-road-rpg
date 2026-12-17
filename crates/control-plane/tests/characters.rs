@@ -288,3 +288,56 @@ async fn deleting_a_trader_keeps_its_ledger_history_but_open_commissions_block_i
 
     Ok(())
 }
+
+#[laravel::test]
+async fn respecs_past_the_free_levels_cost_rising_gold(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let character = Character::factory()
+        .for_(Character::account, &account)
+        .level(10)
+        .create()
+        .await?;
+    db::table("characters")
+        .filter(col("id").eq(character.id))
+        .update(values! { gold: 400_i64, alloc_strength: 6_i32 })
+        .await?;
+
+    app.get(format!("/api/characters/{}", character.id))
+        .acting_as(&account)
+        .await
+        .assert_json_path("respec_cost_gold", 170);
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_ok()
+        .assert_json_path("gold", 230)
+        .assert_json_path("alloc_strength", 0)
+        .assert_json_path("paid_respecs", 1)
+        .assert_json_path("respec_cost_gold", 212);
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409)
+        .assert_see("no allocated stat points");
+
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "agility": 4 }))
+        .await
+        .assert_ok();
+    db::table("characters")
+        .filter(col("id").eq(character.id))
+        .update(values! { gold: 100_i64 })
+        .await?;
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409)
+        .assert_see("costs 212 gold");
+    let unchanged = Character::find_or_fail(character.id).await?;
+    assert_eq!((unchanged.gold, unchanged.alloc_agility, unchanged.paid_respecs), (100, 4, 1));
+
+    Ok(())
+}

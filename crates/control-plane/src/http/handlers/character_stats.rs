@@ -40,7 +40,7 @@ pub async fn destroy(
 ) -> laravel::Result<Json<CharacterSheet>> {
     account.authorize(CharacterPolicy::update, &character).await?;
 
-    let updated = characters::respec_stats(character.id, account.id).await?;
+    let updated = characters::respec_stats(character.id, account.id, &registry).await?;
 
     Ok(Json(CharacterSheet::from_character(updated, &registry)))
 }

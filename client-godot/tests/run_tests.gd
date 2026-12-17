@@ -652,6 +652,19 @@ func _test_character_window_paper_doll() -> void:
 	_assert(not _button_texts(blocked_row).has("Craft") and _label_text(blocked_row).contains("required profession"), "Blocked Work Orders explain why instead of offering Craft")
 	ready_row.free()
 	blocked_row.free()
+	var confirmed := [0]
+	var paid := CharacterWindow.respec_button(212, 500, func() -> void: confirmed[0] += 1)
+	paid.pressed.emit()
+	_assert(confirmed[0] == 0 and paid.text.begins_with("Pay"), "A paid respec asks for a second click (%s)" % paid.text)
+	paid.pressed.emit()
+	_assert(confirmed[0] == 1, "The second click pays for the respec")
+	var free := CharacterWindow.respec_button(0, 0, func() -> void: confirmed[0] += 1)
+	free.pressed.emit()
+	_assert(confirmed[0] == 2 and free.text == "Reset", "Free respecs reset at once")
+	var broke := CharacterWindow.respec_button(212, 100, func() -> void: pass)
+	_assert(broke.disabled, "Respec is disabled when the hero cannot afford it")
+	for b in [paid, free, broke]:
+		b.free()
 	win.free()
 	api.free()
 
