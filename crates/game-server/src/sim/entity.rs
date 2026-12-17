@@ -8,9 +8,10 @@ use rpg_core::protocol::{
     AbilityCooldownSnapshot, AbilitySlotInfo, CastTarget, CastingSnapshot, EntityDescriptor,
     EntityKind, EntitySnapshot, Vec2,
 };
+use rpg_core::progression::{apply_xp, max_total_xp, total_xp_for_level, XpProgress};
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{
-    compute_derived_stats, DerivedStats, ModifierOp, PrimaryStats, StatKind, StatModifier,
+    available_stat_points, compute_derived_stats, DerivedStats, ModifierOp, PrimaryStats, StatKind, StatModifier,
     MAX_CHARACTER_LEVEL,
 };
 
@@ -24,8 +25,13 @@ pub enum EntityArchetype {
         class_id: ClassId,
         visual_rig_id: String,
         level: u8,
+        /// Total experience (live level-ups; Layer 1 persists the gains via checkpoints).
+        xp: u64,
         resource_type: ResourceType,
         auto_attack_resource: AutoAttackResourceGain,
+        /// Persisted build, kept so a level-up can rebuild the stat profile.
+        allocated: PrimaryStats,
+        gear: Vec<StatModifier>,
     },
     TrainingDummy {
         idle_since_damaged_secs: f32,
@@ -202,8 +208,11 @@ impl SimEntity {
                 class_id: class_def.id.clone(),
                 visual_rig_id: class_def.visual_rig_id.clone(),
                 level: clamped_level,
+                xp: total_xp_for_level(clamped_level),
                 resource_type: class_def.resource_type,
                 auto_attack_resource: class_def.auto_attack_resource,
+                allocated: PrimaryStats::default(),
+                gear: Vec::new(),
             },
             pos,
             facing_radians: 0.0,
@@ -362,12 +371,84 @@ impl SimEntity {
         base.agility += allocated.agility;
         base.intelligence += allocated.intelligence;
         self.stat_profile.modifiers.extend_from_slice(gear);
+        if let EntityArchetype::Player {
+            allocated: kept,
+            gear: kept_gear,
+            ..
+        } = &mut self.archetype
+        {
+            *kept = allocated;
+            *kept_gear = gear.to_vec();
+        }
         let full_resource = self.resource >= self.stats.max_resource;
         self.refresh_stats(registry);
         self.hp = self.stats.max_hp;
         if full_resource {
             self.resource = self.stats.max_resource;
         }
+    }
+
+    /// Sets a player's total experience (at least the start of its level).
+    pub fn set_total_xp(&mut self, total: u64) {
+        if let EntityArchetype::Player { level, xp, .. } = &mut self.archetype {
+            *xp = total.max(total_xp_for_level(*level)).min(max_total_xp());
+        }
+    }
+
+    pub fn xp_progress(&self) -> Option<XpProgress> {
+        match &self.archetype {
+            EntityArchetype::Player { level, xp, .. } => Some(XpProgress::new(*level, *xp)),
+            _ => None,
+        }
+    }
+
+    /// Unspent stat points (allocated between runs from the Hero window).
+    pub fn unspent_stat_points(&self) -> u32 {
+        match &self.archetype {
+            EntityArchetype::Player {
+                level, allocated, ..
+            } => available_stat_points(*level, *allocated),
+            _ => 0,
+        }
+    }
+
+    /// Credits experience; on a level-up the stat profile is rebuilt for the new level (milestone
+    /// passives included) and HP / resource are refilled. Returns the levels gained.
+    pub fn gain_xp(&mut self, amount: u64, registry: &GameRegistry) -> u8 {
+        let EntityArchetype::Player {
+            class_id,
+            level,
+            xp,
+            resource_type,
+            gear,
+            ..
+        } = &mut self.archetype
+        else {
+            return 0;
+        };
+        let gain = apply_xp(*level, *xp, amount);
+        *xp = gain.total_xp;
+        if gain.levels_gained == 0 {
+            return 0;
+        }
+        *level = gain.level;
+        let resource_type = *resource_type;
+        let mut modifiers = registry
+            .classes
+            .get(class_id)
+            .map(|class_def| collect_milestone_passive_modifiers(class_def, gain.level, registry))
+            .unwrap_or_default();
+        modifiers.extend_from_slice(gear);
+        self.stat_profile.level = gain.level;
+        self.stat_profile.modifiers = modifiers;
+        self.refresh_stats(registry);
+        if self.is_alive() {
+            self.hp = self.stats.max_hp;
+            if resource_type != ResourceType::Rage {
+                self.resource = self.stats.max_resource;
+            }
+        }
+        gain.levels_gained
     }
 
     /// Re-derives combat stats after statuses change (e.g. Sundered armor, Chilled slow).
@@ -445,11 +526,13 @@ impl SimEntity {
                 class_id,
                 visual_rig_id,
                 level,
+                xp,
                 ..
             } => EntityKind::Player {
                 class_id: class_id.clone(),
                 visual_rig_id: visual_rig_id.clone(),
                 level: *level,
+                xp: XpProgress::new(*level, *xp),
             },
             EntityArchetype::TrainingDummy { .. } => EntityKind::TrainingDummy,
             EntityArchetype::Enemy(state) => EntityKind::Enemy {

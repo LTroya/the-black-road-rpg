@@ -3,13 +3,16 @@ extends Node3D
 ## Presentation-only wrapper around a Blender-kit hero `.glb`
 ## (`res://assets/models/characters/<visual_rig_id>.glb`, built by `assets/characters/_kit`).
 ##
-## Every kit rig ships the same base clips (Idle, Run, Attack_Slash, Hit, Death) plus optional
+## Every kit rig ships the same base clips (Idle, Run, Attack_Slash, Hit, Death; casters also
+## Attack_Cast) plus optional
 ## signature clips (e.g. Cast_FrostNova, Shield_Bash). This node only *chooses which clip to show*
 ## from state the server already decided (movement, damage events, hp); it never computes gameplay.
 
 const RIG_DIR := "res://assets/models/characters/"
 const LOOPING_CLIPS: Array[String] = ["Idle", "Run"]
 const BASE_CLIPS: Array[String] = ["Idle", "Run", "Attack_Slash", "Hit", "Death"]
+## Kit clips only some rigs ship (casters' ranged auto-attack); never picked as signature clips.
+const OPTIONAL_BASE_CLIPS: Array[String] = ["Attack_Cast"]
 ## Horizontal speed (m/s) at which the Run clip plays at 1.0x.
 const RUN_REFERENCE_SPEED := 6.5
 const RUN_SPEED_THRESHOLD := 0.6
@@ -103,7 +106,7 @@ func clips() -> PackedStringArray:
 func signature_clips() -> PackedStringArray:
 	var out := PackedStringArray()
 	for clip in clips():
-		if not BASE_CLIPS.has(clip):
+		if not BASE_CLIPS.has(clip) and not OPTIONAL_BASE_CLIPS.has(clip):
 			out.append(clip)
 	return out
 
@@ -146,8 +149,15 @@ func play_oneshot(clip: String, interrupt: bool = false, speed: float = 1.0) -> 
 	return true
 
 
-func play_attack() -> bool:
-	return play_oneshot("Attack_Slash")
+## Ranged attackers (casters) use the kit's `Attack_Cast` when their rig ships it.
+func play_attack(ranged: bool = false) -> bool:
+	return play_oneshot(attack_clip(ranged))
+
+
+func attack_clip(ranged: bool) -> String:
+	if ranged and _player != null and _player.has_animation("Attack_Cast"):
+		return "Attack_Cast"
+	return "Attack_Slash"
 
 
 func play_hit() -> bool:

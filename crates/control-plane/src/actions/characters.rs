@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::str::Uuid;
 use laravel::validation::invalid;
 use rpg_core::ids::ClassId;
+use rpg_core::progression::XpProgress;
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{
     DerivedStats, PrimaryStats, StatAllocationError, validate_stat_allocation,
@@ -16,6 +17,7 @@ pub struct CharacterSheet {
     #[serde(flatten)]
     pub character: Character,
     pub available_stat_points: u32,
+    pub xp_progress: XpProgress,
     pub derived_stats: Option<DerivedStats>,
 }
 
@@ -25,9 +27,10 @@ impl CharacterSheet {
         let derived_stats = character.derived_stats(registry);
 
         Self {
-            character,
             available_stat_points,
+            xp_progress: XpProgress::new(character.level_u8(), character.xp.max(0) as u64),
             derived_stats,
+            character,
         }
     }
 }

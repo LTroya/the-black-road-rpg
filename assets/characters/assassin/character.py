@@ -687,9 +687,9 @@ def build(kit, mats):
             # forward grip, crescent blades sweeping down-forward and outward (1.3x for the 52 deg camera);
             # rotations solved to match the approved preview under the kit Idle
             Prop(_scaled(build_curved_dagger("Equip_AssassinDagger_R", mats), 1.3), "Socket_Hand_R",
-                 (-0.372, -0.042, 0.790), (62.0, -11.3, -21.8)),
+                 (-0.372, -0.042, 0.790), (0.0, 0.0, -8.0)),
             Prop(_scaled(build_curved_dagger("Equip_AssassinDagger_L", mats), 1.3), "Socket_Hand_L",
-                 (0.372, -0.042, 0.790), (54.0, -7.7, 67.3)),
+                 (0.372, -0.042, 0.790), (0.0, 0.0, 8.0)),
         ],
     }
 

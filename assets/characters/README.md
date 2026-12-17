@@ -33,7 +33,7 @@ blender -b --factory-startup --python assets/characters/_kit/build.py -- <name> 
 | `NAME` | yes | folder name; output is `rig_<NAME>.glb` |
 | `materials(kit) -> dict` | yes | palette, `{key: material}` |
 | `build(kit, mats) -> {"parts": {...}, "props": [...]}` | yes | `parts = {key: (mesh_obj, role)}`, `props = [Prop(obj, socket, loc, rot_deg)]` |
-| `animate(P)` | no | custom actions; default = `default_animations(P, ANIM_STYLE)` → Idle, Run, Attack_Slash, Hit, Death |
+| `animate(P)` | no | custom actions; default = `default_animations(P, ANIM_STYLE)` → Idle, Run, Attack_Slash, Hit, Death (+ Attack_Cast for `caster`) |
 | `ANIM_STYLE` | no | `one_hand` / `dual_wield` / `two_hand` / `caster` |
 | `RIG` | no | per-bone overrides `{bone: (head, tail, parent, connect, align_roll)}` (proportions, sockets, asymmetric cape chain) |
 | `SKIN` | no | torso / cape weight-band heights if proportions change a lot |
@@ -56,6 +56,11 @@ or the imperative `P.set_rot / P.set_loc / P.key_all / P.push_action`.
 Conventions: faces -Y, +Z up, Right = -X, Left = +X, meters.
 Pose rotations: +X tilts a bone toward the front on EVERY bone (forearm +X bends the elbow,
 shin -X folds the knee, cape -X flares back). Pelvis location is bone-local `(x, up, forward)`.
+Hand-held weapons: model the blade along -Y with the grip at the origin and attach it at the hand
+socket with rotation ~`(0, 0, ±8)`. The blade then leaves the fist forward instead of running up
+the forearm, and the kit's `Attack_Slash` (an overhead chop whose impact lands at frame 8, since the
+client starts it when the damage event arrives) aims it at the target. Staffs are modelled along +Z;
+casters' `Attack_Cast` levels them at the target and the client adds the bolt.
 Check that actions really move: a character's `.blend` should have animated channels in every action. All characters share bone
 names, so Godot can reuse animations and attach items to `Socket_Hand_R/L`, `Socket_Back`, `Socket_Head`.
 

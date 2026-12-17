@@ -452,6 +452,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 display_name: "Persisted Hero".into(),
                 class_id: ClassId::from("cleric"),
                 level: 1,
+                xp: 0,
                 allocated: PrimaryStats::default(),
                 gear_modifiers: vec![StatModifier {
                     stat: StatKind::MaxHp,
@@ -505,6 +506,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 display_name: "Plain".into(),
                 class_id: ClassId::from("cleric"),
                 level: 1,
+                xp: 0,
                 allocated: PrimaryStats::default(),
                 gear_modifiers: Vec::new(),
             }),

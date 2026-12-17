@@ -4,8 +4,10 @@ use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
 use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId};
 use rpg_core::protocol::{
-    CheckpointReason, GoldAward, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, sign_loot_checkpoint,
+    CheckpointReason, GoldAward, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, XpAward,
+    sign_loot_checkpoint,
 };
+use rpg_core::progression::total_xp_for_level;
 
 struct Raid {
     lobby: Lobby,
@@ -54,6 +56,10 @@ fn boss_kill(raid: &Raid) -> LootCheckpoint {
             character_id: CharacterId(raid.healer.id),
             amount: 75,
         }],
+        xp: vec![XpAward {
+            character_id: CharacterId(raid.tank.id),
+            amount: total_xp_for_level(3) + 10,
+        }],
     }
 }
 
@@ -99,6 +105,9 @@ async fn signed_checkpoints_persist_personal_loot_exactly_once(app: Application)
         .collect();
     assert_eq!(ingot_stacks, vec![99, 21]);
     assert_eq!(Character::find_or_fail(raid.healer.id).await?.gold, 75);
+    let tank = Character::find_or_fail(raid.tank.id).await?;
+    assert_eq!((tank.level, tank.xp), (3, total_xp_for_level(3) as i64 + 10));
+    assert_eq!(tank.available_stat_points(), 10);
     app.assert_database_count("loot_checkpoints", 1).await;
 
     Ok(())

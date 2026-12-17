@@ -60,8 +60,13 @@ func _run() -> void:
 	_check(fight.welcome_name == hero.name, "Game server accepted the signed token and spawned %s (%s)" % [hero.name, fight.error])
 	_check(fight.loot is Dictionary and bool(fight.loot.get("saved", false)) and not fight.loot.items.is_empty(), "Killing monsters rolls personal loot (items + gold) marked as saved")
 
+	_check(fight.loot is Dictionary and int(fight.loot.xp_events) > 0 and int(fight.loot.xp) > 0, "Kills grant XP events to the hero")
 	var inv := await _await_checkpoint(host, hero.id, fight.loot if fight.loot is Dictionary else {})
-	_check(not inv.is_empty(), "Loot checkpoint reached the control plane (inventory updated)")
+	_check(not inv.is_empty(), "Loot + XP checkpoint reached the control plane (inventory updated)")
+	if not inv.is_empty():
+		var progress: Dictionary = inv.get("xp_progress", {})
+		print("  xp saved: level %d, %d total" % [int(progress.get("level", 1)), int(progress.get("total_xp", 0))])
+		_check(int(progress.get("total_xp", 0)) >= int(fight.loot.xp), "Earned XP was persisted to the character")
 	if not inv.is_empty():
 		print("  inventory: %d gold, backpack %s" % [int(inv.gold), ", ".join(inv.backpack.map(func(i: Dictionary) -> String: return "%s x%d" % [i.template_id, int(i.quantity)]))])
 
@@ -133,7 +138,7 @@ func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
 	)
 	var my_pos := {"v": Vector3.ZERO}
 	var kills := {"n": 0}
-	var total := {"type": "loot_dropped", "gold": 0, "items": [], "saved": true}
+	var total := {"type": "loot_dropped", "gold": 0, "items": [], "saved": true, "xp": 0, "xp_events": 0}
 	ws.snapshot_received.connect(func(s: Dictionary) -> void:
 		for e in s.get("entities", []):
 			var eid := int(e.get("id", 0))
@@ -143,6 +148,10 @@ func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
 				monsters[eid].pos = Protocol.vec2_from_dict(e.get("pos", {}))
 				monsters[eid].hp = float(e.get("hp", 0.0))
 		for ev in s.get("events", []):
+			if str(ev.get("type", "")) == "xp_gained" and int(ev.get("recipient", 0)) == me.id:
+				total.xp += int(ev.get("amount", 0))
+				total.xp_events += 1
+				print("  xp event: +%d -> %s" % [int(ev.get("amount", 0)), JSON.stringify(ev.get("progress", {}))])
 			if str(ev.get("type", "")) == "loot_dropped" and int(ev.get("recipient", 0)) == me.id:
 				print("  loot event: %s" % JSON.stringify(ev))
 				kills.n += 1
@@ -191,6 +200,7 @@ func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
 func _await_checkpoint(api: ControlPlaneApi, character_id: String, loot: Dictionary) -> Dictionary:
 	var want_gold := int(loot.get("gold", 0))
 	var want_items: Array = loot.get("items", [])
+	var want_xp := int(loot.get("xp", 0))
 	var started := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - started < CHECKPOINT_TIMEOUT_MS:
 		var res := await api.inventory(character_id)
@@ -199,7 +209,8 @@ func _await_checkpoint(api: ControlPlaneApi, character_id: String, loot: Diction
 			var has_items := true
 			for w in want_items:
 				has_items = has_items and _owns_template(inv, str(w.item_template_id))
-			if int(inv.gold) >= want_gold and has_items and (want_gold > 0 or not want_items.is_empty()):
+			var saved_xp := int(inv.get("xp_progress", {}).get("total_xp", 0))
+			if int(inv.gold) >= want_gold and has_items and saved_xp >= want_xp and (want_gold > 0 or not want_items.is_empty()):
 				return inv
 		await create_timer(3.0).timeout
 	return {}

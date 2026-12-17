@@ -599,7 +599,10 @@ def bind_parts(arm_obj, parts, skin=None):
 
 
 class Prop:
-    """Equipment mesh attached rigidly to a socket bone (weapons, shields, quivers)."""
+    """Equipment mesh attached rigidly to a socket bone (weapons, shields, quivers).
+    Hand-held weapons: model the blade along -Y with the grip at the origin and attach at the
+    socket head with rotation ~(0, 0, 0): the blade then leaves the fist forward (along the socket)
+    instead of running up through the forearm, and the default attacks aim it at the target."""
 
     def __init__(self, obj, socket, location, rotation_deg=(0.0, 0.0, 0.0)):
         self.obj, self.socket, self.location, self.rotation_deg = obj, socket, location, rotation_deg
@@ -697,7 +700,7 @@ class Poser:
 
 
 def default_animations(P, style="one_hand"):
-    """Generic Idle / Run / Attack_Slash / Hit / Death for the shared rig.
+    """Generic Idle / Run / Attack_Slash / Hit / Death (+ Attack_Cast for casters) for the shared rig.
     style: one_hand | dual_wield | two_hand | caster (changes arm guard poses).
     Every bone: +X = toward the front (see 'Animation helpers' above)."""
     guard_l = {"one_hand": (-10.0, -6.0, -10.0), "dual_wield": (20.0, 8.0, -12.0),
@@ -715,24 +718,61 @@ def default_animations(P, style="one_hand"):
                 {"Pelvis": (0, -0.02 - 0.012 * breath, 0)})
     P.keyframes("Idle", [(1, *idle(0.0)), (30, *idle(1.0)), (60, *idle(0.0))])
 
+    # Keep a forward-pointing blade level while the arm pumps (staffs stay upright).
+    run_wrist = 0.0 if style == "caster" else -28.0
+
     def run_pose(sw):
         return ({"Spine": (14, -8 * sw, 0), "Chest": (8, -10 * sw, 0), "Head": (-16, 8 * sw, 0),
                  "Thigh_L": (38 * sw, 0, 0), "Shin_L": (-22 - 34 * max(0.0, -sw), 0, 0),
                  "Thigh_R": (-38 * sw, 0, 0), "Shin_R": (-22 - 34 * max(0.0, sw), 0, 0),
                  "UpperArm_L": (-30 * sw, 0, -10), "Forearm_L": (35, 0, -8),
-                 "UpperArm_R": (30 * sw, 0, 10), "Forearm_R": (35, 0, 8),
+                 "UpperArm_R": (30 * sw, 0, 10), "Forearm_R": (35, 0, 8), "Hand_R": (run_wrist, 0, 0),
                  "Cape_01": (-12 - 4 * abs(sw), 0, 0), "Cape_02": (-8 + 4 * sw, 0, 0), "Cape_03": (-6 - 5 * sw, 0, 0)},
                 {"Pelvis": (0, -0.06 + abs(sw) * 0.04, 0)})
     P.keyframes("Run", [(f, *run_pose(sw)) for f, sw in ((1, 1.0), (7, 0.0), (13, -1.0), (19, 0.0), (25, 1.0))])
 
-    def atk(sw, hit):
-        return ({"Spine": (8 + 10 * hit, 30 * sw, 0), "Chest": (6 + 8 * hit, 26 * sw, 0), "Head": (-8, -34 * sw, 0),
-                 "UpperArm_R": (55 + 40 * sw, -20 * sw, 24 - 38 * hit), "Forearm_R": (28 + 15 * hit, 10, 12),
+    # Melee auto-attack: overhead chop that lands EARLY (frame 8 of 24) because the client starts the
+    # clip when the server's damage event arrives. Grip convention (see Prop): a weapon attached with
+    # rotation (0, 0, 0) points along the hand socket (forward, -Y), so its blade angle from straight
+    # down is UpperArm X + Forearm X + Hand X + 90: windup ~305 (behind the head), impact ~125 (out
+    # in front, at head height), follow-through ~105. The weapon never crosses the body.
+    rest = idle(0.0)
+
+    def chop(lean, twist, arm, fore, hand, step):
+        return ({"Spine": (8 + lean, twist, 0), "Chest": (4 + 0.6 * lean, 0.8 * twist, 0), "Head": (-6 - 0.8 * lean, -1.4 * twist, 0),
+                 "UpperArm_R": arm, "Forearm_R": (fore, 0, 8), "Hand_R": (hand, 0, 0),
                  "UpperArm_L": guard_l, "Forearm_L": (40, 0, -12),
-                 "Thigh_L": (18, 0, 5), "Shin_L": (-22, 0, 0), "Thigh_R": (-14, 0, -5), "Shin_R": (-16, 0, 0),
-                 "Cape_01": (-3 - 3 * hit, -8 * sw, 0), "Cape_02": (-2 - 2 * hit, -5 * sw, 0), "Cape_03": (-2, 0, 0)},
-                {"Pelvis": (0, -0.04, 0.05 * hit)})
-    P.keyframes("Attack_Slash", [(f, *atk(sw, hit)) for f, sw, hit in ((1, 0.0, 0.0), (8, -1.0, 0.0), (14, 1.0, 1.0), (24, 0.0, 0.0))])
+                 "Thigh_L": (12 + 16 * step, 0, 5), "Shin_L": (-18 - 8 * step, 0, 0),
+                 "Thigh_R": (-10 - 10 * step, 0, -5), "Shin_R": (-14, 0, 0),
+                 "Cape_01": (-3 - 6 * step, 0, 0), "Cape_02": (-2 - 4 * step, 0, 0), "Cape_03": (-2 - 2 * step, 0, 0)},
+                {"Pelvis": (0, -0.03 - 0.03 * step, 0.08 * step)})
+    P.keyframes("Attack_Slash", [
+        (1, *rest),
+        (5, *chop(-6, -12, (160, 0, -16), 55, 0, 0.2)),
+        (8, *chop(16, 10, (90, 0, 2), 6, -50, 1.0)),
+        (12, *chop(18, 14, (56, 0, 8), 12, -46, 1.0)),
+        (24, *rest),
+    ])
+
+    # Ranged auto-attack (casters): gather at the chest, then thrust the open off hand at the target
+    # and raise the staff in front of the chest; the client adds the bolt. Twisting right brings the
+    # left shoulder forward. A staff (modelled along +Z) tilts with UpperArm + Forearm + Hand X:
+    # the wrist cancels the arm so the head stays upright and leans slightly toward the target.
+    def cast(lean, twist, arm_l, fore_l, arm_r, fore_r, staff_tilt):
+        return ({"Spine": (6 + lean, twist, 0), "Chest": (3 + 0.6 * lean, 0.8 * twist, 0), "Head": (-4 - 0.8 * lean, -1.6 * twist, 0),
+                 "UpperArm_L": arm_l, "Forearm_L": (fore_l, 0, -6), "Hand_L": (-15, 0, 0),
+                 "UpperArm_R": arm_r, "Forearm_R": (fore_r, 0, 8), "Hand_R": (staff_tilt - arm_r[0] - fore_r, 0, 0),
+                 "Thigh_L": (14, 0, 5), "Shin_L": (-16, 0, 0), "Thigh_R": (-12, 0, -5), "Shin_R": (-12, 0, 0),
+                 "Cape_01": (-3 - 0.3 * lean, 0, 0), "Cape_02": (-2, 0, 0), "Cape_03": (-2, 0, 0)},
+                {"Pelvis": (0, -0.03, 0.02 * lean / 10.0)})
+    if style == "caster":
+        P.keyframes("Attack_Cast", [
+            (1, *rest),
+            (4, *cast(-6, 8, (25, 0, 10), 100, (15, 0, -12), 40, 12)),
+            (8, *cast(12, -16, (100, 0, -4), 0, (45, 0, -10), 55, -12)),
+            (14, *cast(10, -14, (94, 0, -4), 6, (42, 0, -10), 52, -10)),
+            (26, *rest),
+        ])
 
     P.keyframes("Hit", [
         (1, {}, {}),

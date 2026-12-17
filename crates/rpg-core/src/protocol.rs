@@ -12,6 +12,7 @@ use crate::ids::{
 };
 use crate::items::ItemRarity;
 use crate::monsters::MonsterRank;
+use crate::progression::{XpProgress, XP_MAX_PER_AWARD};
 use crate::stats::{PrimaryStats, StatModifier};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -37,6 +38,9 @@ pub struct CharacterLoadout {
     pub display_name: String,
     pub class_id: ClassId,
     pub level: u8,
+    /// Total experience, so live level-ups continue from where the hero stands.
+    #[serde(default)]
+    pub xp: u64,
     #[serde(default)]
     pub allocated: PrimaryStats,
     /// Item + active set-tier modifiers from the Paper-Doll (`items::equipment_bonuses`).
@@ -151,6 +155,13 @@ pub struct GoldAward {
     pub amount: u64,
 }
 
+/// Experience earned by one character since the previous checkpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XpAward {
+    pub character_id: CharacterId,
+    pub amount: u64,
+}
+
 /// Idempotent batch of personal loot that Layer 2 flushes to Layer 1 at checkpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LootCheckpoint {
@@ -162,6 +173,8 @@ pub struct LootCheckpoint {
     pub drops: Vec<LootDrop>,
     #[serde(default)]
     pub gold: Vec<GoldAward>,
+    #[serde(default)]
+    pub xp: Vec<XpAward>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -180,17 +193,20 @@ pub enum LootCheckpointError {
     InvalidQuantity,
     #[error("gold award must be between 1 and {LOOT_GOLD_MAX_PER_AWARD}")]
     InvalidGold,
+    #[error("xp award must be between 1 and {XP_MAX_PER_AWARD}")]
+    InvalidXp,
     #[error("drop recipient was not a participant of the kill")]
     RecipientNotParticipant,
 }
 
 impl LootCheckpoint {
     pub fn validate(&self) -> Result<(), LootCheckpointError> {
-        if self.drops.is_empty() && self.gold.is_empty() {
+        if self.drops.is_empty() && self.gold.is_empty() && self.xp.is_empty() {
             return Err(LootCheckpointError::Empty);
         }
         if self.drops.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.gold.len() > LOOT_CHECKPOINT_MAX_DROPS
+            || self.xp.len() > LOOT_CHECKPOINT_MAX_DROPS
         {
             return Err(LootCheckpointError::TooManyDrops);
         }
@@ -209,6 +225,13 @@ impl LootCheckpoint {
         {
             return Err(LootCheckpointError::InvalidGold);
         }
+        if self
+            .xp
+            .iter()
+            .any(|award| award.amount == 0 || award.amount > XP_MAX_PER_AWARD)
+        {
+            return Err(LootCheckpointError::InvalidXp);
+        }
         Ok(())
     }
 
@@ -219,6 +242,7 @@ impl LootCheckpoint {
             .iter()
             .flat_map(|d| std::iter::once(d.recipient).chain(d.participants.iter().copied()))
             .chain(self.gold.iter().map(|g| g.character_id))
+            .chain(self.xp.iter().map(|x| x.character_id))
             .collect();
         ids.sort();
         ids.dedup();
@@ -400,6 +424,9 @@ pub enum EntityKind {
         class_id: ClassId,
         visual_rig_id: String,
         level: u8,
+        /// Experience bar (presentation copy; the curve lives in `rpg_core::progression`).
+        #[serde(default)]
+        xp: XpProgress,
     },
     TrainingDummy,
     Enemy {
@@ -571,6 +598,23 @@ pub enum CombatEvent {
         items: Vec<LootItem>,
         gold: u64,
         saved: bool,
+    },
+    /// Experience earned by one player from one kill; `progress` is the bar after the gain.
+    XpGained {
+        recipient: EntityId,
+        source: EntityId,
+        amount: u64,
+        progress: XpProgress,
+        saved: bool,
+    },
+    /// A player reached a new level mid-fight: stats re-derived, HP and resource refilled.
+    LevelUp {
+        entity: EntityId,
+        level: u8,
+        max_hp: f32,
+        max_resource: f32,
+        /// Unspent stat points after this level-up (spent from the Hero window between runs).
+        stat_points: u32,
     },
 }
 

@@ -10,9 +10,10 @@ use rpg_core::items::{
     equipment_bonuses,
 };
 use rpg_core::ids::ClassId;
+use rpg_core::progression::XpProgress;
 use rpg_core::protocol::CharacterLoadout;
 use rpg_core::registry::GameRegistry;
-use rpg_core::stats::DerivedStats;
+use rpg_core::stats::{DerivedStats, PrimaryStats};
 use serde::Serialize;
 
 use crate::actions::characters::lock_owned_character;
@@ -54,6 +55,10 @@ pub struct Capacity {
 pub struct Inventory {
     pub character_id: Uuid,
     pub gold: i64,
+    pub level: i16,
+    pub xp_progress: XpProgress,
+    pub allocated: PrimaryStats,
+    pub available_stat_points: u32,
     pub capacity: Capacity,
     pub equipment: Vec<PaperDollSlot>,
     pub backpack: Vec<ItemView>,
@@ -104,6 +109,10 @@ pub async fn load(character: &Character, registry: &GameRegistry) -> laravel::Re
     Ok(Inventory {
         character_id: character.id,
         gold: character.gold,
+        level: character.level,
+        xp_progress: XpProgress::new(character.level_u8(), character.xp.max(0) as u64),
+        allocated: character.allocated_stats(),
+        available_stat_points: character.available_stat_points(),
         capacity: Capacity {
             backpack: BACKPACK_SLOTS,
             backpack_used: backpack.len(),
@@ -142,6 +151,7 @@ pub async fn loadout(
         display_name: character.name.clone(),
         class_id: ClassId::new(&character.class_id),
         level: character.level_u8(),
+        xp: character.xp.max(0) as u64,
         allocated: character.allocated_stats(),
         gear_modifiers: bonuses.modifiers,
     })

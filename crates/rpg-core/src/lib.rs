@@ -6,6 +6,7 @@ pub mod crafting;
 pub mod ids;
 pub mod items;
 pub mod monsters;
+pub mod progression;
 pub mod protocol;
 pub mod registry;
 pub mod stats;
@@ -492,6 +493,7 @@ mod tests {
                 participants: vec![a, b],
             }],
             gold: vec![GoldAward { character_id: b, amount: 250 }],
+            xp: Vec::new(),
         };
         let (body, signature) = sign_loot_checkpoint(&checkpoint, secret).unwrap();
         assert_eq!(

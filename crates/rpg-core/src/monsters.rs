@@ -181,6 +181,10 @@ pub struct MonsterDef {
     /// Personal loot: rolled once per participating player when the monster dies.
     #[serde(default)]
     pub loot: LootTableDef,
+    /// XP per kill before the level-difference adjustment; omitted = curve on level and rank
+    /// (`MonsterDef::base_xp`).
+    #[serde(default)]
+    pub xp_reward: Option<u64>,
 }
 
 /// One possible drop of a loot table.
@@ -440,6 +444,7 @@ mod tests {
             skills: Vec::new(),
             phases: Vec::new(),
             loot: LootTableDef::default(),
+            xp_reward: None,
         }
     }
 

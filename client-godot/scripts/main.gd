@@ -18,6 +18,8 @@ const CAST_ERROR_TEXT := {
 	"unknown_ability_slot": "No ability on that key",
 	"caster_dead": "You are dead",
 }
+## Ranged auto-attack bolt (presentation only; abilities keep their own vfx_id styles).
+const RANGED_BOLT_COLOR := Color(0.62, 0.8, 1.0)
 const PRODUCTION_WS_URL := "wss://blackroad.brokenbutfine.xyz/ws"
 const DEFAULT_LOCAL_WS_URL := "ws://127.0.0.1:8100/ws"
 
@@ -45,6 +47,7 @@ var character_window: CharacterWindow = null
 ## Join token payload of the online match we are in (empty while in sandbox / mock).
 var _online_join: Dictionary = {}
 var _online_character: Dictionary = {}
+var _ability_casters_this_tick: Dictionary = {}
 
 var _last_tick: int = 0
 var _last_rtt_ms: int = -1
@@ -319,6 +322,9 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 			_spawn_from_descriptor(desc)
 
 	var local_ent: WorldEntity = _entities.get(_local_entity_id, null)
+	var local_desc: Dictionary = _descriptors.get(_local_entity_id, {})
+	if local_desc.has("xp"):
+		hud.set_xp_progress(local_desc["xp"])
 	if local_ent != null:
 		iso_camera.set_follow_target(local_ent)
 		hud.update_player_vitals(local_ent)
@@ -380,6 +386,12 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	hud.update_target_vitals(_entities.get(_selected_entity_id, null))
 
 	var events: Array = snapshot.get("events", [])
+	# Ability damage arrives before its `ability_resolved`; remember those casters so only true
+	# auto-attacks get the ranged bolt.
+	_ability_casters_this_tick.clear()
+	for ev in events:
+		if typeof(ev) == TYPE_DICTIONARY and str(ev.get("type", "")) == "ability_resolved":
+			_ability_casters_this_tick[int(ev.get("caster", 0))] = true
 	for ev in events:
 		if typeof(ev) == TYPE_DICTIONARY:
 			_handle_combat_event(ev)
@@ -454,6 +466,8 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var tgt_ent: WorldEntity = _entities.get(tgt_id, null)
 			if src_ent != null:
 				src_ent.trigger_attack_feedback()
+				if tgt_ent != null and src_ent.is_ranged_attacker() and not _ability_casters_this_tick.has(src_id):
+					AbilityVfx.spawn_bolt(vfx_root, src_ent.get_cast_origin(), tgt_ent.get_head_world_position() - Vector3.UP * 0.5, RANGED_BOLT_COLOR)
 			if tgt_ent != null:
 				tgt_ent.trigger_hit_feedback(is_crit)
 				var popup_txt := ("CRIT %d!" % roundi(amount)) if is_crit else ("-%d" % roundi(amount))
@@ -548,6 +562,51 @@ func _handle_combat_event(ev: Dictionary) -> void:
 
 		"loot_dropped":
 			_on_loot_dropped(ev)
+
+		"xp_gained":
+			_on_xp_gained(ev)
+
+		"level_up":
+			_on_level_up(ev)
+
+
+## The server owns the level curve: the bar just mirrors the `XpProgress` it sends.
+func _on_xp_gained(ev: Dictionary) -> void:
+	if int(ev.get("recipient", 0)) != _local_entity_id:
+		return
+	var amount := int(ev.get("amount", 0))
+	hud.set_xp_progress(Protocol.normalize_xp(ev.get("progress", {})))
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	if hero != null and amount > 0:
+		hud.spawn_floating_text(iso_camera.get_camera(), hero.get_head_world_position() + Vector3.UP * 0.5, "+%d XP" % amount, Color(0.74, 0.58, 1.0), false)
+	hud.push_combat_log("[color=#bb99ff]+%d XP[/color]" % amount)
+
+
+func _on_level_up(ev: Dictionary) -> void:
+	var level := int(ev.get("level", 1))
+	var who: WorldEntity = _entities.get(int(ev.get("entity", 0)), null)
+	if who != null:
+		who.trigger_level_up()
+		hud.spawn_floating_text(iso_camera.get_camera(), who.get_head_world_position() + Vector3.UP * 0.9, "LEVEL %d" % level, Color(1.0, 0.86, 0.35), true)
+	var is_local := int(ev.get("entity", 0)) == _local_entity_id
+	if not is_local:
+		if who != null:
+			hud.push_combat_log("[color=#f4d35e]%s reached level %d[/color]" % [who.display_name, level])
+		return
+	var points := int(ev.get("stat_points", 0))
+	var online := not _online_join.is_empty()
+	var subtitle := "Fully restored"
+	if points > 0:
+		subtitle = "%d stat points to spend in the Hero window (I) after the run" % points if online else "%d stat points (sandbox hero: not saved)" % points
+	hud.show_announcement("Level %d!" % level, subtitle, Color(1.0, 0.86, 0.35))
+	hud.push_combat_log("[color=#f4d35e]You reached level %d![/color]" % level)
+	if who != null:
+		hud.update_player_vitals(who)
+	if character_window.visible:
+		get_tree().create_timer(4.0).timeout.connect(func() -> void:
+			if character_window.visible:
+				character_window.refresh()
+		)
 
 
 ## Personal loot: every participant gets their own roll, so only the local hero's drop is shown.

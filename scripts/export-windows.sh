@@ -6,13 +6,18 @@ DIST_WIN="$ROOT_DIR/dist/windows"
 OUT_ZIP="$ROOT_DIR/dist/BlackRoadRPG-windows-x86_64.zip"
 
 mkdir -p "$DIST_WIN"
-rm -f "$DIST_WIN/BlackRoadRPG.exe" "$DIST_WIN/BlackRoadRPG.pck" "$OUT_ZIP"
+rm -f "$DIST_WIN/BlackRoadRPG.exe" "$DIST_WIN/BlackRoadRPG.pck"
 
 godot --headless --path "$ROOT_DIR/client-godot" --export-release "Windows Desktop" "$DIST_WIN/BlackRoadRPG.exe"
+# Godot can fail (e.g. missing export templates) without a non-zero exit: keep the published
+# archive until a new binary really exists.
+[[ -s "$DIST_WIN/BlackRoadRPG.exe" ]] || { echo "Windows export failed; $OUT_ZIP left untouched" >&2; exit 1; }
 
 (
   cd "$DIST_WIN"
-  zip -9 "$OUT_ZIP" BlackRoadRPG.exe
+  rm -f "$OUT_ZIP.tmp"
+  zip -9 "$OUT_ZIP.tmp" BlackRoadRPG.exe
 )
+mv -f "$OUT_ZIP.tmp" "$OUT_ZIP"
 
 ls -lh "$DIST_WIN/BlackRoadRPG.exe" "$OUT_ZIP"

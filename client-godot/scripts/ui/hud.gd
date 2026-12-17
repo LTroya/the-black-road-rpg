@@ -38,6 +38,9 @@ var _player_hp_bar: ProgressBar = null
 var _player_hp_text: Label = null
 var _player_res_bar: ProgressBar = null
 var _player_res_text: Label = null
+var _player_xp_bar: ProgressBar = null
+var _player_xp_text: Label = null
+var _player_level: int = 0
 
 var _ability_buttons: Dictionary = {}
 var _cast_bar: ProgressBar = null
@@ -138,7 +141,10 @@ func update_player_vitals(entity: WorldEntity) -> void:
 		_player_res_text.text = "0 / 0"
 		return
 
-	_player_name_label.text = "%s (#%d)" % [entity.display_name, entity.entity_id]
+	if _player_level > 0:
+		_player_name_label.text = "%s  ·  Level %d" % [entity.display_name, _player_level]
+	else:
+		_player_name_label.text = "%s (#%d)" % [entity.display_name, entity.entity_id]
 	_player_hp_bar.max_value = maxf(1.0, entity.max_hp)
 	_player_hp_bar.value = clampf(entity.hp, 0.0, entity.max_hp)
 	_player_hp_text.text = "HP  %d / %d" % [roundi(entity.hp), roundi(entity.max_hp)]
@@ -147,6 +153,27 @@ func update_player_vitals(entity: WorldEntity) -> void:
 	_player_res_bar.value = clampf(entity.resource, 0.0, entity.max_resource)
 	_player_res_text.text = "RES %d / %d" % [roundi(entity.resource), roundi(entity.max_resource)]
 	update_hotbar(entity)
+
+
+## Experience bar under the resource bar; `progress` is the server's `XpProgress`.
+func set_xp_progress(progress: Dictionary) -> void:
+	if _player_xp_bar == null:
+		return
+	_player_level = int(progress.get("level", 1))
+	var to_next := int(progress.get("to_next", 0))
+	var into_level := int(progress.get("into_level", 0))
+	if to_next <= 0:
+		_player_xp_bar.max_value = 1.0
+		_player_xp_bar.value = 1.0
+		_player_xp_text.text = "Level %d  ·  MAX" % _player_level
+	else:
+		_player_xp_bar.max_value = float(to_next)
+		_player_xp_bar.value = float(clampi(into_level, 0, to_next))
+		_player_xp_text.text = "Lv %d   %d / %d XP" % [_player_level, into_level, to_next]
+
+
+func get_xp_text() -> String:
+	return _player_xp_text.text if _player_xp_text != null else ""
 
 
 ## Labels Q/W/E/R/D from the server hotbar and shows cooldowns / missing resource / cast bar.
@@ -533,7 +560,7 @@ func _build_bottom_action_bar(root: Control) -> void:
 	panel.anchor_bottom = 1.0
 	panel.offset_left = -225
 	panel.offset_right = 225
-	panel.offset_top = -146
+	panel.offset_top = -164
 	panel.offset_bottom = -12
 	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.09, 0.13, 0.90), Color(0.72, 0.56, 0.26, 0.85)))
 	root.add_child(panel)
@@ -577,6 +604,21 @@ func _build_bottom_action_bar(root: Control) -> void:
 	_player_res_text.add_theme_font_size_override("font_size", 10)
 	res_wrap.add_child(_player_res_text)
 
+	# Experience bar
+	var xp_wrap := Control.new()
+	xp_wrap.custom_minimum_size = Vector2(420, 12)
+	vbox.add_child(xp_wrap)
+	_player_xp_bar = _make_bar(Color(0.62, 0.42, 0.95), Color(0.12, 0.09, 0.2))
+	_player_xp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_player_xp_bar.value = 0.0
+	xp_wrap.add_child(_player_xp_bar)
+	_player_xp_text = Label.new()
+	_player_xp_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_player_xp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_player_xp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_player_xp_text.add_theme_font_size_override("font_size", 9)
+	xp_wrap.add_child(_player_xp_text)
+
 	# Q W E R D ability hotkey bar (pure intent buttons — zero hardcoded class logic)
 	var skills := HBoxContainer.new()
 	skills.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -603,8 +645,8 @@ func _build_bottom_action_bar(root: Control) -> void:
 	_cast_bar.anchor_bottom = 1.0
 	_cast_bar.offset_left = -150
 	_cast_bar.offset_right = 150
-	_cast_bar.offset_top = -176
-	_cast_bar.offset_bottom = -156
+	_cast_bar.offset_top = -194
+	_cast_bar.offset_bottom = -174
 	_cast_bar.visible = false
 	root.add_child(_cast_bar)
 	_cast_label = Label.new()

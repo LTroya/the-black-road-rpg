@@ -40,6 +40,7 @@ async fn accounts_can_create_list_view_and_delete_characters_with_derived_stats(
         .assert_json_path("class_id", "spartan_warlord")
         .assert_json_path("level", 1)
         .assert_json_path("available_stat_points", 0)
+        .assert_json_path("xp_progress.to_next", rpg_core::progression::xp_to_next_level(1))
         .assert_json_path("derived_stats.primary.strength", 22)
         .assert_json_path("unlocked_waypoints.0", "sanctuary_town");
 

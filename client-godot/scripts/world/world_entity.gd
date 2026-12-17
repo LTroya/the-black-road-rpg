@@ -10,6 +10,8 @@ extends Node3D
 ##   low-poly silhouette (hero vs. training dummy vs. generic actor) when no rig exists.
 ## - Selection/hover ground ring, overhead HP/resource bars, hit-flash & attack-lunge feedback.
 
+## Auto-attacks from at least this far are shown as cast + bolt instead of a weapon swing.
+const RANGED_ATTACK_MIN_RANGE := 4.0
 const INTERPOLATION_DELAY_SECS := 0.075
 const TELEPORT_SNAP_DISTANCE := 8.0
 const MAX_SNAPSHOT_BUFFER := 16
@@ -34,6 +36,8 @@ var hp: float = 100.0
 var max_hp: float = 100.0
 var resource: float = 0.0
 var max_resource: float = 100.0
+## Auto-attack reach from the descriptor; picks melee vs. ranged presentation.
+var attack_range: float = 2.4
 var active_statuses: Array = []
 ## Server hotbar (`Protocol.normalize_hotbar`), slot -> remaining cooldown, and current cast.
 var abilities: Array = []
@@ -105,6 +109,7 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 	max_hp = maxf(1.0, float(snap.get("max_hp", max_hp)))
 	resource = float(snap.get("resource", resource))
 	max_resource = maxf(1.0, float(snap.get("max_resource", max_resource)))
+	attack_range = float(snap.get("attack_range", attack_range))
 	active_statuses = snap.get("active_statuses", [])
 	var hotbar: Array = snap.get("abilities", [])
 	if not hotbar.is_empty():
@@ -177,9 +182,19 @@ func trigger_hit_feedback(is_crit: bool = false) -> void:
 		_wobble_timer = 0.24 if is_crit else 0.16
 
 
+func is_ranged_attacker() -> bool:
+	return attack_range >= RANGED_ATTACK_MIN_RANGE
+
+
+## Where a ranged auto-attack bolt leaves from: in front of the chest, toward the facing.
+func get_cast_origin() -> Vector3:
+	var forward := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+	return global_position + Vector3.UP * (_model_height * 0.62) + forward * 0.55
+
+
 func trigger_attack_feedback() -> void:
 	if _rig != null:
-		_rig.play_attack()
+		_rig.play_attack(is_ranged_attacker())
 	else:
 		_lunge_timer = 0.16
 
@@ -189,6 +204,32 @@ func trigger_cast_feedback(ability_id: String) -> void:
 		_rig.play_cast(ability_id)
 	else:
 		_lunge_timer = 0.16
+
+
+## Level-up flourish: a golden pillar of light that rises and fades (presentation only).
+func trigger_level_up() -> void:
+	var pillar := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = _footprint * 0.9
+	mesh.bottom_radius = _footprint * 1.1
+	mesh.height = _model_height * 1.6
+	mesh.cap_top = false
+	mesh.cap_bottom = false
+	pillar.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(1.0, 0.82, 0.35, 0.55)
+	pillar.material_override = mat
+	pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pillar.position = Vector3(0.0, mesh.height * 0.5, 0.0)
+	add_child(pillar)
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(pillar, "scale", Vector3(1.6, 1.25, 1.6), 1.1).from(Vector3(0.4, 0.2, 0.4)).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tween.tween_property(mat, "albedo_color:a", 0.0, 1.1).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(pillar.queue_free)
 
 
 ## Boss telegraph: play the matching signature clip timed so its impact lands on detonation.

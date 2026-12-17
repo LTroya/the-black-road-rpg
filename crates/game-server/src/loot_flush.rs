@@ -18,8 +18,9 @@ use hyper_util::rt::TokioExecutor;
 use rpg_core::ids::{CharacterId, LobbyId};
 use rpg_core::protocol::{
     CheckpointReason, GoldAward, LOOT_CHECKPOINT_MAX_DROPS, LOOT_CHECKPOINT_SIGNATURE_HEADER,
-    LootCheckpoint, LootDrop, sign_loot_checkpoint,
+    LootCheckpoint, LootDrop, XpAward, sign_loot_checkpoint,
 };
+use rpg_core::progression::XP_MAX_PER_AWARD;
 use tokio::sync::mpsc;
 use tokio::time::{MissedTickBehavior, interval};
 use uuid::Uuid;
@@ -84,7 +85,7 @@ pub fn spawn(config: &ServerConfig) -> Option<LootSink> {
     Some(LootSink { tx })
 }
 
-/// Groups loot into checkpoints: one drop per item stack, gold summed per character, at most
+/// Groups loot into checkpoints: one drop per item stack, gold and XP summed per character, at most
 /// `LOOT_CHECKPOINT_MAX_DROPS` drops each.
 pub fn build_checkpoints(
     room_id: LobbyId,
@@ -94,9 +95,13 @@ pub fn build_checkpoints(
 ) -> Vec<LootCheckpoint> {
     let mut drops = Vec::new();
     let mut gold: BTreeMap<CharacterId, u64> = BTreeMap::new();
+    let mut xp: BTreeMap<CharacterId, u64> = BTreeMap::new();
     for earned in loot {
         if earned.gold > 0 {
             *gold.entry(earned.character_id).or_default() += earned.gold;
+        }
+        if earned.xp > 0 {
+            *xp.entry(earned.character_id).or_default() += earned.xp;
         }
         for item in earned.items {
             drops.push(LootDrop {
@@ -115,14 +120,21 @@ pub fn build_checkpoints(
             amount,
         })
         .collect();
+    let xp: Vec<XpAward> = xp
+        .into_iter()
+        .map(|(character_id, amount)| XpAward {
+            character_id,
+            amount: amount.min(XP_MAX_PER_AWARD),
+        })
+        .collect();
 
     let mut checkpoints = Vec::new();
     let mut chunks = drops.chunks(LOOT_CHECKPOINT_MAX_DROPS).peekable();
-    let mut gold = Some(gold);
+    let mut totals = Some((gold, xp));
     loop {
         let chunk = chunks.next().map(<[LootDrop]>::to_vec).unwrap_or_default();
-        let gold_awards = gold.take().unwrap_or_default();
-        if chunk.is_empty() && gold_awards.is_empty() {
+        let (gold_awards, xp_awards) = totals.take().unwrap_or_default();
+        if chunk.is_empty() && gold_awards.is_empty() && xp_awards.is_empty() {
             break;
         }
         checkpoints.push(LootCheckpoint {
@@ -132,6 +144,7 @@ pub fn build_checkpoints(
             issued_at,
             drops: chunk,
             gold: gold_awards,
+            xp: xp_awards,
         });
         if chunks.peek().is_none() {
             break;
@@ -207,6 +220,7 @@ impl Flusher {
                 lobby_id = %checkpoint.lobby_id,
                 drops = checkpoint.drops.len(),
                 gold_awards = checkpoint.gold.len(),
+                xp_awards = checkpoint.xp.len(),
                 "Personal loot checkpoint saved"
             ),
             Delivery::Rejected(reason) => tracing::error!(
@@ -301,6 +315,7 @@ mod tests {
                 })
                 .collect(),
             gold,
+            xp: gold * 10,
             participants: vec![character],
             boss_kill: false,
         }
@@ -327,6 +342,14 @@ mod tests {
                 .find(|g| g.character_id == a)
                 .map(|g| g.amount),
             Some(12)
+        );
+        assert_eq!(
+            small[0]
+                .xp
+                .iter()
+                .find(|x| x.character_id == a)
+                .map(|x| x.amount),
+            Some(120)
         );
         assert!(small[0].validate().is_ok());
 

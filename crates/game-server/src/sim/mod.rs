@@ -61,6 +61,8 @@ pub struct PlayerJoin {
     pub display_name: String,
     pub class_id: ClassId,
     pub level: u8,
+    /// Total experience; `None` starts at the beginning of `level`.
+    pub xp: Option<u64>,
     pub character_id: Option<CharacterId>,
     pub allocated: PrimaryStats,
     pub gear_modifiers: Vec<StatModifier>,
@@ -72,6 +74,7 @@ impl PlayerJoin {
             display_name,
             class_id,
             level,
+            xp: None,
             character_id: None,
             allocated: PrimaryStats::default(),
             gear_modifiers: Vec::new(),
@@ -180,6 +183,7 @@ impl RoomSim {
             display_name,
             class_id,
             level,
+            xp,
             character_id,
             allocated,
             gear_modifiers,
@@ -214,6 +218,9 @@ impl RoomSim {
         let mut player =
             SimEntity::new_player(id, clean_name, &class_def, level, spawn_pos, &self.registry);
         player.facing_radians = spawn_pos.facing_angle_to(DUMMY_DEFAULT_POS);
+        if let Some(xp) = xp {
+            player.set_total_xp(xp);
+        }
         if character_id.is_some() {
             player.apply_loadout(allocated, &gear_modifiers, &self.registry);
         }

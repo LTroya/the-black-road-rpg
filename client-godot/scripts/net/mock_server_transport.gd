@@ -47,6 +47,11 @@ const MOCK_HOTBAR := [
 var _hero_ability_cds := {"q": 0.0, "w": 0.0, "e": 0.0, "r": 0.0, "d": 0.0}
 
 var _dummies: Dictionary = {}
+## Offline stand-in for the server's XP bar (flat 100 per level; the real curve is server-side).
+const MOCK_XP_PER_LEVEL := 100
+const MOCK_XP_PER_KILL := 40
+var _hero_level: int = 1
+var _hero_xp_into: int = 0
 var _pending_events: Array = []
 
 
@@ -74,7 +79,8 @@ func connect_to_endpoint(
 			"kind": "player",
 			"class_id": _hero_class_id,
 			"visual_rig_id": "rig_%s" % _hero_class_id,
-			"level": int(hello_options.get("level", 1)),
+			"level": _start_level(hello_options),
+			"xp": _mock_xp_progress(),
 			"boss_id": "",
 			"pos": _hero_pos,
 			"facing_radians": _hero_facing,
@@ -404,6 +410,29 @@ func _apply_damage(target_id: int, raw_amount: float, crit_chance: float) -> voi
 			"gold": _rng.randi_range(2, 6),
 			"saved": false,
 		})
+		_grant_mock_xp(target_id)
+
+
+func _start_level(hello_options: Dictionary) -> int:
+	_hero_level = maxi(1, int(hello_options.get("level", 1)))
+	_hero_xp_into = 0
+	return _hero_level
+
+
+func _mock_xp_progress() -> Dictionary:
+	return {"level": _hero_level, "total_xp": (_hero_level - 1) * MOCK_XP_PER_LEVEL + _hero_xp_into, "into_level": _hero_xp_into, "to_next": MOCK_XP_PER_LEVEL}
+
+
+func _grant_mock_xp(source_id: int) -> void:
+	_hero_xp_into += MOCK_XP_PER_KILL
+	var leveled := _hero_xp_into >= MOCK_XP_PER_LEVEL
+	if leveled:
+		_hero_xp_into -= MOCK_XP_PER_LEVEL
+		_hero_level += 1
+	_pending_events.append({"type": "xp_gained", "recipient": HERO_ID, "source": source_id, "amount": MOCK_XP_PER_KILL, "progress": _mock_xp_progress(), "saved": false})
+	if leveled:
+		_hero_hp = _hero_max_hp
+		_pending_events.append({"type": "level_up", "entity": HERO_ID, "level": _hero_level, "max_hp": _hero_max_hp, "max_resource": _hero_max_resource, "stat_points": (_hero_level - 1) * 5})
 
 
 func _add_dummy_status(target_id: int, status_id: String, duration: float, max_stacks: int) -> void:

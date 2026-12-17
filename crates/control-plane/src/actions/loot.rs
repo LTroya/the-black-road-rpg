@@ -3,8 +3,10 @@ use std::collections::hash_map::Entry;
 
 use chrono::DateTime;
 use laravel::db::{self, col, values};
+use laravel::model::update;
 use laravel::str::Uuid;
 use laravel::validation::invalid;
+use rpg_core::progression::apply_xp;
 use rpg_core::protocol::{LootCheckpoint, LootCheckpointError};
 use rpg_core::registry::GameRegistry;
 use serde::Serialize;
@@ -18,6 +20,8 @@ pub struct CheckpointReceipt {
     pub duplicate: bool,
     pub items_granted: usize,
     pub gold_granted: u64,
+    pub xp_granted: u64,
+    pub levels_gained: u32,
 }
 
 impl CheckpointReceipt {
@@ -27,6 +31,8 @@ impl CheckpointReceipt {
             duplicate: true,
             items_granted: 0,
             gold_granted: 0,
+            xp_granted: 0,
+            levels_gained: 0,
         }
     }
 }
@@ -115,7 +121,7 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
             Err(error) => return Err(error),
         }
 
-        lock_characters(&characters).await?;
+        let mut locked = lock_characters(&characters).await?;
 
         let mut storages: HashMap<Uuid, Storage> = HashMap::new();
         let mut items_granted = 0;
@@ -153,11 +159,27 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
                 .await?;
         }
 
+        let mut levels_gained = 0;
+        for award in &checkpoint.xp {
+            let Some(character) = locked.iter_mut().find(|c| c.id == award.character_id.0) else {
+                continue;
+            };
+            let gain = apply_xp(character.level_u8(), character.xp.max(0) as u64, award.amount);
+            levels_gained += u32::from(gain.levels_gained);
+            update!(character {
+                xp: gain.total_xp as i64,
+                level: i16::from(gain.level),
+            })
+            .await?;
+        }
+
         Ok(CheckpointReceipt {
             checkpoint_id: checkpoint.checkpoint_id,
             duplicate: false,
             items_granted,
             gold_granted: gold_total,
+            xp_granted: checkpoint.xp.iter().map(|award| award.amount).sum(),
+            levels_gained,
         })
     })
     .await

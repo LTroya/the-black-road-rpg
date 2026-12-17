@@ -641,7 +641,7 @@ def build(kit, mats):
         "parts": build_body_and_armor(mats),
         "props": [
             Prop(build_shield(mats), "Socket_Hand_L", (0.442, -0.040, 0.915), (-31.9, -14.7, -47.6)),
-            Prop(build_sword(mats), "Socket_Hand_R", (-0.392, -0.042, 0.795), (-69.7, 6.8, 19.0)),
+            Prop(build_sword(mats), "Socket_Hand_R", (-0.392, -0.042, 0.795), (0.0, 0.0, -8.0)),
         ],
     }
 

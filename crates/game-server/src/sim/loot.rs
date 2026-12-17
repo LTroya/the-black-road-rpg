@@ -1,7 +1,10 @@
-//! Personal loot: every player who fought a monster gets their own roll from its loot table.
+//! Kill rewards: every player who fought a monster earns XP and their own roll from its loot table.
 
-use rpg_core::ids::{CharacterId, EntityId, MonsterId};
+use std::sync::Arc;
+
+use rpg_core::ids::{CharacterId, EntityId, ItemTemplateId, MonsterId};
 use rpg_core::monsters::MonsterRank;
+use rpg_core::progression::kill_xp;
 use rpg_core::protocol::{CombatEvent, LootItem};
 
 use super::RoomSim;
@@ -13,14 +16,15 @@ pub struct PersonalLoot {
     pub source_monster_id: MonsterId,
     pub items: Vec<LootItem>,
     pub gold: u64,
+    pub xp: u64,
     /// Persisted characters present for the kill (seeds party trade windows).
     pub participants: Vec<CharacterId>,
     pub boss_kill: bool,
 }
 
 impl RoomSim {
-    /// Rolls the dead monster's table once per participating player. Boss summons drop nothing so
-    /// endless adds cannot be farmed.
+    /// Rewards a kill: every participating player earns XP (live level-ups) and rolls the dead
+    /// monster's loot table once. Boss summons give nothing so endless adds cannot be farmed.
     pub(super) fn award_loot(&mut self, monster: EntityId, participants: Vec<EntityId>) {
         let Some(state) = self.entities.get_mut(&monster).and_then(|e| e.enemy_mut()) else {
             return;
@@ -30,18 +34,13 @@ impl RoomSim {
         }
         state.looted = true;
         let monster_id = state.monster_id.clone();
+        let monster_level = state.level;
         let boss_kill = state.rank == MonsterRank::Boss;
-        let Some(table) = self
-            .registry
-            .monsters
-            .get(&monster_id)
-            .map(|m| m.loot.clone())
-        else {
+        let registry = Arc::clone(&self.registry);
+        let Some(def) = registry.monsters.get(&monster_id) else {
             return;
         };
-        if table.is_empty() {
-            return;
-        }
+        let base_xp = def.base_xp(monster_level);
 
         let players: Vec<EntityId> = participants
             .into_iter()
@@ -53,45 +52,98 @@ impl RoomSim {
             .collect();
 
         for recipient in players {
-            let roll = table.roll(|| self.rng.next_unit_f32());
-            if roll.items.is_empty() && roll.gold == 0 {
-                continue;
-            }
-            let items: Vec<LootItem> = roll
-                .items
-                .into_iter()
-                .map(|(item_template_id, quantity)| {
-                    let template = self.registry.items.get(&item_template_id);
-                    LootItem {
-                        display_name: template.map_or_else(
-                            || item_template_id.to_string(),
-                            |t| t.display_name.clone(),
-                        ),
-                        rarity: template.map(|t| t.rarity),
-                        item_template_id,
-                        quantity,
-                    }
-                })
-                .collect();
             let character_id = self.characters.get(&recipient).copied();
-            self.pending_events.push(CombatEvent::LootDropped {
-                recipient,
-                source: monster,
-                items: items.clone(),
-                gold: roll.gold,
-                saved: character_id.is_some(),
-            });
-            if let Some(character_id) = character_id {
+            let xp = self.grant_xp(recipient, monster, base_xp, monster_level, character_id);
+            let (items, gold) = if def.loot.is_empty() {
+                (Vec::new(), 0)
+            } else {
+                let roll = def.loot.roll(|| self.rng.next_unit_f32());
+                (self.loot_items(roll.items), roll.gold)
+            };
+            if !items.is_empty() || gold > 0 {
+                self.pending_events.push(CombatEvent::LootDropped {
+                    recipient,
+                    source: monster,
+                    items: items.clone(),
+                    gold,
+                    saved: character_id.is_some(),
+                });
+            }
+            if let Some(character_id) = character_id
+                && (!items.is_empty() || gold > 0 || xp > 0)
+            {
                 self.pending_loot.push(PersonalLoot {
                     character_id,
                     source_monster_id: monster_id.clone(),
                     items,
-                    gold: roll.gold,
+                    gold,
+                    xp,
                     participants: party.clone(),
                     boss_kill,
                 });
             }
         }
+    }
+
+    /// Credits kill XP to one player and announces the gain (and any level-up).
+    fn grant_xp(
+        &mut self,
+        recipient: EntityId,
+        monster: EntityId,
+        base_xp: u64,
+        monster_level: u8,
+        character_id: Option<CharacterId>,
+    ) -> u64 {
+        let registry = Arc::clone(&self.registry);
+        let Some(player) = self.entities.get_mut(&recipient) else {
+            return 0;
+        };
+        let Some(before) = player.xp_progress() else {
+            return 0;
+        };
+        if before.to_next == 0 {
+            return 0;
+        }
+        let amount = kill_xp(base_xp, monster_level, before.level);
+        if amount == 0 {
+            return 0;
+        }
+        let levels = player.gain_xp(amount, &registry);
+        let progress = player.xp_progress().unwrap_or(before);
+        let level_up = (levels > 0).then(|| CombatEvent::LevelUp {
+            entity: recipient,
+            level: progress.level,
+            max_hp: player.stats.max_hp,
+            max_resource: player.stats.max_resource,
+            stat_points: player.unspent_stat_points(),
+        });
+        self.pending_events.push(CombatEvent::XpGained {
+            recipient,
+            source: monster,
+            amount,
+            progress,
+            saved: character_id.is_some(),
+        });
+        self.pending_events.extend(level_up);
+        amount
+    }
+
+    fn loot_items(&self, rolled: Vec<(ItemTemplateId, u32)>) -> Vec<LootItem> {
+        rolled
+            .into_iter()
+            .map(|(item_template_id, quantity)| {
+                let template = self.registry.items.get(&item_template_id);
+                LootItem {
+                    display_name: template.map_or_else(
+                        || item_template_id.to_string(),
+                        |t| t.display_name.clone(),
+                    ),
+                    rarity: template.map(|t| t.rarity),
+                    item_template_id,
+                    quantity,
+                }
+            })
+            .collect()
     }
 }
 
@@ -224,6 +276,76 @@ mod tests {
         // Hitting the corpse again never re-rolls.
         sim.award_loot(target, vec![saved]);
         assert!(sim.take_loot().is_empty());
+    }
+
+    #[test]
+    fn boss_kills_grant_xp_and_level_heroes_up_live() {
+        use rpg_core::progression::total_xp_for_level;
+
+        let mut sim = room();
+        let character = CharacterId::new_v4();
+        let hero = sim
+            .spawn_character(PlayerJoin {
+                character_id: Some(character),
+                xp: Some(40),
+                ..PlayerJoin::sandbox("Saved".into(), ClassId::from("spartan_warlord"), 1)
+            })
+            .unwrap()
+            .id;
+        let boss = sim
+            .entities
+            .values()
+            .find(|e| e.enemy().is_some_and(|s| s.rank == MonsterRank::Boss))
+            .map(|e| e.id)
+            .unwrap();
+        let max_hp_before = sim.entities[&hero].stats.max_hp;
+        sim.entities.get_mut(&hero).unwrap().hp = 1.0;
+
+        sim.award_loot(boss, vec![hero]);
+
+        let events = std::mem::take(&mut sim.pending_events);
+        let (amount, progress) = events
+            .iter()
+            .find_map(|e| match e {
+                CombatEvent::XpGained {
+                    recipient,
+                    amount,
+                    progress,
+                    saved: true,
+                    ..
+                } if *recipient == hero => Some((*amount, *progress)),
+                _ => None,
+            })
+            .expect("the boss pays XP");
+        assert!(progress.level > 1, "a level 6 boss levels a fresh hero");
+        assert_eq!(progress.total_xp, 40 + amount);
+        assert!(progress.total_xp >= total_xp_for_level(progress.level));
+        let level_up = events.iter().find_map(|e| match e {
+            CombatEvent::LevelUp {
+                entity,
+                level,
+                stat_points,
+                ..
+            } if *entity == hero => Some((*level, *stat_points)),
+            _ => None,
+        });
+        assert_eq!(
+            level_up,
+            Some((progress.level, (progress.level as u32 - 1) * 5))
+        );
+
+        let player = &sim.entities[&hero];
+        assert!(player.stats.max_hp > max_hp_before);
+        assert_eq!(player.hp, player.stats.max_hp, "level-up refills HP");
+        assert_eq!(player.stat_profile.level, progress.level);
+        assert!(matches!(
+            player.to_descriptor().kind,
+            rpg_core::protocol::EntityKind::Player { level, .. } if level == progress.level
+        ));
+
+        let loot = sim.take_loot();
+        assert_eq!(loot.len(), 1);
+        assert_eq!(loot[0].xp, amount);
     }
 
     #[test]

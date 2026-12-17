@@ -136,6 +136,7 @@ func _render_inventory() -> void:
 	doll.custom_minimum_size = Vector2(300, 0)
 	_inv_tab.add_child(doll)
 	doll.add_child(UiKit.label("%s — %s" % [str(character.get("name", "")), UiKit.gold_text(_inventory.get("gold", 0))], 15, UiKit.GOLD))
+	_render_progression(doll, cid)
 	doll.add_child(UiKit.label("Equipped", 13, UiKit.MUTED))
 	for entry in _inventory.get("equipment", []):
 		var slot := str(entry.get("slot", ""))
@@ -198,6 +199,46 @@ func _backpack_row(cid: String, item: Dictionary) -> HBoxContainer:
 	drop.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.destroy_item(cid, item_id), "Destroyed %s." % _item_name(item)))
 	r.add_child(drop)
 	return r
+
+
+## Level, XP bar (server's `XpProgress`) and spending the stat points earned by leveling.
+func _render_progression(parent: VBoxContainer, cid: String) -> void:
+	var progress: Dictionary = Protocol.normalize_xp(_inventory.get("xp_progress", {}))
+	var level := int(progress["level"])
+	var to_next := int(progress["to_next"])
+	var xp_line := "Level %d  ·  MAX" % level if to_next <= 0 else "Level %d  ·  %d / %d XP" % [level, int(progress["into_level"]), to_next]
+	parent.add_child(UiKit.label(xp_line, 13, UiKit.TEXT))
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(280, 8)
+	bar.show_percentage = false
+	bar.max_value = maxf(1.0, float(to_next))
+	bar.value = float(to_next) if to_next <= 0 else float(int(progress["into_level"]))
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.62, 0.42, 0.95)
+	bar.add_theme_stylebox_override("fill", fill)
+	parent.add_child(bar)
+
+	var points := int(_inventory.get("available_stat_points", 0))
+	var allocated: Dictionary = _inventory.get("allocated", {}) if _inventory.get("allocated", null) is Dictionary else {}
+	var spent := int(allocated.get("strength", 0)) + int(allocated.get("agility", 0)) + int(allocated.get("intelligence", 0))
+	if points <= 0 and spent <= 0:
+		return
+	var r := UiKit.row(6)
+	r.add_child(UiKit.label("%d stat point%s" % [points, "" if points == 1 else "s"], 12, UiKit.GOOD if points > 0 else UiKit.MUTED))
+	for stat in [["strength", "+STR"], ["agility", "+AGI"], ["intelligence", "+INT"]]:
+		var key: String = stat[0]
+		var btn := UiKit.button(stat[1])
+		btn.disabled = points <= 0
+		btn.tooltip_text = "Spend 1 point on %s (%d allocated)" % [key.capitalize(), int(allocated.get(key, 0))]
+		btn.pressed.connect(func() -> void:
+			_act(func() -> Dictionary: return await api.allocate_stats(cid, 1 if key == "strength" else 0, 1 if key == "agility" else 0, 1 if key == "intelligence" else 0), "+1 %s." % key.capitalize()))
+		r.add_child(btn)
+	if spent > 0:
+		var reset := UiKit.button("Reset")
+		reset.tooltip_text = "Refund every allocated point"
+		reset.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.respec_stats(cid), "Stat points refunded."))
+		r.add_child(reset)
+	parent.add_child(r)
 
 
 func _render_bonuses(parent: VBoxContainer) -> void:

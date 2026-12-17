@@ -226,6 +226,9 @@ func _test_character_rigs() -> void:
 			has_base = has_base and clips.has(clip)
 		_assert(has_base, "%s ships Idle/Run/Attack_Slash/Hit/Death" % rig_id)
 		_assert(not rig.signature_clips().is_empty(), "%s ships at least one signature clip" % rig_id)
+		var caster: bool = class_id in ["cleric", "magician"]
+		_assert(rig.attack_clip(true) == ("Attack_Cast" if caster else "Attack_Slash"), "%s ranged auto-attack clip is %s" % [rig_id, rig.attack_clip(true)])
+		_assert(rig.attack_clip(false) == "Attack_Slash", "%s melee auto-attack clip is Attack_Slash" % rig_id)
 		_assert(not rig.meshes.is_empty(), "%s has skinned meshes" % rig_id)
 		rig.free()
 
@@ -458,6 +461,18 @@ func _test_main_scene_instantiation() -> void:
 	var lines := MainClient.loot_lines({"gold": 3, "items": [{"item_template_id": "mat_living_bark", "display_name": "Living Bark", "quantity": 2}, {"item_template_id": "mat_amber_resin", "quantity": 1}]})
 	_assert(lines.size() == 3 and lines[0][0] == "3 gold" and lines[1][0] == "Living Bark x2", "Loot lines list gold then named stacks")
 	_assert(lines[2][0] == "Mat Amber Resin", "Loot lines fall back to a readable id without a display name")
+
+	main._handle_combat_event({"type": "xp_gained", "recipient": main._local_entity_id, "source": 0, "amount": 52,
+		"progress": {"level": 2, "total_xp": 160.0, "into_level": 52.0, "to_next": 172.0}, "saved": true})
+	_assert(hud.get_xp_text() == "Lv 2   52 / 172 XP", "xp_gained mirrors the server's XpProgress in the HUD bar (got '%s')" % hud.get_xp_text())
+	main._handle_combat_event({"type": "xp_gained", "recipient": main._local_entity_id + 999, "source": 0, "amount": 9,
+		"progress": {"level": 9, "total_xp": 1, "into_level": 1, "to_next": 2}, "saved": false})
+	_assert(hud.get_xp_text() == "Lv 2   52 / 172 XP", "Other players' XP does not move the local bar")
+	main._handle_combat_event({"type": "level_up", "entity": main._local_entity_id, "level": 3, "max_hp": 500.0, "max_resource": 100.0, "stat_points": 10})
+	_assert(hud.get_announcement_text().begins_with("Level 3!"), "A local level-up is announced (got '%s')" % hud.get_announcement_text())
+	var xp := Protocol.normalize_xp({"level": 100, "total_xp": 5.0, "into_level": 0, "to_next": 0})
+	hud.set_xp_progress(xp)
+	_assert(hud.get_xp_text() == "Level 100  ·  MAX", "The XP bar shows MAX at the level cap")
 	instance.free()
 
 

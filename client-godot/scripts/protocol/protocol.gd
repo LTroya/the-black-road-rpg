@@ -211,6 +211,7 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"class_id": str(kind_dict.get("class_id", "")),
 		"visual_rig_id": str(kind_dict.get("visual_rig_id", "")),
 		"level": int(kind_dict.get("level", 1)),
+		"xp": normalize_xp(kind_dict.get("xp", {})),
 		"boss_id": str(kind_dict.get("boss_id", "") if kind_dict.get("boss_id") != null else ""),
 		"monster_id": str(kind_dict.get("monster_id", "")),
 		"rank": str(kind_dict.get("rank", "")),
@@ -224,6 +225,17 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"move_speed": float(raw.get("move_speed", 6.5)),
 		"active_statuses": [],
 		"abilities": normalize_hotbar(raw.get("abilities", [])),
+	}
+
+
+## `XpProgress` (presentation copy of the server's level curve: the client never computes XP).
+static func normalize_xp(raw: Variant) -> Dictionary:
+	var d: Dictionary = raw if typeof(raw) == TYPE_DICTIONARY else {}
+	return {
+		"level": maxi(1, int(d.get("level", 1))),
+		"total_xp": int(d.get("total_xp", 0)),
+		"into_level": int(d.get("into_level", 0)),
+		"to_next": int(d.get("to_next", 0)),
 	}
 
 

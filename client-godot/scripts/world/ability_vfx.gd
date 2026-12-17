@@ -62,6 +62,34 @@ static func spawn_cast(parent: Node, vfx_id: String, pos: Vector3, radius: float
 	return fx
 
 
+## Ranged auto-attack: a small glowing bolt that streaks from the caster to the target.
+static func spawn_bolt(parent: Node, from: Vector3, to: Vector3, color: Color) -> AbilityVfx:
+	var fx := AbilityVfx.new()
+	fx.name = "VfxBolt"
+	parent.add_child(fx)
+	fx._play_bolt(from, to, color)
+	return fx
+
+
+func _play_bolt(from: Vector3, to: Vector3, color: Color) -> void:
+	var travel := clampf(from.distance_to(to) / 40.0, 0.08, 0.3)
+	var core := _sphere(from, 0.13, color.lightened(0.5), 0.95)
+	var glow := _sphere(from, 0.24, color, 0.45)
+	var trail := _particles(from, color, 18, 0.25, Vector3.ZERO, 0.4, 0.09, 180.0)
+	trail.one_shot = false
+	trail.explosiveness = 0.0
+	add_child(trail)
+	for node in [core, glow, trail]:
+		create_tween().tween_property(node, "position", to, travel)
+	get_tree().create_timer(travel).timeout.connect(func() -> void:
+		if is_instance_valid(self):
+			core.visible = false
+			glow.visible = false
+			_flash(to, 0.45, color, 0.3)
+	)
+	_free_after(travel + 0.4)
+
+
 func cancel() -> void:
 	var t := create_tween()
 	t.tween_property(self, "scale", Vector3.ONE * 0.01, 0.15)

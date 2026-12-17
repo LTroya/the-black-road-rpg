@@ -101,6 +101,15 @@ func destroy_item(character_id: String, item_id: String) -> Dictionary:
 	return await request(HTTPClient.METHOD_DELETE, "/characters/%s/items/%s" % [character_id, item_id])
 
 
+## Spends unspent stat points (earned by leveling) on primary stats.
+func allocate_stats(character_id: String, strength: int, agility: int, intelligence: int) -> Dictionary:
+	return await request(HTTPClient.METHOD_POST, "/characters/%s/stats" % character_id, {"strength": strength, "agility": agility, "intelligence": intelligence})
+
+
+func respec_stats(character_id: String) -> Dictionary:
+	return await request(HTTPClient.METHOD_DELETE, "/characters/%s/stats" % character_id)
+
+
 func professions(character_id: String) -> Dictionary:
 	return await request(HTTPClient.METHOD_GET, "/characters/%s/professions" % character_id)
 
