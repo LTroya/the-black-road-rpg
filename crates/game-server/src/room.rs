@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rpg_core::ids::{ClassId, EntityId, LobbyId, ZoneId};
+use rpg_core::ids::{EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{ClientIntent, EntityDescriptor, ServerMessage};
 use rpg_core::registry::GameRegistry;
 use rpg_core::world::LobbyConfig;
@@ -13,7 +13,8 @@ use tokio::time::{interval, MissedTickBehavior};
 use uuid::Uuid;
 
 use crate::config::ServerConfig;
-use crate::sim::{RoomSim, SimError};
+use crate::loot_flush::{LootBatch, LootSink};
+use crate::sim::{PlayerJoin, RoomSim, SimError};
 
 /// Stable room ID for the Milestone 1 shared sandbox room (used when `Hello.room_id` is `None`).
 pub const SANDBOX_ROOM_ID: LobbyId = LobbyId(Uuid::nil());
@@ -69,9 +70,7 @@ pub struct JoinAck {
 
 enum RoomCommand {
     Join {
-        display_name: String,
-        class_id: ClassId,
-        level: u8,
+        join: PlayerJoin,
         outbound_tx: mpsc::Sender<Arc<ServerMessage>>,
         reply_tx: oneshot::Sender<Result<JoinAck, RoomError>>,
     },
@@ -101,17 +100,13 @@ pub struct RoomHandle {
 impl RoomHandle {
     pub async fn join(
         &self,
-        display_name: String,
-        class_id: ClassId,
-        level: u8,
+        join: PlayerJoin,
         outbound_tx: mpsc::Sender<Arc<ServerMessage>>,
     ) -> Result<JoinAck, RoomError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.cmd_tx
             .send(RoomCommand::Join {
-                display_name,
-                class_id,
-                level,
+                join,
                 outbound_tx,
                 reply_tx,
             })
@@ -155,17 +150,20 @@ impl RoomHandle {
 pub struct RoomManager {
     registry: Arc<GameRegistry>,
     config: ServerConfig,
+    loot_sink: Option<LootSink>,
     rooms: RwLock<HashMap<LobbyId, RoomHandle>>,
 }
 
 impl RoomManager {
     pub fn new(registry: Arc<GameRegistry>, config: ServerConfig) -> Result<Arc<Self>, RoomError> {
+        let loot_sink = crate::loot_flush::spawn(&config);
         let default_handle = spawn_room_actor(
             SANDBOX_ROOM_ID,
             config.default_zone.clone(),
             LobbyConfig::default(),
             Arc::clone(&registry),
             config.tick_rate_hz,
+            None,
         )?;
 
         let mut map = HashMap::new();
@@ -174,6 +172,7 @@ impl RoomManager {
         Ok(Arc::new(Self {
             registry,
             config,
+            loot_sink,
             rooms: RwLock::new(map),
         }))
     }
@@ -211,6 +210,7 @@ impl RoomManager {
             LobbyConfig::default(),
             Arc::clone(&self.registry),
             self.config.tick_rate_hz,
+            self.loot_sink.clone(),
         )?;
         rooms.insert(room_id, handle.clone());
         Ok(handle)
@@ -239,12 +239,13 @@ fn spawn_room_actor(
     lobby_config: LobbyConfig,
     registry: Arc<GameRegistry>,
     tick_rate_hz: u16,
+    loot_sink: Option<LootSink>,
 ) -> Result<RoomHandle, RoomError> {
     let seed = seed_from_lobby_id(room_id);
     let sim = RoomSim::new(room_id, zone_id, lobby_config, registry, seed)?;
     let (cmd_tx, cmd_rx) = mpsc::channel(ROOM_CMD_CHANNEL_CAP);
 
-    tokio::spawn(run_room_loop(sim, tick_rate_hz, cmd_rx));
+    tokio::spawn(run_room_loop(sim, tick_rate_hz, cmd_rx, loot_sink));
 
     Ok(RoomHandle { room_id, cmd_tx })
 }
@@ -260,6 +261,7 @@ async fn run_room_loop(
     mut sim: RoomSim,
     tick_rate_hz: u16,
     mut cmd_rx: mpsc::Receiver<RoomCommand>,
+    loot_sink: Option<LootSink>,
 ) {
     let dt_secs = 1.0 / (tick_rate_hz.max(1) as f32);
     let tick_duration = Duration::from_secs_f64(1.0 / (tick_rate_hz.max(1) as f64));
@@ -287,6 +289,13 @@ async fn run_room_loop(
             }
             _ = ticker.tick() => {
                 let snapshot = sim.step(dt_secs);
+                let loot = sim.take_loot();
+                if !loot.is_empty() {
+                    match &loot_sink {
+                        Some(sink) => sink.send(LootBatch { room_id: sim.room_id, loot }),
+                        None => tracing::warn!(room_id = %sim.room_id, drops = loot.len(), "No control-plane configured; personal loot not saved"),
+                    }
+                }
                 // Always drained (even with nobody connected) so the queues never grow.
                 let (spawned, despawned) = sim.take_lifecycle();
                 if clients.is_empty() {
@@ -321,13 +330,11 @@ fn handle_room_command(
 ) {
     match cmd {
         RoomCommand::Join {
-            display_name,
-            class_id,
-            level,
+            join,
             outbound_tx,
             reply_tx,
         } => {
-            match sim.spawn_player(display_name, &class_id, level) {
+            match sim.spawn_character(join) {
                 Ok(descriptor) => {
                     let entity_id = descriptor.id;
                     let spawned_msg = Arc::new(ServerMessage::EntitySpawned {

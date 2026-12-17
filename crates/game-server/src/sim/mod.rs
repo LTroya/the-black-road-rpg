@@ -1,6 +1,7 @@
 mod abilities;
 mod ai;
 pub mod entity;
+mod loot;
 pub mod prng;
 
 use std::collections::BTreeMap;
@@ -10,17 +11,20 @@ use std::sync::Arc;
 use rpg_core::abilities::DamageSchool;
 use rpg_core::casting::{tick_statuses, CastError};
 use rpg_core::combat::{auto_attack_interval_secs, auto_attack_raw_damage, DamageRequest};
-use rpg_core::ids::{ClassId, EntityId, LobbyId, ZoneId};
+use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{
     ClientIntent, CombatEvent, EntityDescriptor, ServerSnapshot, Vec2,
 };
 use rpg_core::registry::GameRegistry;
+use rpg_core::stats::{PrimaryStats, StatModifier};
 use rpg_core::world::LobbyConfig;
 use thiserror::Error;
 
 use self::ai::SpawnSlot;
 use self::entity::{EntityArchetype, SimEntity, DUMMY_IDLE_RESET_SECS};
 use self::prng::RoomRng;
+
+pub use self::loot::PersonalLoot;
 
 /// Temporary walkable square half-extent (`[-40, 40]` on X and Z) until exported `.nav` navmeshes land.
 pub const DEFAULT_ARENA_HALF_EXTENT: f32 = 40.0;
@@ -50,6 +54,31 @@ pub enum SimError {
     Cast(#[from] CastError),
 }
 
+/// Who joins the room: a sandbox hero (client-chosen class/level) or a Layer 1 character whose
+/// build arrived inside a signed join token.
+#[derive(Debug, Clone)]
+pub struct PlayerJoin {
+    pub display_name: String,
+    pub class_id: ClassId,
+    pub level: u8,
+    pub character_id: Option<CharacterId>,
+    pub allocated: PrimaryStats,
+    pub gear_modifiers: Vec<StatModifier>,
+}
+
+impl PlayerJoin {
+    pub fn sandbox(display_name: String, class_id: ClassId, level: u8) -> Self {
+        Self {
+            display_name,
+            class_id,
+            level,
+            character_id: None,
+            allocated: PrimaryStats::default(),
+            gear_modifiers: Vec::new(),
+        }
+    }
+}
+
 /// Pure, synchronous, deterministic 30 Hz world simulation for a single locked 1–8 player room.
 /// Zero database or network I/O ever occurs inside `RoomSim`.
 #[derive(Debug)]
@@ -68,6 +97,9 @@ pub struct RoomSim {
     /// Entities created / removed during ticks, for `EntitySpawned` / `EntityDespawned`.
     pending_spawned: Vec<EntityDescriptor>,
     pending_despawned: Vec<EntityId>,
+    /// Players backed by a persisted Layer 1 character (personal loot is saved for them).
+    characters: BTreeMap<EntityId, CharacterId>,
+    pending_loot: Vec<PersonalLoot>,
 }
 
 impl RoomSim {
@@ -96,6 +128,8 @@ impl RoomSim {
             spawn_slots: Vec::new(),
             pending_spawned: Vec::new(),
             pending_despawned: Vec::new(),
+            characters: BTreeMap::new(),
+            pending_loot: Vec::new(),
         };
 
         // Spawn a training dummy for Milestone 1 ("Walking & Hitting a Dummy").
@@ -138,6 +172,19 @@ impl RoomSim {
         class_id: &ClassId,
         level: u8,
     ) -> Result<EntityDescriptor, SimError> {
+        self.spawn_character(PlayerJoin::sandbox(display_name, class_id.clone(), level))
+    }
+
+    pub fn spawn_character(&mut self, join: PlayerJoin) -> Result<EntityDescriptor, SimError> {
+        let PlayerJoin {
+            display_name,
+            class_id,
+            level,
+            character_id,
+            allocated,
+            gear_modifiers,
+        } = join;
+        let class_id = &class_id;
         let current_players = self.player_count();
         if current_players >= self.config.max_players as usize {
             return Err(SimError::RoomFull {
@@ -167,10 +214,22 @@ impl RoomSim {
         let mut player =
             SimEntity::new_player(id, clean_name, &class_def, level, spawn_pos, &self.registry);
         player.facing_radians = spawn_pos.facing_angle_to(DUMMY_DEFAULT_POS);
+        if character_id.is_some() {
+            player.apply_loadout(allocated, &gear_modifiers, &self.registry);
+        }
+        if let Some(character_id) = character_id {
+            self.characters.insert(id, character_id);
+        }
 
         self.entities.insert(id, player);
         self.rescale_idle_bosses();
         Ok(self.entities[&id].to_descriptor())
+    }
+
+    /// Drains personal loot earned by persisted characters since the last call; the room hands it
+    /// to the checkpoint flusher (network I/O never happens inside the simulation).
+    pub fn take_loot(&mut self) -> Vec<PersonalLoot> {
+        std::mem::take(&mut self.pending_loot)
     }
 
     /// Drains entities spawned / despawned by the simulation since the last call, so the room
@@ -183,6 +242,7 @@ impl RoomSim {
     }
 
     pub fn despawn_entity(&mut self, id: EntityId) -> bool {
+        self.characters.remove(&id);
         let removed = self.entities.remove(&id);
         let Some(removed) = removed else {
             return false;
@@ -302,6 +362,10 @@ impl RoomSim {
         for actor_id in entity_ids {
             let alive = self.entities.get(&actor_id).is_some_and(|e| e.is_alive());
             if alive && (self.advance_cast(actor_id, dt) || self.advance_queued_cast(actor_id, dt)) {
+                continue;
+            }
+            // Telegraphs, punish windows and phase roars root the monster in place.
+            if alive && self.entities.get(&actor_id).is_some_and(SimEntity::is_holding) {
                 continue;
             }
 

@@ -39,6 +39,13 @@ var _selected_entity_id: int = 0
 var _hovered_entity_id: int = 0
 var _cast_vfx: Dictionary = {} # caster id -> AbilityVfx wind-up shown during a cast time
 
+var control_plane: ControlPlaneApi = null
+var online_panel: OnlinePanel = null
+var character_window: CharacterWindow = null
+## Join token payload of the online match we are in (empty while in sandbox / mock).
+var _online_join: Dictionary = {}
+var _online_character: Dictionary = {}
+
 var _last_tick: int = 0
 var _last_rtt_ms: int = -1
 var _snapshot_times: Array[float] = []
@@ -54,6 +61,7 @@ func _ready() -> void:
 	_wire_transport(mock_transport)
 	_wire_input()
 	_wire_hud()
+	_setup_online()
 	iso_camera.lock_changed.connect(func(locked: bool) -> void: hud.set_camera_locked(locked))
 
 	var env_url := OS.get_environment("BLACK_ROAD_WS_URL").strip_edges()
@@ -72,6 +80,24 @@ func _ready() -> void:
 		# Default to Local 30Hz Mock when launched in editor/headless without a game-server URL,
 		# so Milestone 1 click-to-move & target dummy combat are immediately playable.
 		_start_local_mock(hud.get_hello_options())
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo:
+		return
+	match key.keycode:
+		KEY_I:
+			_toggle_character_window()
+			get_viewport().set_input_as_handled()
+		KEY_L:
+			_toggle_online_panel()
+			get_viewport().set_input_as_handled()
+		KEY_ESCAPE:
+			if character_window.visible or online_panel.visible:
+				character_window.visible = false
+				online_panel.visible = false
+				get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -115,10 +141,95 @@ func _wire_hud() -> void:
 	hud.disconnect_requested.connect(_disconnect_active)
 	hud.ability_slot_clicked.connect(func(slot: String) -> void: input_controller.trigger_ability_slot(slot))
 	hud.toggle_camera_lock_requested.connect(func() -> void: iso_camera.set_camera_locked(not iso_camera.camera_locked))
+	hud.online_requested.connect(_toggle_online_panel)
+	hud.character_window_requested.connect(_toggle_character_window)
+
+
+## Layer 1 account / lobby / economy windows. The API base URL can be overridden for local dev
+## with `--api=http://127.0.0.1:8000` or `BLACK_ROAD_API_URL`.
+func _setup_online() -> void:
+	control_plane = ControlPlaneApi.new()
+	control_plane.name = "ControlPlaneApi"
+	add_child(control_plane)
+	var api_override := _get_cli_arg_value("--api=")
+	if api_override.is_empty():
+		api_override = OS.get_environment("BLACK_ROAD_API_URL").strip_edges()
+	control_plane.set_base_url(api_override)
+
+	online_panel = OnlinePanel.new()
+	online_panel.name = "OnlinePanel"
+	online_panel.visible = false
+	online_panel.setup(control_plane, _load_class_choices())
+	hud.add_child(online_panel)
+
+	character_window = CharacterWindow.new()
+	character_window.name = "CharacterWindow"
+	character_window.visible = false
+	character_window.setup(control_plane)
+	hud.add_child(character_window)
+
+	online_panel.character_changed.connect(func(c: Dictionary) -> void:
+		_online_character = c
+		character_window.set_character(c)
+		_refresh_account_label()
+	)
+	online_panel.lobby_changed.connect(func(l: Dictionary) -> void: character_window.set_lobby(l))
+	online_panel.enter_world_requested.connect(_enter_online_world)
+	control_plane.session_changed.connect(func(_account: Dictionary) -> void: _refresh_account_label())
+	if not OS.has_feature("headless"):
+		control_plane.restore_session()
+
+
+func _toggle_online_panel() -> void:
+	if online_panel.visible:
+		online_panel.visible = false
+	else:
+		character_window.visible = false
+		online_panel.open()
+
+
+func _toggle_character_window() -> void:
+	if character_window.visible:
+		character_window.visible = false
+	else:
+		online_panel.visible = false
+		character_window.open()
+
+
+func _refresh_account_label() -> void:
+	if control_plane == null or not control_plane.is_authenticated():
+		hud.set_account_label("Offline sandbox")
+		return
+	var who := str(control_plane.account.get("username", ""))
+	if not _online_character.is_empty():
+		who += " · %s" % str(_online_character.get("name", ""))
+	hud.set_account_label(who + (" · in match" if not _online_join.is_empty() else ""))
+
+
+## Connects with the signed join token from the control plane; the game server takes the hero's
+## class, level, allocated stats and gear from the token, never from the client.
+func _enter_online_world(join: Dictionary, character: Dictionary) -> void:
+	var url := str(join.get("game_server_addr", "")).strip_edges()
+	if url.is_empty() or url.begins_with("ws://127.0.0.1") and OS.has_feature("template"):
+		url = PRODUCTION_WS_URL
+	var hello := {
+		"display_name": str(character.get("name", "Hero")),
+		"class_id": str(character.get("class_id", "spartan_warlord")),
+		"level": int(character.get("level", 1)),
+		"join_token": str(join.get("token", "")),
+	}
+	_connect_websocket(url, hud.get_wire_format(), hello)
+	_online_join = join
+	_online_character = character
+	hud.set_default_ws_url(url)
+	_refresh_account_label()
+	hud.push_combat_log("[color=#f4d35e]Entering the online match as %s — loot is saved to your hero.[/color]" % str(character.get("name", "")))
 
 
 func _connect_websocket(url: String, wire_format: GameTransport.WireFormat, hello_options: Dictionary) -> void:
 	_disconnect_active()
+	_online_join = {}
+	_refresh_account_label()
 	_active_transport = ws_transport
 	hud.set_connection_state(false, "Connecting...", false)
 	hud.push_combat_log("[color=#7fb8ff]Connecting to %s (%s)...[/color]" % [url, "MsgPack" if wire_format == GameTransport.WireFormat.MSGPACK else "JSON"])
@@ -128,6 +239,9 @@ func _connect_websocket(url: String, wire_format: GameTransport.WireFormat, hell
 ## The server only learns the hero class in the Hello handshake, so picking another class
 ## rejoins on the same transport to spawn the new hero.
 func _on_hero_class_changed(hello_options: Dictionary) -> void:
+	if not _online_join.is_empty():
+		hud.push_combat_log("[color=#a0a0b0]Online heroes keep their saved class; disconnect to try other classes in the sandbox.[/color]")
+		return
 	if _active_transport == mock_transport:
 		_start_local_mock(hello_options)
 	elif _active_transport == ws_transport:
@@ -136,6 +250,8 @@ func _on_hero_class_changed(hello_options: Dictionary) -> void:
 
 func _start_local_mock(hello_options: Dictionary) -> void:
 	_disconnect_active()
+	_online_join = {}
+	_refresh_account_label()
 	_active_transport = mock_transport
 	mock_transport.connect_to_endpoint("local://mock-30hz", GameTransport.WireFormat.JSON, hello_options)
 
@@ -418,9 +534,61 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var who := boss.display_name if boss != null else "Enemy"
 			hud.push_combat_log("[color=#ff5c5c]%s is winding up an attack (%.1fs)![/color]" % [who, detonate])
 
-		"personal_loot_dropped":
-			var item_id := str(ev.get("item_instance_id", ""))
-			hud.push_combat_log("[color=#f4d35e]Personal Loot dropped: %s[/color]" % item_id)
+		"boss_phase_changed":
+			# Presentation only: the server already switched the boss's moveset.
+			var phase := int(ev.get("phase", 1))
+			var phase_name := str(ev.get("name", ""))
+			var boss: WorldEntity = _entities.get(int(ev.get("boss", 0)), null)
+			var who := boss.display_name if boss != null else "Boss"
+			if boss != null and phase > 1:
+				boss.trigger_cast_feedback("roar")
+			var color := Color(1.0, 0.82, 0.4) if phase <= 1 else (Color(1.0, 0.55, 0.25) if phase == 2 else Color(1.0, 0.3, 0.3))
+			hud.show_announcement("%s — %s" % [who, phase_name], "Phase %d" % phase, color)
+			hud.push_combat_log("[color=#ff9a4a]%s enters phase %d: %s[/color]" % [who, phase, phase_name])
+
+		"loot_dropped":
+			_on_loot_dropped(ev)
+
+
+## Personal loot: every participant gets their own roll, so only the local hero's drop is shown.
+func _on_loot_dropped(ev: Dictionary) -> void:
+	if int(ev.get("recipient", 0)) != _local_entity_id:
+		return
+	var source: WorldEntity = _entities.get(int(ev.get("source", 0)), null)
+	var lines := loot_lines(ev)
+	if lines.is_empty():
+		return
+	var saved := bool(ev.get("saved", false))
+	var footnote := "Saved to your hero — appears in your bags shortly (I)" if saved else "Sandbox hero: log in (L) and join a lobby to keep loot"
+	hud.show_loot_toast("Loot from %s" % (source.display_name if source != null else "the fallen"), lines, footnote)
+	var names: PackedStringArray = []
+	for entry in lines:
+		names.append(str(entry[0]))
+	hud.push_combat_log("[color=#f4d35e]Loot: %s[/color]%s" % [", ".join(names), "" if saved else " [color=#a0a0b0](not saved)[/color]"])
+	if saved and source != null:
+		hud.spawn_floating_text(iso_camera.get_camera(), source.get_head_world_position() + Vector3.UP * 0.3, "+loot", Color(1.0, 0.84, 0.4), false)
+	if saved and character_window.visible:
+		# The game server checkpoints loot every few seconds (bosses immediately).
+		get_tree().create_timer(4.0).timeout.connect(func() -> void:
+			if character_window.visible:
+				character_window.refresh()
+		)
+
+
+static func loot_lines(ev: Dictionary) -> Array:
+	var lines: Array = []
+	var gold := int(ev.get("gold", 0))
+	if gold > 0:
+		lines.append(["%d gold" % gold, Color(1.0, 0.84, 0.35)])
+	for item in ev.get("items", []):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var item_name := str(item.get("display_name", ""))
+		if item_name.is_empty():
+			item_name = UiKit.pretty_id(str(item.get("item_template_id", "")))
+		var qty := int(item.get("quantity", 1))
+		lines.append([item_name if qty <= 1 else "%s x%d" % [item_name, qty], UiKit.rarity_color(item.get("rarity", "common"))])
+	return lines
 
 
 # ---------------------------------------------------------------------------

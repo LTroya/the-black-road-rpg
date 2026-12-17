@@ -365,7 +365,8 @@ def animate(P):
                      {"Pelvis": (0, -0.70, 0.42)})),
     ])
 
-    # Signature moves for the boss AI / telegraphs (not used by the client yet).
+    # Signature moves, played by the client when the boss telegraphs a skill. The client times
+    # each clip so its midpoint lands on the server's detonation, so keep the impact centred.
     P.keyframes("Ground_Slam", [
         (1, *_stance()),
         (16, *_merge(_stance(), {"Spine": (-14, 0, 0), "Chest": (-10, 0, 0), "Head": (-6, 0, 0),
@@ -383,6 +384,32 @@ def animate(P):
                                  "Thigh_L": (40, 0, 6), "Shin_L": (-58, 0, 0), "Thigh_R": (40, 0, -6), "Shin_R": (-58, 0, 0)},
                      {"Pelvis": (0, -0.26, 0.11)})),
         (46, *_stance()),
+    ])
+    # Boulder_Toss: crouch, rip a boulder out of the ground, heave it overhead, hurl it forward.
+    # Release at frame 28 (the midpoint).
+    P.keyframes("Boulder_Toss", [
+        (1, *_stance()),
+        (12, *_merge(_stance(), {"Spine": (40, 0, 0), "Chest": (20, 0, 0), "Head": (-22, 0, 0),
+                                 "UpperArm_L": (82, 0, 4), "Forearm_L": (24, 0, 0),
+                                 "UpperArm_R": (82, 0, -4), "Forearm_R": (24, 0, 0),
+                                 "Thigh_L": (44, 0, 6), "Shin_L": (-66, 0, 0), "Thigh_R": (44, 0, -6), "Shin_R": (-66, 0, 0)},
+                     {"Pelvis": (0, -0.30, 0.12)})),
+        (22, *_merge(_stance(), {"Spine": (-18, 0, 0), "Chest": (-14, 0, 0), "Head": (-8, 0, 0),
+                                 "UpperArm_L": (172, 0, -4), "Forearm_L": (42, 0, 0),
+                                 "UpperArm_R": (172, 0, 4), "Forearm_R": (42, 0, 0),
+                                 "Thigh_R": (-10, 0, -4), "Shin_R": (-10, 0, 0)},
+                     {"Pelvis": (0, 0.03, -0.08)})),
+        (28, *_merge(_stance(), {"Spine": (30, 0, 0), "Chest": (18, 0, 0), "Head": (-20, 0, 0),
+                                 "UpperArm_L": (96, 0, 6), "Forearm_L": (6, 0, 0),
+                                 "UpperArm_R": (96, 0, -6), "Forearm_R": (6, 0, 0),
+                                 "Thigh_L": (34, 0, 6), "Shin_L": (-44, 0, 0), "Thigh_R": (-6, 0, -4), "Shin_R": (-14, 0, 0)},
+                     {"Pelvis": (0, -0.12, 0.14)})),
+        (40, *_merge(_stance(), {"Spine": (22, 0, 0), "Chest": (12, 0, 0), "Head": (-16, 0, 0),
+                                 "UpperArm_L": (58, 0, 10), "Forearm_L": (14, 0, 0),
+                                 "UpperArm_R": (58, 0, -10), "Forearm_R": (14, 0, 0),
+                                 "Thigh_L": (28, 0, 6), "Shin_L": (-38, 0, 0)},
+                     {"Pelvis": (0, -0.10, 0.10)})),
+        (56, *_stance()),
     ])
     P.keyframes("Roar", [
         (1, *_stance()),

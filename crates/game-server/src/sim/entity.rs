@@ -43,8 +43,8 @@ pub struct EnemyState {
     pub level: u8,
     /// Where it spawned / returns to when it leashes.
     pub home: Vec2,
-    /// Index into `RoomSim::spawn_slots` (respawn bookkeeping).
-    pub slot: usize,
+    /// Index into `RoomSim::spawn_slots` (respawn bookkeeping); `None` for boss summons.
+    pub slot: Option<usize>,
     /// `(player, threat)`; tiny (<= 8 players), kept as a Vec for deterministic iteration.
     pub threat: Vec<(EntityId, f32)>,
     /// Forced target and seconds left (taunt).
@@ -54,6 +54,20 @@ pub struct EnemyState {
     pub evading: bool,
     pub skill_cooldowns: Vec<f32>,
     pub pending_skill: Option<PendingSkill>,
+    /// Index into `MonsterDef::phases` (0 when the monster has none).
+    pub phase: usize,
+    /// Seconds the monster stands still without attacking (skill recovery, phase roar).
+    pub hold_secs: f32,
+    /// Seconds until each summon wave of the current phase.
+    pub summon_timers: Vec<f32>,
+    /// Living monsters this boss summoned.
+    pub summons: Vec<EntityId>,
+    /// The boss that summoned this monster.
+    pub summoner: Option<EntityId>,
+    /// Stat modifiers without phase bonuses (phases layer theirs on top).
+    pub base_modifiers: Vec<StatModifier>,
+    /// Personal loot was already rolled for this death.
+    pub looted: bool,
 }
 
 /// A telegraphed monster skill waiting to land.
@@ -62,6 +76,8 @@ pub struct PendingSkill {
     pub index: usize,
     pub pos: Vec2,
     pub remaining_secs: f32,
+    /// Follow-up hits still to come after this one (combo skills).
+    pub hits_left: u8,
 }
 
 impl EnemyState {
@@ -278,13 +294,14 @@ impl SimEntity {
         damage: f32,
         pos: Vec2,
         boss_id: Option<BossId>,
-        slot: usize,
+        slot: Option<usize>,
     ) -> Self {
+        let base_modifiers = def.stat_modifiers(level, max_hp, damage);
         let stat_profile = StatProfile {
             level,
             base: MONSTER_BASE_STATS,
             per_level: PrimaryStats::default(),
-            modifiers: def.stat_modifiers(level, max_hp, damage),
+            modifiers: base_modifiers.clone(),
         };
         let stats = stat_profile.derive(&[]);
         Self {
@@ -304,6 +321,13 @@ impl SimEntity {
                 evading: false,
                 skill_cooldowns: vec![0.0; def.skills.len()],
                 pending_skill: None,
+                phase: 0,
+                hold_secs: 0.0,
+                summon_timers: Vec::new(),
+                summons: Vec::new(),
+                summoner: None,
+                base_modifiers,
+                looted: false,
             })),
             pos,
             // Face the zone entrance (players arrive at the origin).
@@ -323,6 +347,26 @@ impl SimEntity {
             queued_cast: None,
             dead_secs: 0.0,
             since_damaged_secs: 0.0,
+        }
+    }
+
+    /// Layers a persisted build on a freshly spawned player: allocated points and worn gear.
+    pub fn apply_loadout(
+        &mut self,
+        allocated: PrimaryStats,
+        gear: &[StatModifier],
+        registry: &GameRegistry,
+    ) {
+        let base = &mut self.stat_profile.base;
+        base.strength += allocated.strength;
+        base.agility += allocated.agility;
+        base.intelligence += allocated.intelligence;
+        self.stat_profile.modifiers.extend_from_slice(gear);
+        let full_resource = self.resource >= self.stats.max_resource;
+        self.refresh_stats(registry);
+        self.hp = self.stats.max_hp;
+        if full_resource {
+            self.resource = self.stats.max_resource;
         }
     }
 
@@ -356,6 +400,13 @@ impl SimEntity {
 
     pub fn is_enemy(&self) -> bool {
         matches!(self.archetype, EntityArchetype::Enemy(_))
+    }
+
+    /// A monster winding up a telegraph, recovering from one, or roaring into a new phase:
+    /// it neither moves nor auto-attacks this tick.
+    pub fn is_holding(&self) -> bool {
+        self.enemy()
+            .is_some_and(|s| s.pending_skill.is_some() || s.hold_secs > 0.0)
     }
 
     pub fn enemy(&self) -> Option<&EnemyState> {

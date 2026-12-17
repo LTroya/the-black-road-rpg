@@ -1,0 +1,202 @@
+use app::config::rpg::Rpg;
+use app::models::{Account, BindState, Character, Item, Lobby, LobbyMember, LobbyStatus};
+use laravel::model::{create, joined, update};
+use laravel::testing::prelude::*;
+use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId};
+use rpg_core::protocol::{
+    CheckpointReason, GoldAward, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, sign_loot_checkpoint,
+};
+
+struct Raid {
+    lobby: Lobby,
+    tank: Character,
+    healer: Character,
+}
+
+async fn raid() -> laravel::Result<Raid> {
+    let lobby = Lobby::factory().in_progress().create().await?;
+    let account = Account::factory().create().await?;
+    let tank = create!(Character::factory() { account: &account, active_lobby_id: Some(lobby.id) }).await?;
+    let healer = create!(Character::factory() { account: &account, active_lobby_id: Some(lobby.id) }).await?;
+    for member in [&tank, &healer] {
+        lobby
+            .members()
+            .attach((member, joined!(LobbyMember { is_ready: true })))
+            .await?;
+    }
+    Ok(Raid { lobby, tank, healer })
+}
+
+fn boss_kill(raid: &Raid) -> LootCheckpoint {
+    let party = vec![CharacterId(raid.tank.id), CharacterId(raid.healer.id)];
+    LootCheckpoint {
+        checkpoint_id: laravel::str::uuid7(),
+        lobby_id: LobbyId(raid.lobby.id),
+        reason: CheckpointReason::BossKill,
+        issued_at: laravel::now().timestamp().as_second(),
+        drops: vec![
+            LootDrop {
+                recipient: CharacterId(raid.tank.id),
+                item_template_id: ItemTemplateId::from("adamantium_helm"),
+                quantity: 1,
+                source_monster_id: None,
+                participants: party.clone(),
+            },
+            LootDrop {
+                recipient: CharacterId(raid.healer.id),
+                item_template_id: ItemTemplateId::from("mat_adamantium_ingot"),
+                quantity: 120,
+                source_monster_id: None,
+                participants: party,
+            },
+        ],
+        gold: vec![GoldAward {
+            character_id: CharacterId(raid.healer.id),
+            amount: 75,
+        }],
+    }
+}
+
+fn signed(checkpoint: &LootCheckpoint) -> (String, String) {
+    let secret = laravel::config().section::<Rpg>().resolved_join_token_secret();
+    let (body, signature) = sign_loot_checkpoint(checkpoint, &secret).expect("checkpoint signs");
+    (String::from_utf8(body).expect("json is utf-8"), signature)
+}
+
+#[laravel::test]
+async fn signed_checkpoints_persist_personal_loot_exactly_once(app: Application) -> laravel::Result<()> {
+    let raid = raid().await?;
+    let checkpoint = boss_kill(&raid);
+    let (body, signature) = signed(&checkpoint);
+
+    for duplicate in [false, true] {
+        app.post("/api/game-server/checkpoints")
+            .header("content-type", "application/json")
+            .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &signature)
+            .body(body.clone())
+            .await
+            .assert_ok()
+            .assert_json_path("duplicate", duplicate);
+    }
+
+    let helm = Item::query()
+        .filter(Item::owner_character_id.eq(raid.tank.id))
+        .first()
+        .await?
+        .expect("tank received the helm");
+    assert_eq!(helm.template_id, "adamantium_helm");
+    assert_eq!(helm.bind_state, BindState::PartyWindow);
+    assert!(helm.tradeable_until.is_some());
+    assert_eq!(helm.eligible_party_ids.len(), 2);
+
+    let ingot_stacks: Vec<i32> = Item::query()
+        .filter(Item::owner_character_id.eq(raid.healer.id))
+        .order_by(Item::slot_index.asc())
+        .get()
+        .await?
+        .iter()
+        .map(|item| item.quantity)
+        .collect();
+    assert_eq!(ingot_stacks, vec![99, 21]);
+    assert_eq!(Character::find_or_fail(raid.healer.id).await?.gold, 75);
+    app.assert_database_count("loot_checkpoints", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn checkpoints_reject_forged_stale_and_foreign_payloads(app: Application) -> laravel::Result<()> {
+    let raid = raid().await?;
+    let checkpoint = boss_kill(&raid);
+    let (body, signature) = signed(&checkpoint);
+
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .body(body.clone())
+        .await
+        .assert_unauthorized();
+
+    let forged = body.replace("\"amount\":75", "\"amount\":75000");
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &signature)
+        .body(forged)
+        .await
+        .assert_unauthorized();
+
+    let mut stale = boss_kill(&raid);
+    stale.issued_at -= 3_600;
+    let (stale_body, stale_signature) = signed(&stale);
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &stale_signature)
+        .body(stale_body)
+        .await
+        .assert_unauthorized();
+
+    let outsider = Character::factory().create().await?;
+    let mut foreign = boss_kill(&raid);
+    foreign.gold[0].character_id = CharacterId(outsider.id);
+    let (foreign_body, foreign_signature) = signed(&foreign);
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &foreign_signature)
+        .body(foreign_body)
+        .await
+        .assert_unprocessable();
+
+    let mut unknown = boss_kill(&raid);
+    unknown.drops[0].item_template_id = ItemTemplateId::from("excalibur");
+    let (unknown_body, unknown_signature) = signed(&unknown);
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &unknown_signature)
+        .body(unknown_body)
+        .await
+        .assert_unprocessable();
+
+    let closed = Lobby::factory().closed().create().await?;
+    let mut late = boss_kill(&raid);
+    late.lobby_id = LobbyId(closed.id);
+    let (late_body, late_signature) = signed(&late);
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &late_signature)
+        .body(late_body)
+        .await
+        .assert_status(409);
+
+    app.assert_database_empty("item_instances").await;
+    app.assert_database_empty("loot_checkpoints").await;
+    assert_eq!(Character::find_or_fail(raid.healer.id).await?.gold, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn final_checkpoints_are_accepted_shortly_after_the_lobby_closes(app: Application) -> laravel::Result<()> {
+    let mut raid = raid().await?;
+    update!(raid.lobby { status: LobbyStatus::Closed }).await?;
+
+    let (body, signature) = signed(&boss_kill(&raid));
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &signature)
+        .body(body)
+        .await
+        .assert_ok()
+        .assert_json_path("duplicate", false);
+    assert_eq!(Character::find_or_fail(raid.healer.id).await?.gold, 75);
+
+    app.travel(16.minutes());
+    let (late_body, late_signature) = signed(&boss_kill(&raid));
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &late_signature)
+        .body(late_body)
+        .await
+        .assert_status(409);
+    app.assert_database_count("loot_checkpoints", 1).await;
+
+    Ok(())
+}

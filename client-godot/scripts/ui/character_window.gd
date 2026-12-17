@@ -1,0 +1,536 @@
+class_name CharacterWindow
+extends Control
+## Character window (I): Paper-Doll + backpack/bank, professions, direct trades and Craft
+## Commissions. Pure presentation over the Layer 1 API — the control plane validates and executes
+## every move inside one ACID transaction and the window simply re-renders its answer.
+
+const PAPER_DOLL_SLOTS := ["weapon", "offhand", "helm", "chest", "boots", "amulet", "ring1", "ring2"]
+## Mirrors `rpg_core::crafting::ProfessionKind` (protocol enum, not catalog content).
+const PROFESSIONS := ["blacksmith", "armorsmith", "alchemist", "jewelcrafter", "enchanter"]
+const STAT_ROWS := [
+	["max_hp", "Health", "%d"],
+	["max_resource", "Resource", "%d"],
+	["attack_power", "Attack power", "%d"],
+	["spell_power", "Spell power", "%d"],
+	["healing_power", "Healing power", "%d"],
+	["armor", "Armor", "%d"],
+	["magic_resist", "Magic resist", "%d"],
+	["crit_chance", "Crit chance", "%.1f%%"],
+	["block_chance", "Block chance", "%.1f%%"],
+	["move_speed", "Move speed", "%.2f"],
+]
+
+var api: ControlPlaneApi = null
+var character: Dictionary = {}
+var lobby: Dictionary = {}
+
+var _tabs: TabContainer = null
+var _status: Label = null
+var _busy: bool = false
+var _inventory: Dictionary = {}
+var _recipes: Array = []
+
+var _inv_tab: HBoxContainer = null
+var _prof_tab: VBoxContainer = null
+var _trade_tab: VBoxContainer = null
+var _craft_tab: VBoxContainer = null
+
+
+func setup(control_plane: ControlPlaneApi) -> void:
+	api = control_plane
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var win := UiKit.window("Character", Vector2(1040, 640))
+	add_child(win.panel)
+	win.close.pressed.connect(func() -> void: visible = false)
+
+	_tabs = TabContainer.new()
+	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	win.body.add_child(_tabs)
+	_inv_tab = HBoxContainer.new()
+	_inv_tab.name = "Inventory"
+	_inv_tab.add_theme_constant_override("separation", 14)
+	_prof_tab = _tab_box("Professions")
+	_trade_tab = _tab_box("Trades")
+	_craft_tab = _tab_box("Commissions")
+	_tabs.add_child(_inv_tab)
+	_tabs.add_child(_prof_tab)
+	_tabs.add_child(_trade_tab)
+	_tabs.add_child(_craft_tab)
+	_tabs.tab_changed.connect(func(_i: int) -> void: refresh())
+
+	var footer := UiKit.row()
+	_status = UiKit.wrap_prose(UiKit.label("", 12, UiKit.MUTED))
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(_status)
+	var refresh_btn := UiKit.button("Refresh", 90)
+	refresh_btn.pressed.connect(func() -> void: refresh())
+	footer.add_child(refresh_btn)
+	win.body.add_child(footer)
+	_render_placeholder()
+
+
+func set_character(c: Dictionary) -> void:
+	character = c
+	_inventory = {}
+	if visible:
+		refresh()
+
+
+func set_lobby(l: Dictionary) -> void:
+	lobby = l
+
+
+func open() -> void:
+	visible = true
+	refresh()
+
+
+func show_status(message: String, is_error: bool = false) -> void:
+	if _status != null:
+		_status.text = message
+		_status.add_theme_color_override("font_color", UiKit.ERROR if is_error else UiKit.MUTED)
+
+
+## Reloads the visible tab from the server.
+func refresh() -> void:
+	if _tabs == null:
+		return
+	if api == null or not api.is_authenticated() or character.is_empty():
+		_render_placeholder()
+		return
+	match _tabs.current_tab:
+		0:
+			await _load_inventory()
+			_render_inventory()
+		1:
+			await _render_professions()
+		2:
+			await _load_inventory()
+			await _render_trades()
+		3:
+			await _load_inventory()
+			await _render_commissions()
+
+
+# --- Inventory / Paper-Doll ----------------------------------------------------------------------
+
+func _load_inventory() -> void:
+	var res := await api.inventory(str(character.get("id", "")))
+	if res.ok and res.data is Dictionary:
+		_inventory = res.data
+	else:
+		show_status(res.error, true)
+
+
+func _render_inventory() -> void:
+	UiKit.clear(_inv_tab)
+	if _inventory.is_empty():
+		return
+	var cid := str(character.get("id", ""))
+
+	var doll := VBoxContainer.new()
+	doll.custom_minimum_size = Vector2(300, 0)
+	_inv_tab.add_child(doll)
+	doll.add_child(UiKit.label("%s — %s" % [str(character.get("name", "")), UiKit.gold_text(_inventory.get("gold", 0))], 15, UiKit.GOLD))
+	doll.add_child(UiKit.label("Equipped", 13, UiKit.MUTED))
+	for entry in _inventory.get("equipment", []):
+		var slot := str(entry.get("slot", ""))
+		var r := UiKit.row(6)
+		var slot_label := UiKit.label(UiKit.pretty_id(slot), 12, UiKit.MUTED)
+		slot_label.custom_minimum_size = Vector2(70, 0)
+		r.add_child(slot_label)
+		var item: Variant = entry.get("item", null)
+		if item is Dictionary:
+			r.add_child(_item_label(item, 180))
+			var off := UiKit.button("Unequip")
+			off.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.unequip(cid, slot), "Unequipped."))
+			r.add_child(off)
+		else:
+			r.add_child(UiKit.label("— empty —", 12, Color(0.45, 0.47, 0.52)))
+		doll.add_child(r)
+	doll.add_child(HSeparator.new())
+	_render_bonuses(doll)
+
+	var bags := VBoxContainer.new()
+	bags.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inv_tab.add_child(bags)
+	var cap: Dictionary = _inventory.get("capacity", {})
+	bags.add_child(UiKit.label("Backpack %d/%d" % [int(cap.get("backpack_used", 0)), int(cap.get("backpack", 30))], 13, UiKit.MUTED))
+	var pack := UiKit.scroll_list(260)
+	bags.add_child(pack.scroll)
+	if _inventory.get("backpack", []).is_empty():
+		pack.list.add_child(UiKit.label("Empty. Defeat monsters in a lobby match — your personal loot is saved here.", 12, UiKit.MUTED))
+	for item in _inventory.get("backpack", []):
+		pack.list.add_child(_backpack_row(cid, item))
+	bags.add_child(UiKit.label("Bank %d/%d" % [int(cap.get("bank_used", 0)), int(cap.get("bank", 60))], 13, UiKit.MUTED))
+	var bank := UiKit.scroll_list(120)
+	bags.add_child(bank.scroll)
+	for item in _inventory.get("bank", []):
+		var r := UiKit.row(6)
+		r.add_child(_item_label(item, 300))
+		var item_id := str(item.get("id", ""))
+		var take := UiKit.button("To backpack")
+		take.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.move_item(cid, item_id, "backpack"), "Moved to backpack."))
+		r.add_child(take)
+		bank.list.add_child(r)
+	var escrow: Array = _inventory.get("escrow", [])
+	if not escrow.is_empty():
+		bags.add_child(UiKit.label("In escrow for commissions: %s" % ", ".join(escrow.map(func(i: Dictionary) -> String: return _item_name(i))), 11, UiKit.MUTED))
+
+
+func _backpack_row(cid: String, item: Dictionary) -> HBoxContainer:
+	var r := UiKit.row(6)
+	r.add_child(_item_label(item, 300))
+	var item_id := str(item.get("id", ""))
+	var template: Dictionary = item.get("template", {}) if item.get("template", null) is Dictionary else {}
+	if template.get("equip_slot", null) != null:
+		var wear := UiKit.button("Equip")
+		wear.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.equip(cid, item_id), "Equipped %s." % _item_name(item)))
+		r.add_child(wear)
+	var stash := UiKit.button("Bank")
+	stash.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.move_item(cid, item_id, "bank"), "Moved to bank."))
+	r.add_child(stash)
+	var drop := UiKit.button("Destroy")
+	drop.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.destroy_item(cid, item_id), "Destroyed %s." % _item_name(item)))
+	r.add_child(drop)
+	return r
+
+
+func _render_bonuses(parent: VBoxContainer) -> void:
+	var base: Dictionary = _inventory.get("base_stats", {}) if _inventory.get("base_stats", null) is Dictionary else {}
+	var total: Dictionary = _inventory.get("derived_stats", {}) if _inventory.get("derived_stats", null) is Dictionary else {}
+	parent.add_child(UiKit.label("Stats (gear bonus in green)", 13, UiKit.MUTED))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 16)
+	parent.add_child(grid)
+	for row in STAT_ROWS:
+		var key: String = row[0]
+		var factor := 100.0 if key.ends_with("_chance") else 1.0
+		var value := float(total.get(key, 0.0)) * factor
+		var delta := value - float(base.get(key, 0.0)) * factor
+		grid.add_child(UiKit.label(row[1], 12, UiKit.MUTED))
+		var txt: String = row[2] % value
+		if absf(delta) > 0.001:
+			txt += ("  (+" + row[2] + ")") % delta
+		grid.add_child(UiKit.label(txt, 12, UiKit.GOOD if delta > 0.001 else UiKit.TEXT))
+	var bonuses: Dictionary = _inventory.get("bonuses", {})
+	for set_bonus in bonuses.get("sets", []):
+		var tiers: Array = set_bonus.get("active_tiers", [])
+		var next: Variant = set_bonus.get("next_tier", null)
+		var line := "%s: %d pieces" % [str(set_bonus.get("display_name", "")), int(set_bonus.get("pieces_equipped", 0))]
+		if not tiers.is_empty():
+			line += " · active %s" % ", ".join(tiers.map(func(t: Variant) -> String: return "%dpc" % int(t)))
+		if next != null:
+			line += " · next at %dpc" % int(next)
+		parent.add_child(UiKit.label(line, 12, Color(1.0, 0.75, 0.35)))
+
+
+# --- Professions ---------------------------------------------------------------------------------
+
+func _render_professions() -> void:
+	var cid := str(character.get("id", ""))
+	var res := await api.professions(cid)
+	if not res.ok:
+		show_status(res.error, true)
+		return
+	if _recipes.is_empty():
+		var rec := await api.recipes()
+		_recipes = rec.data if rec.ok and rec.data is Array else []
+	UiKit.clear(_prof_tab)
+	var sheet: Dictionary = res.data
+	var learned: Array = sheet.get("professions", [])
+	var max_professions := int(sheet.get("max_professions", 2))
+	_prof_tab.add_child(UiKit.label("Professions %d/%d — a hero can master at most %d. Forgetting one erases its progress." % [learned.size(), max_professions, max_professions], 13, UiKit.MUTED))
+	var known := []
+	for p in learned:
+		var kind := str(p.get("profession", ""))
+		known.append(kind)
+		var r := UiKit.row()
+		var xp := int(p.get("xp", 0))
+		r.add_child(UiKit.label("%s — level %d" % [UiKit.pretty_id(kind), int(p.get("level", 1))], 14, UiKit.GOLD))
+		var bar := ProgressBar.new()
+		bar.custom_minimum_size = Vector2(200, 16)
+		bar.max_value = 1000
+		bar.value = xp % 1000
+		bar.show_percentage = false
+		r.add_child(bar)
+		r.add_child(UiKit.label("%d xp" % xp, 12, UiKit.MUTED))
+		var forget := UiKit.button("Forget")
+		forget.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.forget_profession(cid, kind), "Forgot %s." % UiKit.pretty_id(kind)))
+		r.add_child(forget)
+		_prof_tab.add_child(r)
+
+	if learned.size() < max_professions:
+		var learn_row := UiKit.row()
+		var pick := OptionButton.new()
+		var choices := PROFESSIONS.filter(func(k: String) -> bool: return not known.has(k))
+		for k in choices:
+			pick.add_item(UiKit.pretty_id(k))
+		learn_row.add_child(pick)
+		var learn := UiKit.button("Learn", 90)
+		learn.pressed.connect(func() -> void:
+			if choices.is_empty():
+				return
+			var kind: String = choices[maxi(0, pick.selected)]
+			_act(func() -> Dictionary: return await api.learn_profession(cid, kind), "Learned %s." % UiKit.pretty_id(kind))
+		)
+		learn_row.add_child(learn)
+		_prof_tab.add_child(learn_row)
+
+	_prof_tab.add_child(HSeparator.new())
+	_prof_tab.add_child(UiKit.label("Recipes (crafted through Commissions while in a lobby with the requester)", 13, UiKit.MUTED))
+	var lst := UiKit.scroll_list(300)
+	_prof_tab.add_child(lst.scroll)
+	for recipe in _recipes:
+		var kind := str(recipe.get("profession", ""))
+		var mine := known.has(kind)
+		lst.list.add_child(UiKit.label("%s  ·  %s %d  ·  %s" % [str(recipe.get("output_name", recipe.get("display_name", ""))), UiKit.pretty_id(kind), int(recipe.get("required_profession_level", 1)), _ingredients_text(recipe)], 12, UiKit.TEXT if mine else UiKit.MUTED))
+
+
+# --- Trades --------------------------------------------------------------------------------------
+
+func _render_trades() -> void:
+	var res := await api.trades()
+	UiKit.clear(_trade_tab)
+	var me := str(character.get("id", ""))
+	var partners := _lobby_partners()
+
+	_trade_tab.add_child(UiKit.label("Direct trade — both heroes must share a lobby. Items and gold swap atomically when the other side accepts.", 12, UiKit.MUTED))
+	if partners.is_empty():
+		_trade_tab.add_child(UiKit.label("Join a lobby with another hero to propose a trade.", 13, UiKit.GOLD))
+	else:
+		var form := UiKit.row()
+		var partner_pick := OptionButton.new()
+		for p in partners:
+			partner_pick.add_item(str(p.get("name", "")))
+		form.add_child(UiKit.label("With", 12))
+		form.add_child(partner_pick)
+		var give_gold := UiKit.spin(0, 1_000_000, 0)
+		var want_gold := UiKit.spin(0, 1_000_000, 0)
+		form.add_child(UiKit.label("Give gold", 12))
+		form.add_child(give_gold)
+		form.add_child(UiKit.label("Ask gold", 12))
+		form.add_child(want_gold)
+		_trade_tab.add_child(form)
+
+		_trade_tab.add_child(UiKit.label("Offer items from your backpack:", 12, UiKit.MUTED))
+		var picks := UiKit.scroll_list(130)
+		_trade_tab.add_child(picks.scroll)
+		var boxes: Array = []
+		for item in _inventory.get("backpack", []):
+			var box := CheckBox.new()
+			box.text = "%s  [%s]" % [_item_name(item), str(item.get("effective_bind_state", "")).replace("_", " ")]
+			box.disabled = str(item.get("effective_bind_state", "")) == "soulbound"
+			box.set_meta("item_id", str(item.get("id", "")))
+			picks.list.add_child(box)
+			boxes.append(box)
+		var propose := UiKit.button("Propose trade", 140)
+		propose.pressed.connect(func() -> void:
+			var partner: Dictionary = partners[maxi(0, partner_pick.selected)]
+			var ids: Array = []
+			for b in boxes:
+				if b.button_pressed:
+					ids.append(b.get_meta("item_id"))
+			_act(func() -> Dictionary: return await api.propose_trade(me, str(partner.get("character_id", "")), ids, int(give_gold.value), int(want_gold.value)), "Trade proposed — waiting for %s." % str(partner.get("name", "")))
+		)
+		_trade_tab.add_child(propose)
+
+	_trade_tab.add_child(HSeparator.new())
+	_trade_tab.add_child(UiKit.label("Your trades", 13, UiKit.MUTED))
+	var lst := UiKit.scroll_list(200)
+	_trade_tab.add_child(lst.scroll)
+	if not res.ok:
+		show_status(res.error, true)
+		return
+	for t in res.data:
+		var trade_id := str(t.get("id", ""))
+		var status := str(t.get("status", ""))
+		var incoming := str(t.get("recipient_id", "")) == me
+		var outgoing := str(t.get("initiator_id", "")) == me
+		if not incoming and not outgoing:
+			continue
+		var offered: Array = t.get("offered_items", []).map(func(i: Dictionary) -> String: return _item_name(i))
+		var r := UiKit.row()
+		var summary := "%s · %s · gives [%s] + %s · asks %s" % [
+			"INCOMING" if incoming else "SENT", status.to_upper(),
+			", ".join(offered) if not offered.is_empty() else "no items",
+			UiKit.gold_text(t.get("offered_gold", 0)), UiKit.gold_text(t.get("requested_gold", 0)),
+		]
+		var line := UiKit.label(summary, 12, UiKit.GOLD if status == "pending" else UiKit.MUTED)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r.add_child(line)
+		if status == "pending":
+			if incoming:
+				var accept := UiKit.button("Accept")
+				accept.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.accept_trade(trade_id), "Trade completed."))
+				r.add_child(accept)
+			var cancel := UiKit.button("Decline" if incoming else "Cancel")
+			cancel.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.cancel_trade(trade_id), "Trade cancelled."))
+			r.add_child(cancel)
+		lst.list.add_child(r)
+
+
+# --- Craft Commissions ---------------------------------------------------------------------------
+
+func _render_commissions() -> void:
+	if _recipes.is_empty():
+		var rec := await api.recipes()
+		_recipes = rec.data if rec.ok and rec.data is Array else []
+	var res := await api.craft_orders()
+	UiKit.clear(_craft_tab)
+	var me := str(character.get("id", ""))
+	_craft_tab.add_child(UiKit.label("Craft Commission — your materials go into escrow; the crafter (who must know the profession) turns them into the item for you. Cancel any time before it is crafted to get everything back.", 12, UiKit.MUTED))
+
+	var crafters := _lobby_partners()
+	crafters.push_front({"character_id": me, "name": "%s (me)" % str(character.get("name", ""))})
+	var form := UiKit.row()
+	var recipe_pick := OptionButton.new()
+	for recipe in _recipes:
+		recipe_pick.add_item("%s (%s)" % [str(recipe.get("output_name", "")), UiKit.pretty_id(str(recipe.get("profession", "")))])
+	var crafter_pick := OptionButton.new()
+	for c in crafters:
+		crafter_pick.add_item(str(c.get("name", "")))
+	var tip := UiKit.spin(0, 1_000_000, 0, 100)
+	form.add_child(recipe_pick)
+	form.add_child(UiKit.label("Crafter", 12))
+	form.add_child(crafter_pick)
+	form.add_child(UiKit.label("Tip", 12))
+	form.add_child(tip)
+	var order := UiKit.button("Commission", 120)
+	order.pressed.connect(func() -> void:
+		if _recipes.is_empty():
+			return
+		var recipe: Dictionary = _recipes[maxi(0, recipe_pick.selected)]
+		var crafter: Dictionary = crafters[maxi(0, crafter_pick.selected)]
+		_act(func() -> Dictionary: return await api.create_craft_order(me, str(crafter.get("character_id", "")), str(recipe.get("id", "")), int(tip.value)), "Commission placed; materials are in escrow.")
+	)
+	form.add_child(order)
+	_craft_tab.add_child(form)
+	if not _recipes.is_empty():
+		var needs := UiKit.label("", 11, UiKit.MUTED)
+		var show_needs := func(i: int) -> void: needs.text = "Needs: %s" % _ingredients_text(_recipes[i])
+		show_needs.call(0)
+		recipe_pick.item_selected.connect(show_needs)
+		_craft_tab.add_child(needs)
+
+	_craft_tab.add_child(HSeparator.new())
+	_craft_tab.add_child(UiKit.label("Commissions", 13, UiKit.MUTED))
+	var lst := UiKit.scroll_list(280)
+	_craft_tab.add_child(lst.scroll)
+	if not res.ok:
+		show_status(res.error, true)
+		return
+	for o in res.data:
+		var order_id := str(o.get("id", ""))
+		var status := str(o.get("status", ""))
+		var as_requester := str(o.get("requester_id", "")) == me
+		var as_crafter := str(o.get("crafter_id", "")) == me
+		if not as_requester and not as_crafter:
+			continue
+		var recipe: Dictionary = o.get("recipe", {}) if o.get("recipe", null) is Dictionary else {}
+		var r := UiKit.row()
+		var who := "for me" if as_requester and not as_crafter else ("I craft" if as_crafter and not as_requester else "self-craft")
+		var line := UiKit.label("%s · %s · %s · tip %s" % [str(recipe.get("display_name", o.get("recipe_id", ""))), who, status.to_upper(), UiKit.gold_text(o.get("tip_gold", 0))], 12, UiKit.GOLD if status == "open" else UiKit.MUTED)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r.add_child(line)
+		if status == "open":
+			if as_crafter:
+				var craft := UiKit.button("Craft")
+				craft.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.fulfill_craft_order(order_id), "Crafted and delivered."))
+				r.add_child(craft)
+			if as_requester:
+				var cancel := UiKit.button("Cancel")
+				cancel.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.cancel_craft_order(order_id), "Commission cancelled; materials returned."))
+				r.add_child(cancel)
+		lst.list.add_child(r)
+
+
+# --- Helpers -------------------------------------------------------------------------------------
+
+func _act(call: Callable, success: String) -> void:
+	if _busy:
+		return
+	_busy = true
+	show_status("Working...")
+	var res: Dictionary = await call.call()
+	_busy = false
+	if res.ok:
+		show_status(success)
+		await refresh()
+	else:
+		show_status(res.error, true)
+
+
+func _lobby_partners() -> Array:
+	var me := str(character.get("id", ""))
+	var out: Array = []
+	for m in lobby.get("members", []):
+		if str(m.get("character_id", "")) != me:
+			out.append(m)
+	return out
+
+
+func _item_label(item: Dictionary, width: float) -> Label:
+	var template: Dictionary = item.get("template", {}) if item.get("template", null) is Dictionary else {}
+	var l := UiKit.label(_item_name(item), 13, UiKit.rarity_color(template.get("rarity", "common")))
+	l.custom_minimum_size = Vector2(width, 0)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.mouse_filter = Control.MOUSE_FILTER_PASS
+	l.tooltip_text = _item_tooltip(item)
+	return l
+
+
+static func _item_name(item: Dictionary) -> String:
+	var template: Dictionary = item.get("template", {}) if item.get("template", null) is Dictionary else {}
+	var display := str(template.get("display_name", UiKit.pretty_id(str(item.get("template_id", "")))))
+	var qty := int(item.get("quantity", 1))
+	return display if qty <= 1 else "%s x%d" % [display, qty]
+
+
+static func _item_tooltip(item: Dictionary) -> String:
+	var template: Dictionary = item.get("template", {}) if item.get("template", null) is Dictionary else {}
+	var lines: PackedStringArray = [str(template.get("display_name", item.get("template_id", "")))]
+	lines.append("%s %s · %s" % [UiKit.pretty_id(str(template.get("rarity", ""))), UiKit.pretty_id(str(template.get("kind", ""))), UiKit.pretty_id(str(item.get("effective_bind_state", "")))])
+	for m in template.get("stat_modifiers", []):
+		var value := float(m.get("value", 0.0))
+		var pct := str(m.get("op", "")) == "percent_add" or str(m.get("stat", "")).ends_with("_chance")
+		lines.append(("+%.0f%% %s" % [value * 100.0, UiKit.pretty_id(str(m.get("stat", "")))]) if pct else ("+%d %s" % [roundi(value), UiKit.pretty_id(str(m.get("stat", "")))]))
+	var req: Dictionary = template.get("requirements", {}) if template.get("requirements", null) is Dictionary else {}
+	if int(req.get("min_level", 0)) > 1:
+		lines.append("Requires level %d" % int(req.get("min_level", 0)))
+	if template.get("set_id", null) != null:
+		lines.append("Part of a set")
+	var desc := str(template.get("description", ""))
+	if not desc.is_empty():
+		lines.append(desc)
+	return "\n".join(lines)
+
+
+static func _ingredients_text(recipe: Dictionary) -> String:
+	var names: Array = recipe.get("ingredient_names", [])
+	var parts: PackedStringArray = []
+	var ingredients: Array = recipe.get("ingredients", [])
+	for i in ingredients.size():
+		var n := str(names[i]) if i < names.size() else UiKit.pretty_id(str(ingredients[i].get("item_template_id", "")))
+		parts.append("%d× %s" % [int(ingredients[i].get("quantity", 1)), n])
+	return ", ".join(parts)
+
+
+func _tab_box(tab_name: String) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.name = tab_name
+	box.add_theme_constant_override("separation", 8)
+	return box
+
+
+func _render_placeholder() -> void:
+	for tab in [_inv_tab, _prof_tab, _trade_tab, _craft_tab]:
+		if tab == null:
+			continue
+		UiKit.clear(tab)
+		tab.add_child(UiKit.label("Log in and select a hero in the Online window (L) to see your saved inventory, professions, trades and commissions.", 13, UiKit.MUTED))

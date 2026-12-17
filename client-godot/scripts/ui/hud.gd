@@ -9,8 +9,12 @@ signal hero_class_changed(hello_options: Dictionary)
 signal disconnect_requested()
 signal ability_slot_clicked(slot: String)
 signal toggle_camera_lock_requested()
+signal online_requested()
+signal character_window_requested()
 
 const MAX_LOG_LINES := 7
+const MAX_TOASTS := 4
+const TOAST_SECS := 5.5
 
 var _floating_layer: Control = null
 var _status_label: Label = null
@@ -40,7 +44,13 @@ var _cast_bar: ProgressBar = null
 var _cast_label: Label = null
 
 var _log_label: RichTextLabel = null
+var _announce_box: VBoxContainer = null
+var _announce_title: Label = null
+var _announce_subtitle: Label = null
+var _announce_tween: Tween = null
 var _log_entries: Array[String] = []
+var _toast_box: VBoxContainer = null
+var _account_label: Label = null
 
 
 func _ready() -> void:
@@ -206,6 +216,122 @@ func push_combat_log(bbcode_line: String) -> void:
 		_log_label.text = "\n".join(_log_entries)
 
 
+## Big centred banner (boss phase changes). Fades out on its own.
+func show_announcement(title: String, subtitle: String, color: Color, hold_secs: float = 2.6) -> void:
+	if _announce_box == null:
+		return
+	_announce_title.text = title
+	_announce_title.add_theme_color_override("font_color", color)
+	_announce_subtitle.text = subtitle
+	_announce_subtitle.visible = not subtitle.is_empty()
+	if _announce_tween != null and _announce_tween.is_valid():
+		_announce_tween.kill()
+	_announce_box.modulate = Color(1, 1, 1, 0)
+	_announce_box.scale = Vector2(1.15, 1.15)
+	_announce_box.visible = true
+	_announce_tween = create_tween()
+	_announce_tween.set_parallel(true)
+	_announce_tween.tween_property(_announce_box, "modulate:a", 1.0, 0.18)
+	_announce_tween.tween_property(_announce_box, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_announce_tween.chain().tween_property(_announce_box, "modulate:a", 0.0, 0.6).set_delay(hold_secs)
+
+
+func get_announcement_text() -> String:
+	return _announce_title.text if _announce_title != null and _announce_box.visible else ""
+
+
+func _build_announcement(root: Control) -> void:
+	_announce_box = VBoxContainer.new()
+	_announce_box.name = "Announcement"
+	_announce_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_announce_box.offset_left = -420
+	_announce_box.offset_right = 420
+	_announce_box.offset_top = 180
+	_announce_box.offset_bottom = 280
+	_announce_box.pivot_offset = Vector2(420, 50)
+	_announce_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_announce_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_announce_box.visible = false
+	root.add_child(_announce_box)
+
+	_announce_title = Label.new()
+	_announce_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_announce_title.add_theme_font_size_override("font_size", 40)
+	_announce_title.add_theme_constant_override("outline_size", 10)
+	_announce_title.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.03))
+	_announce_box.add_child(_announce_title)
+
+	_announce_subtitle = Label.new()
+	_announce_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_announce_subtitle.add_theme_font_size_override("font_size", 20)
+	_announce_subtitle.add_theme_constant_override("outline_size", 6)
+	_announce_subtitle.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.03))
+	_announce_subtitle.add_theme_color_override("font_color", Color(0.92, 0.88, 0.82))
+	_announce_box.add_child(_announce_subtitle)
+
+
+func set_account_label(text_value: String) -> void:
+	if _account_label != null:
+		_account_label.text = text_value
+
+
+## Loot notification card (top-right). `lines` = [[text, color], ...]. Purely presentational:
+## the server already rolled and (for saved heroes) checkpointed the drop.
+func show_loot_toast(title: String, lines: Array, footnote: String) -> void:
+	if _toast_box == null:
+		return
+	var card := PanelContainer.new()
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.08, 0.05, 0.92), Color(0.95, 0.78, 0.30, 0.9)))
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(vb)
+	var head := Label.new()
+	head.text = title
+	head.add_theme_font_size_override("font_size", 14)
+	head.add_theme_color_override("font_color", Color(1.0, 0.84, 0.40))
+	vb.add_child(head)
+	for entry in lines:
+		var l := Label.new()
+		l.text = str(entry[0])
+		l.add_theme_font_size_override("font_size", 13)
+		l.add_theme_color_override("font_color", entry[1])
+		vb.add_child(l)
+	if not footnote.is_empty():
+		var foot := Label.new()
+		foot.text = footnote
+		foot.add_theme_font_size_override("font_size", 10)
+		foot.add_theme_color_override("font_color", Color(0.70, 0.72, 0.78))
+		vb.add_child(foot)
+	_toast_box.add_child(card)
+	while _toast_box.get_child_count() > MAX_TOASTS:
+		var oldest := _toast_box.get_child(0)
+		_toast_box.remove_child(oldest)
+		oldest.queue_free()
+	var tween := card.create_tween()
+	tween.tween_interval(TOAST_SECS)
+	tween.tween_property(card, "modulate:a", 0.0, 0.5)
+	tween.tween_callback(card.queue_free)
+
+
+func get_toast_count() -> int:
+	return _toast_box.get_child_count() if _toast_box != null else 0
+
+
+func _build_toasts(root: Control) -> void:
+	_toast_box = VBoxContainer.new()
+	_toast_box.name = "LootToasts"
+	_toast_box.anchor_left = 1.0
+	_toast_box.anchor_right = 1.0
+	_toast_box.offset_left = -300
+	_toast_box.offset_right = -14
+	_toast_box.offset_top = 96
+	_toast_box.offset_bottom = 560
+	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_box.add_theme_constant_override("separation", 6)
+	root.add_child(_toast_box)
+
+
 func spawn_floating_text(camera: Camera3D, world_pos: Vector3, text_value: String, color: Color, is_crit: bool = false) -> void:
 	if _floating_layer == null or camera == null:
 		return
@@ -232,6 +358,8 @@ func _build_ui() -> void:
 	_build_target_frame(root)
 	_build_bottom_action_bar(root)
 	_build_combat_log(root)
+	_build_announcement(root)
+	_build_toasts(root)
 
 
 func _build_top_bar(root: Control) -> void:
@@ -240,13 +368,25 @@ func _build_top_bar(root: Control) -> void:
 	bar.offset_left = 10
 	bar.offset_right = -10
 	bar.offset_top = 8
-	bar.offset_bottom = 52
+	bar.offset_bottom = 84
 	bar.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.09, 0.13, 0.88), Color(0.68, 0.52, 0.24, 0.7)))
 	root.add_child(bar)
 
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 4)
+	bar.add_child(rows)
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 10)
-	bar.add_child(hbox)
+	rows.add_child(hbox)
+	# Second row: sandbox / dev connection controls (online play goes through the Online window).
+	var dev := HBoxContainer.new()
+	dev.add_theme_constant_override("separation", 8)
+	rows.add_child(dev)
+	var dev_label := Label.new()
+	dev_label.text = "Sandbox:"
+	dev_label.add_theme_font_size_override("font_size", 12)
+	dev_label.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))
+	dev.add_child(dev_label)
 
 	var title := Label.new()
 	title.text = "BLACK ROAD RPG"
@@ -269,27 +409,45 @@ func _build_top_bar(root: Control) -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.add_child(spacer)
 
+	_account_label = Label.new()
+	_account_label.text = "Offline sandbox"
+	_account_label.add_theme_font_size_override("font_size", 12)
+	_account_label.add_theme_color_override("font_color", Color(0.75, 0.80, 0.88))
+	hbox.add_child(_account_label)
+
+	var online_btn := Button.new()
+	online_btn.text = "Online [L]"
+	online_btn.focus_mode = Control.FOCUS_NONE
+	online_btn.pressed.connect(func() -> void: online_requested.emit())
+	hbox.add_child(online_btn)
+
+	var hero_btn := Button.new()
+	hero_btn.text = "Hero [I]"
+	hero_btn.focus_mode = Control.FOCUS_NONE
+	hero_btn.pressed.connect(func() -> void: character_window_requested.emit())
+	hbox.add_child(hero_btn)
+
 	_url_input = LineEdit.new()
 	_url_input.text = "ws://127.0.0.1:8100/ws"
 	_url_input.custom_minimum_size = Vector2(195, 28)
 	_url_input.placeholder_text = "ws://127.0.0.1:8100/ws"
-	hbox.add_child(_url_input)
+	dev.add_child(_url_input)
 
 	_name_input = LineEdit.new()
 	_name_input.text = "Vanguard"
 	_name_input.custom_minimum_size = Vector2(96, 28)
 	_name_input.placeholder_text = "Hero Name"
-	hbox.add_child(_name_input)
+	dev.add_child(_name_input)
 
 	_class_select = OptionButton.new()
 	_class_select.custom_minimum_size = Vector2(130, 28)
 	_class_select.item_selected.connect(func(_index: int) -> void: hero_class_changed.emit(get_hello_options()))
-	hbox.add_child(_class_select)
+	dev.add_child(_class_select)
 
 	_format_select = OptionButton.new()
 	_format_select.add_item("JSON", GameTransport.WireFormat.JSON)
 	_format_select.add_item("MsgPack", GameTransport.WireFormat.MSGPACK)
-	hbox.add_child(_format_select)
+	dev.add_child(_format_select)
 
 	var ws_btn := Button.new()
 	ws_btn.text = "Connect WS"
@@ -297,17 +455,17 @@ func _build_top_bar(root: Control) -> void:
 		var fmt := _format_select.get_selected_id() as GameTransport.WireFormat
 		connect_ws_requested.emit(_url_input.text, fmt, get_hello_options())
 	)
-	hbox.add_child(ws_btn)
+	dev.add_child(ws_btn)
 
 	var mock_btn := Button.new()
 	mock_btn.text = "Local Mock"
 	mock_btn.pressed.connect(func() -> void: start_mock_requested.emit(get_hello_options()))
-	hbox.add_child(mock_btn)
+	dev.add_child(mock_btn)
 
 	var dc_btn := Button.new()
 	dc_btn.text = "Disconnect"
 	dc_btn.pressed.connect(func() -> void: disconnect_requested.emit())
-	hbox.add_child(dc_btn)
+	dev.add_child(dc_btn)
 
 	_lock_btn = Button.new()
 	_lock_btn.text = "Cam: Locked [Y]"
@@ -329,8 +487,8 @@ func _build_target_frame(root: Control) -> void:
 	_target_panel.anchor_bottom = 0.0
 	_target_panel.offset_left = -180
 	_target_panel.offset_right = 180
-	_target_panel.offset_top = 62
-	_target_panel.offset_bottom = 136
+	_target_panel.offset_top = 94
+	_target_panel.offset_bottom = 168
 	_target_panel.visible = false
 	_target_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.08, 0.10, 0.90), Color(0.84, 0.28, 0.24, 0.85)))
 	root.add_child(_target_panel)
@@ -485,7 +643,7 @@ func _build_combat_log(root: Control) -> void:
 	vbox.add_child(_log_label)
 
 	var hint := Label.new()
-	hint.text = "RMB Move/Attack · S Stop · LMB Select · QWERD Skills · Space Center · Y Lock"
+	hint.text = "RMB Move/Attack · S Stop · LMB Select · QWERD Skills · Space Center · Y Lock · I Hero · L Online"
 	hint.add_theme_font_size_override("font_size", 10)
 	hint.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE

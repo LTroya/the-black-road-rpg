@@ -1,0 +1,229 @@
+extends SceneTree
+## End-to-end check of the whole Milestone 3 loop against a real deployment, driven through the
+## same client classes the game uses (ControlPlaneApi + WebSocketTransport):
+##   register 2 accounts → create heroes → lobby (join, ready, start) → signed join token →
+##   kill a monster on the live game server → personal loot checkpointed into the inventory →
+##   profession → direct ACID trade between the two heroes → close lobby → delete both heroes
+##   (the trade ledger keeps its history without them).
+##
+## Run: BLACK_ROAD_E2E_API=https://blackroad.brokenbutfine.xyz \
+##      godot --headless --path client-godot --script res://tests/e2e_online.gd
+## Creates two throwaway `e2e…` accounts (accounts have no delete endpoint; heroes are removed).
+
+const FIGHT_TIMEOUT_MS := 240000
+const CHECKPOINT_TIMEOUT_MS := 60000
+
+var _passed := 0
+var _failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var base := OS.get_environment("BLACK_ROAD_E2E_API").strip_edges()
+	if base.is_empty():
+		print("Set BLACK_ROAD_E2E_API to the control-plane URL.")
+		quit(2)
+		return
+	var stamp := str(Time.get_unix_time_from_system()).replace(".", "").right(9)
+	var host := await _account(base, "e2eh%s" % stamp)
+	var guest := await _account(base, "e2eg%s" % stamp)
+	if host == null or guest == null:
+		_finish()
+		return
+
+	var hero := await _character(host, "E2eHost%s" % stamp.right(6), "spartan_warlord")
+	var buddy := await _character(guest, "E2eGuest%s" % stamp.right(6), "cleric")
+	if hero.is_empty() or buddy.is_empty():
+		_finish()
+		return
+
+	var lobby_res := await host.create_lobby("E2E %s" % stamp, hero.id, 2)
+	_check(lobby_res.ok, "Host creates a lobby (%s)" % lobby_res.error)
+	var lobby_id := str(lobby_res.data.get("id", "")) if lobby_res.ok else ""
+	_check((await guest.join_lobby(lobby_id, buddy.id)).ok, "Guest joins the lobby")
+	_check((await host.set_ready(lobby_id, hero.id, true)).ok, "Host is ready")
+	_check((await guest.set_ready(lobby_id, buddy.id, true)).ok, "Guest is ready")
+	var started := await host.start_lobby(lobby_id)
+	_check(started.ok and started.data.get("join_token") is Dictionary, "Host starts the match and receives a join token (%s)" % started.error)
+	if not started.ok:
+		_finish()
+		return
+	var join: Dictionary = started.data.join_token
+	var guest_join := await guest.join_token(lobby_id)
+	_check(guest_join.ok and str(guest_join.data.get("token", "")) != "", "Guest receives its own join token")
+	print("  game server: %s" % str(join.get("game_server_addr", "")))
+
+	var fight := await _fight_for_loot(join, hero)
+	_check(fight.welcome_name == hero.name, "Game server accepted the signed token and spawned %s (%s)" % [hero.name, fight.error])
+	_check(fight.loot is Dictionary and bool(fight.loot.get("saved", false)) and not fight.loot.items.is_empty(), "Killing monsters rolls personal loot (items + gold) marked as saved")
+
+	var inv := await _await_checkpoint(host, hero.id, fight.loot if fight.loot is Dictionary else {})
+	_check(not inv.is_empty(), "Loot checkpoint reached the control plane (inventory updated)")
+	if not inv.is_empty():
+		print("  inventory: %d gold, backpack %s" % [int(inv.gold), ", ".join(inv.backpack.map(func(i: Dictionary) -> String: return "%s x%d" % [i.template_id, int(i.quantity)]))])
+
+	var learn := await host.learn_profession(hero.id, "blacksmith")
+	_check(learn.ok, "Host learns a profession (%s)" % learn.error)
+	var second := await host.learn_profession(hero.id, "armorsmith")
+	var third := await host.learn_profession(hero.id, "jewelcrafter")
+	_check(second.ok and not third.ok and third.status in [409, 422], "Third profession is refused by the 2-profession cap (%s)" % third.error)
+
+	var tradeable: Array = []
+	for item in inv.get("backpack", []):
+		if str(item.get("effective_bind_state", "")) != "soulbound":
+			tradeable.append(item)
+	if tradeable.is_empty():
+		print("  (no tradeable item dropped; trading gold only)")
+	var offered_ids: Array = tradeable.slice(0, 1).map(func(i: Dictionary) -> String: return str(i.id))
+	var gold_offer := mini(1, int(inv.get("gold", 0)))
+	var proposal := await host.propose_trade(hero.id, buddy.id, offered_ids, gold_offer, 0)
+	_check(proposal.ok, "Host proposes a direct trade to the guest (%s)" % proposal.error)
+	if proposal.ok:
+		var accepted := await guest.accept_trade(str(proposal.data.id))
+		_check(accepted.ok and str(accepted.data.get("status", "")) == "completed", "Guest accepts and the trade completes atomically (%s)" % accepted.error)
+		var buddy_inv := await guest.inventory(buddy.id)
+		var got: bool = buddy_inv.ok and (offered_ids.is_empty() or buddy_inv.data.backpack.any(func(i: Dictionary) -> bool: return str(i.id) == offered_ids[0]))
+		_check(got, "Traded item now belongs to the guest")
+
+	_check((await host.close_lobby(lobby_id)).ok, "Host closes the lobby")
+	var removal := await host.request(HTTPClient.METHOD_DELETE, "/characters/%s" % hero.id)
+	_check(removal.status == 204, "A hero with trade history can be deleted (%s)" % removal.error)
+	var buddy_removal := await guest.request(HTTPClient.METHOD_DELETE, "/characters/%s" % buddy.id)
+	_check(buddy_removal.status == 204, "The trading partner can be deleted too (%s)" % buddy_removal.error)
+	_finish()
+
+
+func _account(base: String, username: String) -> ControlPlaneApi:
+	var api := ControlPlaneApi.new()
+	api.persist_session = false
+	root.add_child(api)
+	api.set_base_url(base)
+	var res := await api.register("%s@blackroad.test" % username, username, "Road-%s-Pass!9" % username)
+	_check(res.ok and api.is_authenticated(), "Registers account %s (%s)" % [username, res.error])
+	return api if res.ok else null
+
+
+func _character(api: ControlPlaneApi, char_name: String, class_id: String) -> Dictionary:
+	var res := await api.create_character(char_name, class_id)
+	_check(res.ok, "Creates hero %s (%s)" % [char_name, res.error])
+	return res.data if res.ok else {}
+
+
+## Connects with the join token and attacks the nearest normal monster until our loot event shows up.
+func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
+	var out := {"welcome_name": "", "loot": null, "error": ""}
+	var ws := WebSocketTransport.new()
+	root.add_child(ws)
+	var me := {"id": 0}
+	var monsters := {} # id -> {pos, hp, rank}
+	ws.welcome_received.connect(func(w: Dictionary) -> void:
+		me.id = int(w.get("your_entity_id", 0))
+		for ent in w.get("entities", []):
+			if int(ent.get("id", 0)) == me.id:
+				out.welcome_name = str(ent.get("display_name", ""))
+			elif str(ent.get("kind", "")) == "enemy":
+				monsters[int(ent.id)] = {"rank": str(ent.get("rank", "")), "pos": Protocol.vec2_from_dict(ent.get("pos", {})), "hp": float(ent.get("hp", 1.0))}
+	)
+	ws.entity_spawned.connect(func(ent: Dictionary) -> void:
+		if str(ent.get("kind", "")) == "enemy":
+			monsters[int(ent.id)] = {"rank": str(ent.get("rank", "")), "pos": Protocol.vec2_from_dict(ent.get("pos", {})), "hp": float(ent.get("hp", 1.0))}
+	)
+	var my_pos := {"v": Vector3.ZERO}
+	var kills := {"n": 0}
+	var total := {"type": "loot_dropped", "gold": 0, "items": [], "saved": true}
+	ws.snapshot_received.connect(func(s: Dictionary) -> void:
+		for e in s.get("entities", []):
+			var eid := int(e.get("id", 0))
+			if eid == me.id:
+				my_pos.v = Protocol.vec2_from_dict(e.get("pos", {}))
+			elif monsters.has(eid):
+				monsters[eid].pos = Protocol.vec2_from_dict(e.get("pos", {}))
+				monsters[eid].hp = float(e.get("hp", 0.0))
+		for ev in s.get("events", []):
+			if str(ev.get("type", "")) == "loot_dropped" and int(ev.get("recipient", 0)) == me.id:
+				print("  loot event: %s" % JSON.stringify(ev))
+				kills.n += 1
+				total.gold += int(ev.get("gold", 0))
+				total.items.append_array(ev.get("items", []))
+				total.saved = total.saved and bool(ev.get("saved", false))
+				# ~10% of grovekin rolls are gold-only; keep fighting so the item path is covered too.
+				if not total.items.is_empty() or kills.n >= 5:
+					out.loot = total
+	)
+	ws.server_error_received.connect(func(code: String, msg: String) -> void:
+		if not code in ["on_cooldown", "not_enough_resource", "no_valid_target", "already_casting"]:
+			out.error = "%s: %s" % [code, msg]
+	)
+	ws.connection_error.connect(func(msg: String) -> void: out.error = msg)
+	ws.connect_to_endpoint(str(join.get("game_server_addr", "")), GameTransport.WireFormat.JSON, {
+		"display_name": hero.name, "class_id": hero.class_id, "level": 1, "join_token": str(join.token),
+	})
+
+	var started := Time.get_ticks_msec()
+	var next_order := 0
+	while out.loot == null and out.error.is_empty() and Time.get_ticks_msec() - started < FIGHT_TIMEOUT_MS:
+		await process_frame
+		if me.id == 0 or Time.get_ticks_msec() < next_order:
+			continue
+		next_order = Time.get_ticks_msec() + 700
+		var target := 0
+		var best := INF
+		for mid in monsters.keys():
+			var m: Dictionary = monsters[mid]
+			if m.hp <= 0.0 or m.rank == "boss":
+				continue
+			var d: float = my_pos.v.distance_to(m.pos) + (40.0 if m.rank == "elite" else 0.0)
+			if d < best:
+				best = d
+				target = mid
+		if target != 0:
+			ws.send_intent(Protocol.intent_attack_entity(target))
+			for slot in ["q", "w"]:
+				ws.send_intent(Protocol.intent_cast_ability(slot, Protocol.cast_target_entity(target)))
+	ws.disconnect_transport("e2e done")
+	return out
+
+
+## Personal loot is flushed by the game server on a timer; poll until the drop lands.
+func _await_checkpoint(api: ControlPlaneApi, character_id: String, loot: Dictionary) -> Dictionary:
+	var want_gold := int(loot.get("gold", 0))
+	var want_items: Array = loot.get("items", [])
+	var started := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - started < CHECKPOINT_TIMEOUT_MS:
+		var res := await api.inventory(character_id)
+		if res.ok:
+			var inv: Dictionary = res.data
+			var has_items := true
+			for w in want_items:
+				has_items = has_items and _owns_template(inv, str(w.item_template_id))
+			if int(inv.gold) >= want_gold and has_items and (want_gold > 0 or not want_items.is_empty()):
+				return inv
+		await create_timer(3.0).timeout
+	return {}
+
+
+static func _owns_template(inv: Dictionary, template_id: String) -> bool:
+	for i in inv.get("backpack", []):
+		if str(i.template_id) == template_id:
+			return true
+	for slot in inv.get("equipment", []):
+		if slot.item is Dictionary and str(slot.item.template_id) == template_id:
+			return true
+	return false
+
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		_passed += 1
+		print("  [PASS] %s" % msg)
+	else:
+		_failed += 1
+		printerr("  [FAIL] %s" % msg)
+
+
+func _finish() -> void:
+	print("=== E2E: %d passed, %d failed ===" % [_passed, _failed])
+	quit(0 if _failed == 0 else 1)

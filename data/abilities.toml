@@ -42,6 +42,26 @@ stat = "move_speed"
 op = "percent_add"
 value = -0.30
 
+# Boss punish window (monsters.toml phases.recovery_status): the boss is rooted after a big
+# attack and its guard is broken. Duration is overridden by the phase's recovery_secs.
+[[statuses]]
+id = "staggered"
+display_name = "Staggered"
+kind = "debuff"
+duration_secs = 3.0
+max_stacks = 1
+dispellable = false
+
+[[statuses.stat_modifiers]]
+stat = "armor"
+op = "percent_add"
+value = -1.0
+
+[[statuses.stat_modifiers]]
+stat = "magic_resist"
+op = "percent_add"
+value = -1.0
+
 [[statuses]]
 id = "aegis_barrier"
 display_name = "Aegis Barrier"

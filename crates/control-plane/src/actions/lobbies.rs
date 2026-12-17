@@ -10,7 +10,8 @@ use rpg_core::world::{
 };
 use serde::Serialize;
 
-use crate::actions::characters::CharacterSheet;
+use crate::actions::characters::{CharacterSheet, lock_owned_character};
+use crate::actions::inventory;
 use crate::config::rpg::Rpg;
 use crate::models::{Account, Character, Lobby, LobbyMember, LobbyStatus};
 
@@ -328,7 +329,9 @@ pub async fn start(
             character_id,
             game_server_addr,
             rpg_config,
-        )?),
+            registry,
+        )
+        .await?),
         None => None,
     };
 
@@ -343,6 +346,7 @@ pub async fn issue_join_token(
     lobby_id: Uuid,
     account: &Account,
     rpg_config: &Rpg,
+    registry: &GameRegistry,
 ) -> laravel::Result<JoinTokenPayload> {
     let lobby = Lobby::find_or_fail(lobby_id).await?;
     if lobby.status != LobbyStatus::InProgress {
@@ -363,7 +367,15 @@ pub async fn issue_join_token(
         .game_server_addr
         .unwrap_or_else(|| rpg_config.resolved_game_server_addr());
 
-    build_join_token(lobby.id, account.id, character.id, game_server_addr, rpg_config)
+    build_join_token(
+        lobby.id,
+        account.id,
+        character.id,
+        game_server_addr,
+        rpg_config,
+        registry,
+    )
+    .await
 }
 
 pub async fn close(lobby_id: Uuid, host: &Account) -> laravel::Result<LobbyDetail> {
@@ -408,13 +420,16 @@ pub async fn close(lobby_id: Uuid, host: &Account) -> laravel::Result<LobbyDetai
     load_detail(lobby_id).await
 }
 
-fn build_join_token(
+async fn build_join_token(
     lobby_id: Uuid,
     account_id: Uuid,
     character_id: Uuid,
     game_server_addr: String,
     rpg_config: &Rpg,
+    registry: &GameRegistry,
 ) -> laravel::Result<JoinTokenPayload> {
+    let character = Character::find_or_fail(character_id).await?;
+    let loadout = inventory::loadout(&character, registry).await?;
     let issued_at = laravel::now().timestamp().as_second();
     let expires_at = issued_at + rpg_config.resolved_join_token_ttl_secs();
     let claims = JoinTokenClaims {
@@ -424,6 +439,7 @@ fn build_join_token(
         game_server_addr: game_server_addr.clone(),
         issued_at,
         expires_at,
+        loadout: Some(loadout),
     };
 
     let token = sign_join_token(&claims, &rpg_config.resolved_join_token_secret())?;
@@ -449,25 +465,6 @@ async fn lock_lobby(lobby_id: Uuid) -> laravel::Result<Lobby> {
     }
 
     Lobby::find_or_fail(lobby_id).await
-}
-
-async fn lock_owned_character(character_id: Uuid, account_id: Uuid) -> laravel::Result<Character> {
-    let exists = db::table("characters")
-        .filter(col("id").eq(character_id))
-        .lock_for_update()
-        .exists()
-        .await?;
-
-    if !exists {
-        laravel::abort!(404);
-    }
-
-    let character = Character::find_or_fail(character_id).await?;
-    if character.account_id != account_id {
-        laravel::abort!(404);
-    }
-
-    Ok(character)
 }
 
 async fn load_member_snapshots(lobby: &Lobby) -> laravel::Result<Vec<LobbyMemberSnapshot>> {

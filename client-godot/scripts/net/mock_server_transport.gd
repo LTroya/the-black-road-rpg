@@ -381,7 +381,8 @@ func _apply_damage(target_id: int, raw_amount: float, crit_chance: float) -> voi
 
 	d["hp"] = float(d["hp"]) - dmg
 	d["out_of_combat_secs"] = 0.0
-	if float(d["hp"]) <= 0.0:
+	var killed := float(d["hp"]) <= 0.0
+	if killed:
 		d["hp"] = float(d["max_hp"])
 	_dummies[target_id] = d
 
@@ -393,6 +394,16 @@ func _apply_damage(target_id: int, raw_amount: float, crit_chance: float) -> voi
 		"is_crit": is_crit,
 		"blocked": blocked,
 	})
+	if killed:
+		# Mirrors Layer 2's personal roll so the loot toast can be previewed offline (never saved).
+		_pending_events.append({
+			"type": "loot_dropped",
+			"recipient": HERO_ID,
+			"source": target_id,
+			"items": [{"item_template_id": "mat_living_bark", "display_name": "Living Bark", "rarity": "common", "quantity": _rng.randi_range(1, 3)}],
+			"gold": _rng.randi_range(2, 6),
+			"saved": false,
+		})
 
 
 func _add_dummy_status(target_id: int, status_id: String, duration: float, max_stacks: int) -> void:

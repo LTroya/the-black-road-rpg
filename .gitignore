@@ -21,3 +21,6 @@ Thumbs.db
 # Python (Blender character kit)
 __pycache__/
 *.pyc
+
+# Blender auto-backups
+*.blend1

@@ -19,6 +19,7 @@ services:
       APP_DEBUG: "false"
       APP_URL: "https://blackroad.brokenbutfine.xyz"
       RPG_DATA_DIR: "/app/data"
+      RPG_GAME_SERVER_ADDR: "wss://blackroad.brokenbutfine.xyz/ws"
       DB_CONNECTION: postgres
       DATABASE_URL: "postgres://${POSTGRES_USER:-blackroad}:${POSTGRES_PASSWORD}@black-road-rpg-db:5432/${POSTGRES_DB:-black_road_rpg}"
       SESSION_DRIVER: database
@@ -62,6 +63,12 @@ services:
       GAME_SERVER_BIND: "0.0.0.0:8100"
       RPG_DATA_DIR: "/app/data"
       GAME_SERVER_TICK_HZ: "30"
+      # Same HMAC secret as the app (interpolated from .env, never written here): verifies
+      # join tokens and signs loot checkpoints posted back to the control plane.
+      RPG_JOIN_TOKEN_SECRET: ${APP_KEY:?set APP_KEY in .env}
+      RPG_CONTROL_PLANE_URL: "http://black-road-rpg:8000"
+      RPG_CONTROL_PLANE_HOST: "blackroad.brokenbutfine.xyz"  # Laravel only answers its APP_URL host
+      GAME_SERVER_LOOT_FLUSH_SECS: "15"
       RUST_LOG: "game_server=info,rpg_core=info"
     labels:
       - traefik.enable=true

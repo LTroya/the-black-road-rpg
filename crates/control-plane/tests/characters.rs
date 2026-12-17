@@ -1,4 +1,5 @@
 use app::models::{Account, Character, Lobby};
+use laravel::db::{self, col, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -220,6 +221,69 @@ async fn characters_in_an_active_lobby_cannot_be_mutated_or_deleted(
         .acting_as(&account)
         .await
         .assert_status(409);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_trader_keeps_its_ledger_history_but_open_commissions_block_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let trader = create!(Character::factory() { account: &account, gold: 100_i64 }).await?;
+    let partner = create!(Character::factory() { account: &account }).await?;
+    let crafter = create!(Character::factory() { account: &account }).await?;
+
+    let response = app
+        .post("/api/trades")
+        .acting_as(&account)
+        .json(json!({ "initiator_id": trader.id, "recipient_id": partner.id, "offered_gold": 10 }))
+        .await;
+    let trade_id = response.assert_created().json()["id"].as_str().unwrap().to_owned();
+    app.post(format!("/api/trades/{trade_id}/acceptance"))
+        .acting_as(&account)
+        .await
+        .assert_ok();
+
+    app.delete(format!("/api/characters/{}", trader.id))
+        .acting_as(&account)
+        .await
+        .assert_no_content();
+    app.assert_model_missing(&trader).await;
+    app.assert_database_has(
+        "trade_ledger",
+        json!({
+            "character_a_id": trader.id.to_string(),
+            "character_a_name": trader.name,
+            "character_b_id": partner.id.to_string(),
+            "character_b_name": partner.name,
+            "a_to_b_gold": 10,
+        }),
+    )
+    .await;
+
+    db::table("craft_orders")
+        .insert(values! {
+            id: laravel::str::uuid7(),
+            requester_id: crafter.id,
+            recipe_id: "forge_grovewarden_cudgel",
+            status: "open",
+        })
+        .await?;
+    app.delete(format!("/api/characters/{}", crafter.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409)
+        .assert_see("open commissions");
+
+    db::table("craft_orders")
+        .filter(col("requester_id").eq(crafter.id))
+        .update(values! { status: "cancelled" })
+        .await?;
+    app.delete(format!("/api/characters/{}", crafter.id))
+        .acting_as(&account)
+        .await
+        .assert_no_content();
 
     Ok(())
 }

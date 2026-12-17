@@ -14,6 +14,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::codec::{decode_client_message, encode_server_message, WireFormat};
+use crate::sim::PlayerJoin;
 use crate::room::{RoomManager, RoomSummary, SANDBOX_ROOM_ID};
 
 const MAX_WS_MESSAGE_BYTES: usize = 64 * 1024;
@@ -244,7 +245,25 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     let (outbound_tx, mut outbound_rx) =
         mpsc::channel::<Arc<ServerMessage>>(rooms.config().outbound_queue_capacity);
 
-    let ack = match room.join(display_name, class_id, level, outbound_tx).await {
+    let join = match verified_claims.as_ref() {
+        Some(claims) => match &claims.loadout {
+            Some(loadout) => PlayerJoin {
+                display_name: loadout.display_name.clone(),
+                class_id: loadout.class_id.clone(),
+                level: loadout.level,
+                character_id: Some(claims.character_id),
+                allocated: loadout.allocated,
+                gear_modifiers: loadout.gear_modifiers.clone(),
+            },
+            None => PlayerJoin {
+                character_id: Some(claims.character_id),
+                ..PlayerJoin::sandbox(display_name, class_id, level)
+            },
+        },
+        None => PlayerJoin::sandbox(display_name, class_id, level),
+    };
+
+    let ack = match room.join(join, outbound_tx).await {
         Ok(ack) => ack,
         Err(err) => {
             let _ = send_direct(

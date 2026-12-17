@@ -1,9 +1,14 @@
-use chrono::{DateTime, Utc};
+use std::collections::{BTreeMap, HashMap};
+
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ids::{AbilityId, CharacterId, ItemInstanceId, ItemTemplateId, SetId};
 use crate::stats::{PrimaryStats, StatModifier};
+
+pub const BACKPACK_SLOTS: u16 = 30;
+pub const BANK_SLOTS: u16 = 60;
 
 /// Modern Paper-Doll equipment slots (separate from backpack & bank).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -19,6 +24,36 @@ pub enum EquipSlot {
     Ring2,
 }
 
+impl EquipSlot {
+    pub const ALL: [EquipSlot; 8] = [
+        EquipSlot::Weapon,
+        EquipSlot::Offhand,
+        EquipSlot::Helm,
+        EquipSlot::Chest,
+        EquipSlot::Boots,
+        EquipSlot::Amulet,
+        EquipSlot::Ring1,
+        EquipSlot::Ring2,
+    ];
+
+    /// Paper-Doll slots an item declaring `self` may occupy (rings fit either finger).
+    pub fn compatible_slots(self) -> &'static [EquipSlot] {
+        match self {
+            EquipSlot::Ring1 | EquipSlot::Ring2 => &[EquipSlot::Ring1, EquipSlot::Ring2],
+            EquipSlot::Weapon => &[EquipSlot::Weapon],
+            EquipSlot::Offhand => &[EquipSlot::Offhand],
+            EquipSlot::Helm => &[EquipSlot::Helm],
+            EquipSlot::Chest => &[EquipSlot::Chest],
+            EquipSlot::Boots => &[EquipSlot::Boots],
+            EquipSlot::Amulet => &[EquipSlot::Amulet],
+        }
+    }
+
+    pub fn accepts(self, template_slot: EquipSlot) -> bool {
+        template_slot.compatible_slots().contains(&self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContainerKind {
@@ -26,6 +61,17 @@ pub enum ContainerKind {
     Backpack,
     Bank,
     Escrow,
+}
+
+impl ContainerKind {
+    /// Grid size of player-managed storage; `None` for Paper-Doll and escrow.
+    pub fn capacity(self) -> Option<u16> {
+        match self {
+            ContainerKind::Backpack => Some(BACKPACK_SLOTS),
+            ContainerKind::Bank => Some(BANK_SLOTS),
+            ContainerKind::Equipped | ContainerKind::Escrow => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -56,7 +102,9 @@ pub enum BindPolicy {
     Unbound,
     BindOnEquip,
     /// Personal boss drop: tradeable only to participants of that kill for `window_secs`, then Soulbound.
-    PartyTradeWindow { window_secs: u32 },
+    PartyTradeWindow {
+        window_secs: u32,
+    },
     Soulbound,
 }
 
@@ -67,6 +115,68 @@ pub enum BindState {
     Unbound,
     PartyWindow,
     Soulbound,
+}
+
+/// Binding columns for a freshly dropped or crafted item instance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitialBinding {
+    pub bind_state: BindState,
+    pub tradeable_until: Option<DateTime<Utc>>,
+    pub eligible_party_ids: Vec<CharacterId>,
+}
+
+impl BindPolicy {
+    /// `participants` are the characters present for the kill (or the requester for crafts).
+    pub fn initial_binding(
+        self,
+        now: DateTime<Utc>,
+        participants: &[CharacterId],
+    ) -> InitialBinding {
+        match self {
+            BindPolicy::Unbound | BindPolicy::BindOnEquip => InitialBinding {
+                bind_state: BindState::Unbound,
+                tradeable_until: None,
+                eligible_party_ids: Vec::new(),
+            },
+            BindPolicy::PartyTradeWindow { window_secs } => {
+                let mut eligible = participants.to_vec();
+                eligible.sort();
+                eligible.dedup();
+                InitialBinding {
+                    bind_state: BindState::PartyWindow,
+                    tradeable_until: Some(now + Duration::seconds(i64::from(window_secs))),
+                    eligible_party_ids: eligible,
+                }
+            }
+            BindPolicy::Soulbound => InitialBinding {
+                bind_state: BindState::Soulbound,
+                tradeable_until: None,
+                eligible_party_ids: Vec::new(),
+            },
+        }
+    }
+
+    /// Binding after the item is worn: BoE and party-window drops lock to the wearer.
+    pub fn bind_state_after_equip(self, current: BindState) -> BindState {
+        match (self, current) {
+            (_, BindState::Soulbound) => BindState::Soulbound,
+            (BindPolicy::BindOnEquip, _) | (_, BindState::PartyWindow) => BindState::Soulbound,
+            (_, state) => state,
+        }
+    }
+}
+
+/// Party-window drops become plain soulbound once their trade window has passed.
+pub fn effective_bind_state(
+    state: BindState,
+    tradeable_until: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> BindState {
+    match (state, tradeable_until) {
+        (BindState::PartyWindow, Some(until)) if now <= until => BindState::PartyWindow,
+        (BindState::PartyWindow, _) => BindState::Soulbound,
+        (state, _) => state,
+    }
 }
 
 /// Stat-gated equip requirements (intentionally no hard class lock so DPS can build hybrid/tanky).
@@ -142,6 +252,14 @@ fn default_one() -> u32 {
     1
 }
 
+impl ItemTemplate {
+    /// Two stacks merge only when they share template and an equivalent binding;
+    /// party-window drops never merge because each carries its own eligibility list.
+    pub fn stacks_with(&self, a: BindState, b: BindState) -> bool {
+        self.max_stack > 1 && a == b && a != BindState::PartyWindow
+    }
+}
+
 /// TBR-style multi-piece armor/weapon set bonuses (e.g., 2pc / 4pc / 6pc).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetBonusTier {
@@ -157,6 +275,69 @@ pub struct SetDef {
     pub id: SetId,
     pub display_name: String,
     pub tiers: Vec<SetBonusTier>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActiveSetBonus {
+    pub set_id: SetId,
+    pub display_name: String,
+    pub pieces_equipped: u8,
+    pub active_tiers: Vec<u8>,
+    pub next_tier: Option<u8>,
+}
+
+/// Everything worn gear contributes on top of base + allocated stats.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EquipmentBonuses {
+    pub modifiers: Vec<StatModifier>,
+    pub sets: Vec<ActiveSetBonus>,
+    pub granted_passives: Vec<AbilityId>,
+}
+
+/// Sums item modifiers plus every set tier unlocked by the equipped templates.
+pub fn equipment_bonuses<'a>(
+    equipped: impl IntoIterator<Item = &'a ItemTemplate>,
+    sets: &HashMap<SetId, SetDef>,
+) -> EquipmentBonuses {
+    let mut bonuses = EquipmentBonuses::default();
+    let mut set_counts: BTreeMap<&SetId, u8> = BTreeMap::new();
+    for template in equipped {
+        bonuses
+            .modifiers
+            .extend(template.stat_modifiers.iter().copied());
+        if let Some(set_id) = &template.set_id {
+            *set_counts.entry(set_id).or_default() += 1;
+        }
+    }
+    for (set_id, pieces) in set_counts {
+        let Some(set) = sets.get(set_id) else {
+            continue;
+        };
+        let mut active_tiers = Vec::new();
+        let mut next_tier: Option<u8> = None;
+        for tier in &set.tiers {
+            if pieces >= tier.pieces_required {
+                active_tiers.push(tier.pieces_required);
+                bonuses
+                    .modifiers
+                    .extend(tier.stat_modifiers.iter().copied());
+                bonuses
+                    .granted_passives
+                    .extend(tier.granted_passive.iter().cloned());
+            } else {
+                next_tier =
+                    Some(next_tier.map_or(tier.pieces_required, |n| n.min(tier.pieces_required)));
+            }
+        }
+        bonuses.sets.push(ActiveSetBonus {
+            set_id: set.id.clone(),
+            display_name: set.display_name.clone(),
+            pieces_equipped: pieces,
+            active_tiers,
+            next_tier,
+        });
+    }
+    bonuses
 }
 
 /// Persistent item instance owned by a single character row in Postgres.

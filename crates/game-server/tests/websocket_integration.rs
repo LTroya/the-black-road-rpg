@@ -6,9 +6,10 @@ use game_server::config::ServerConfig;
 use game_server::start_server;
 use rpg_core::ids::{AccountId, CharacterId, ClassId, EntityId, LobbyId};
 use rpg_core::protocol::{
-    sign_join_token, ClientIntent, ClientMessage, CombatEvent, EntityKind, JoinTokenClaims,
-    ServerMessage, Vec2,
+    sign_join_token, CharacterLoadout, ClientIntent, ClientMessage, CombatEvent, EntityKind,
+    JoinTokenClaims, ServerMessage, Vec2,
 };
+use rpg_core::stats::{ModifierOp, PrimaryStats, StatKind, StatModifier};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -385,6 +386,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now - 5,
             expires_at: now + 300,
+            loadout: None,
         },
         b"wrong-secret",
     )
@@ -415,6 +417,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now - 600,
             expires_at: now - 10,
+            loadout: None,
         },
         &secret,
     )
@@ -445,6 +448,17 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now - 5,
             expires_at: now + 300,
+            loadout: Some(CharacterLoadout {
+                display_name: "Persisted Hero".into(),
+                class_id: ClassId::from("cleric"),
+                level: 1,
+                allocated: PrimaryStats::default(),
+                gear_modifiers: vec![StatModifier {
+                    stat: StatKind::MaxHp,
+                    op: ModifierOp::Flat,
+                    value: 500.0,
+                }],
+            }),
         },
         &secret,
     )
@@ -479,14 +493,58 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
         },
     )
     .await;
+    let plain_token = sign_join_token(
+        &JoinTokenClaims {
+            lobby_id,
+            account_id: AccountId::new_v4(),
+            character_id: CharacterId::new_v4(),
+            game_server_addr: url.clone(),
+            issued_at: now - 5,
+            expires_at: now + 300,
+            loadout: Some(CharacterLoadout {
+                display_name: "Plain".into(),
+                class_id: ClassId::from("cleric"),
+                level: 1,
+                allocated: PrimaryStats::default(),
+                gear_modifiers: Vec::new(),
+            }),
+        },
+        &secret,
+    )
+    .unwrap();
+    let (mut ws_plain, _) = connect_async(&url).await.unwrap();
+    let plain_cleric_hp = {
+        send_json(
+            &mut ws_plain,
+            &ClientMessage::Hello {
+                display_name: "Ignored".into(),
+                class_id: ClassId::from("assassin"),
+                level: Some(1),
+                room_id: None,
+                join_token: Some(plain_token),
+            },
+        )
+        .await;
+        match recv_json(&mut ws_plain).await {
+            ServerMessage::Welcome { your_entity_id, entities, .. } => {
+                entities.iter().find(|e| e.id == your_entity_id).unwrap().max_hp
+            }
+            other => panic!("expected Welcome for plain cleric, got {other:?}"),
+        }
+    };
     match recv_json(&mut ws_ok).await {
         ServerMessage::Welcome {
             room_id,
             your_entity_id,
+            entities,
             ..
         } => {
             assert_eq!(room_id, lobby_id);
             assert!(your_entity_id.0 > 0);
+            // The signed loadout wins over the client's Hello (spartan level 10).
+            let me = entities.iter().find(|e| e.id == your_entity_id).unwrap();
+            assert_eq!(me.display_name, "Persisted Hero");
+            assert!((me.max_hp - plain_cleric_hp - 500.0).abs() < 1.0, "gear max_hp applied");
         }
         other => panic!("expected Welcome in signed lobby room, got {other:?}"),
     }

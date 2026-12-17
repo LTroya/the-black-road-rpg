@@ -22,6 +22,8 @@ const STYLES := {
 	"vfx_shadowstep": {"style": "blink", "color": Color(0.45, 0.2, 0.7), "accent": Color(0.12, 0.06, 0.18)},
 	"vfx_eviscerate": {"style": "slash", "color": Color(0.95, 0.12, 0.2), "accent": Color(1.0, 0.6, 0.6)},
 	"vfx_ground_slam": {"style": "nova", "color": Color(0.42, 0.95, 0.22), "accent": Color(0.55, 0.42, 0.26)},
+	"vfx_boulder_toss": {"style": "meteor", "color": Color(0.5, 0.4, 0.3), "accent": Color(0.45, 0.95, 0.25)},
+	"vfx_rootquake": {"style": "nova", "color": Color(0.3, 0.75, 0.15), "accent": Color(0.35, 0.22, 0.12)},
 }
 const FALLBACK_STYLE := {"style": "impact", "color": Color(0.9, 0.9, 0.95), "accent": Color(1, 1, 1)}
 
@@ -30,6 +32,8 @@ const STATUS_STYLES := {
 	"chilled": {"tint": Color(0.45, 0.8, 1.0, 0.45)},
 	"sundered": {"marker": Color(1.0, 0.55, 0.2)},
 	"exposed": {"marker": Color(1.0, 0.15, 0.2)},
+	# Boss punish window: guard broken, standing still.
+	"staggered": {"tint": Color(1.0, 0.86, 0.3, 0.38), "marker": Color(1.0, 0.86, 0.3)},
 	"sanctuary_mark": {"halo": Color(1.0, 0.88, 0.45)},
 }
 

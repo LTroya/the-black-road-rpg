@@ -1,0 +1,164 @@
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use chrono::DateTime;
+use laravel::db::{self, col, values};
+use laravel::str::Uuid;
+use laravel::validation::invalid;
+use rpg_core::protocol::{LootCheckpoint, LootCheckpointError};
+use rpg_core::registry::GameRegistry;
+use serde::Serialize;
+
+use crate::actions::inventory::{NewItems, Storage, grant, lock_characters};
+use crate::models::{Lobby, LobbyStatus, from_chrono, rpg_now};
+
+#[derive(Serialize)]
+pub struct CheckpointReceipt {
+    pub checkpoint_id: Uuid,
+    pub duplicate: bool,
+    pub items_granted: usize,
+    pub gold_granted: u64,
+}
+
+impl CheckpointReceipt {
+    fn duplicate(checkpoint_id: Uuid) -> Self {
+        Self {
+            checkpoint_id,
+            duplicate: true,
+            items_granted: 0,
+            gold_granted: 0,
+        }
+    }
+}
+
+pub fn rejection(error: LootCheckpointError) -> laravel::Error {
+    let status = match error {
+        LootCheckpointError::InvalidSignature | LootCheckpointError::Stale => 401,
+        LootCheckpointError::Malformed => 400,
+        _ => 422,
+    };
+    laravel::abort_with(status, error.to_string())
+}
+
+/// How long after a match ends Layer 2 may still deliver its final (or retried) checkpoints.
+const CLOSED_LOBBY_GRACE_SECS: i64 = 15 * 60;
+
+/// Loot earned in the last seconds of a match arrives after the host closes the lobby, so a lobby
+/// that actually started keeps accepting checkpoints for a short grace period after closing.
+fn accepts_loot(lobby: &Lobby) -> bool {
+    match lobby.status {
+        LobbyStatus::InProgress => true,
+        LobbyStatus::Closed => {
+            lobby.started_at.is_some()
+                && laravel::now().timestamp().as_second() - lobby.updated_at.as_second() <= CLOSED_LOBBY_GRACE_SECS
+        }
+        LobbyStatus::Open => false,
+    }
+}
+
+/// Persists a signed personal-loot checkpoint exactly once; replays return the original receipt.
+pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> laravel::Result<CheckpointReceipt> {
+    if let Some(drop) = checkpoint
+        .drops
+        .iter()
+        .find(|drop| !registry.items.contains_key(&drop.item_template_id))
+    {
+        invalid!(drops => format!("Unknown item template {}.", drop.item_template_id));
+    }
+
+    let already_recorded = db::table("loot_checkpoints")
+        .filter(col("id").eq(checkpoint.checkpoint_id))
+        .exists()
+        .await?;
+    if already_recorded {
+        return Ok(CheckpointReceipt::duplicate(checkpoint.checkpoint_id));
+    }
+
+    let lobby = Lobby::find_or_fail(checkpoint.lobby_id.0).await?;
+    if !accepts_loot(&lobby) {
+        laravel::abort!(409, "Loot can only be checkpointed for an in-progress or just-finished lobby.");
+    }
+    let members: Vec<Uuid> = db::table("lobby_members")
+        .filter(col("lobby_id").eq(lobby.id))
+        .pluck("character_id")
+        .await?;
+    let characters: Vec<Uuid> = checkpoint.characters().into_iter().map(|id| id.0).collect();
+    if characters.iter().any(|id| !members.contains(id)) {
+        invalid!(drops => "Every recipient and participant must be a member of the lobby.");
+    }
+
+    let gold_total: u64 = checkpoint.gold.iter().map(|award| award.amount).sum();
+    let issued_at = DateTime::from_timestamp(checkpoint.issued_at, 0).unwrap_or_else(rpg_now);
+
+    db::transaction(async |_| {
+        let inserted = db::transaction(async |_| {
+            db::table("loot_checkpoints")
+                .insert(values! {
+                    id: checkpoint.checkpoint_id,
+                    lobby_id: lobby.id,
+                    reason: serde_json::to_value(checkpoint.reason)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default(),
+                    drops_count: checkpoint.drops.len() as i32,
+                    gold_total: gold_total as i64,
+                    issued_at: from_chrono(issued_at),
+                })
+                .await
+        })
+        .await;
+        match inserted {
+            Ok(_) => {}
+            Err(error) if db::is_unique_violation(&error) => {
+                return Ok(CheckpointReceipt::duplicate(checkpoint.checkpoint_id));
+            }
+            Err(error) => return Err(error),
+        }
+
+        lock_characters(&characters).await?;
+
+        let mut storages: HashMap<Uuid, Storage> = HashMap::new();
+        let mut items_granted = 0;
+        for drop in &checkpoint.drops {
+            let recipient = drop.recipient.0;
+            let template = &registry.items[&drop.item_template_id];
+            let participants = if drop.participants.is_empty() {
+                vec![drop.recipient]
+            } else {
+                drop.participants.clone()
+            };
+            let storage = match storages.entry(recipient) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Storage::load(recipient).await?),
+            };
+            items_granted += grant(
+                storage,
+                NewItems {
+                    owner_id: recipient,
+                    template,
+                    quantity: drop.quantity,
+                    binding: template.bind_policy.initial_binding(issued_at, &participants),
+                    crafted_by: None,
+                    overflow: true,
+                },
+            )
+            .await?
+            .len();
+        }
+
+        for award in &checkpoint.gold {
+            db::table("characters")
+                .filter(col("id").eq(award.character_id.0))
+                .increment("gold", award.amount as i64)
+                .await?;
+        }
+
+        Ok(CheckpointReceipt {
+            checkpoint_id: checkpoint.checkpoint_id,
+            duplicate: false,
+            items_granted,
+            gold_granted: gold_total,
+        })
+    })
+    .await
+}

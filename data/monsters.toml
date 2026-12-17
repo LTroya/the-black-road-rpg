@@ -19,6 +19,34 @@ aggro_radius = 8.0
 leash_radius = 20.0
 respawn_secs = 25.0
 
+[monsters.loot]
+gold_min = 2
+gold_max = 6
+
+[[monsters.loot.drops]]
+item_template_id = "mat_living_bark"
+chance = 0.85
+min_quantity = 1
+max_quantity = 3
+
+[[monsters.loot.drops]]
+item_template_id = "mat_amber_resin"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "grovewarden_treads"
+chance = 0.04
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "amber_signet"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
 [[monsters]]
 id = "grovekin_elite"
 display_name = "Ashblight Grovekin"
@@ -38,6 +66,47 @@ respawn_secs = 45.0
 
 # Stats of the boss encounter (HP by party size, damage, level) live in zones.toml
 # ([[zones.bosses]] boss_mossback_golem); the numbers below are its solo fallback.
+
+[monsters.loot]
+gold_min = 10
+gold_max = 25
+
+[[monsters.loot.drops]]
+item_template_id = "mat_living_bark"
+chance = 1.0
+min_quantity = 3
+max_quantity = 5
+
+[[monsters.loot.drops]]
+item_template_id = "mat_amber_resin"
+chance = 0.75
+min_quantity = 1
+max_quantity = 3
+
+[[monsters.loot.pick_one]]
+item_template_id = "grovewarden_cudgel"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "grovewarden_barkmail"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "rootwood_buckler"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "grovewarden_treads"
+chance = 0.15
+min_quantity = 1
+max_quantity = 1
+
 [[monsters]]
 id = "mossback_golem"
 display_name = "Mossback Golem"
@@ -56,6 +125,9 @@ leash_radius = 18.0
 respawn_secs = 90.0
 corpse_secs = 6.0
 
+# Skills: ids are matched by the client to animation clips by shared words
+# (`*_ground_slam` -> Ground_Slam, `*_boulder_toss` -> Boulder_Toss, `*_roar` -> Roar).
+# Times below are phase-1 values; each phase scales windups/cooldowns.
 [[monsters.skills]]
 id = "mossback_ground_slam"
 display_name = "Ground Slam"
@@ -66,3 +138,136 @@ forward_offset = 2.5
 trigger_range = 6.0
 damage_multiplier = 2.2
 vfx_id = "vfx_ground_slam"
+
+# Rips a boulder out of the ground and lobs it at the target's feet: punishes ranged players
+# standing still.
+[[monsters.skills]]
+id = "mossback_boulder_toss"
+display_name = "Boulder Toss"
+cooldown_secs = 9.0
+windup_secs = 1.8
+radius = 2.6
+aim = "target"
+trigger_range = 20.0
+damage_multiplier = 1.6
+vfx_id = "vfx_boulder_toss"
+
+# Roots burst out around the golem: everyone in melee must step out.
+[[monsters.skills]]
+id = "mossback_rootquake_roar"
+display_name = "Rootquake"
+cooldown_secs = 14.0
+windup_secs = 2.0
+radius = 6.0
+aim = "caster"
+trigger_range = 5.0
+damage_multiplier = 1.8
+school = "magical"
+vfx_id = "vfx_rootquake"
+
+# Phase 3 combo: three slams that chase the target, each with its own short telegraph.
+[[monsters.skills]]
+id = "mossback_triple_slam"
+display_name = "Earthshatter"
+cooldown_secs = 11.0
+windup_secs = 1.4
+radius = 3.2
+aim = "target"
+trigger_range = 9.0
+damage_multiplier = 1.5
+repeats = 2
+repeat_windup_secs = 0.85
+vfx_id = "vfx_ground_slam"
+
+# Phases: each one should feel like a new boss.
+# 1 Stirring   (100-50%): one predictable attack, long tells, a long punish window after it.
+# 2 Rootbound  ( 50-25%): new area attacks, shorter tells and openings, grovekin adds.
+# 3 Earthshatter (25-0%): combos, very short tells, near-relentless, adds more often + an elite.
+[[monsters.phases]]
+name = "Stirring"
+hp_below = 1.0
+skills = ["mossback_ground_slam"]
+recovery_secs = 3.0
+recovery_status = "staggered"
+
+[[monsters.phases]]
+name = "Rootbound"
+hp_below = 0.5
+skills = ["mossback_ground_slam", "mossback_boulder_toss", "mossback_rootquake_roar"]
+windup_scale = 0.75
+cooldown_scale = 0.85
+attack_speed_bonus = 0.15
+recovery_secs = 1.6
+recovery_status = "staggered"
+transition_secs = 2.2
+
+[[monsters.phases.summons]]
+monster_id = "grovekin"
+count = 2
+every_secs = 20.0
+on_enter = true
+max_alive = 4
+
+[[monsters.phases]]
+name = "Earthshatter"
+hp_below = 0.25
+skills = ["mossback_triple_slam", "mossback_boulder_toss", "mossback_rootquake_roar"]
+windup_scale = 0.55
+cooldown_scale = 0.6
+attack_speed_bonus = 0.35
+move_speed_bonus = 0.25
+recovery_secs = 0.6
+recovery_status = "staggered"
+transition_secs = 2.2
+
+[[monsters.phases.summons]]
+monster_id = "grovekin_elite"
+count = 1
+on_enter = true
+max_alive = 1
+
+[[monsters.phases.summons]]
+monster_id = "grovekin"
+count = 2
+every_secs = 12.0
+max_alive = 4
+
+[monsters.loot]
+gold_min = 60
+gold_max = 120
+
+[[monsters.loot.drops]]
+item_template_id = "mat_mossheart_core"
+chance = 1.0
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_amber_resin"
+chance = 1.0
+min_quantity = 3
+max_quantity = 6
+
+[[monsters.loot.drops]]
+item_template_id = "mat_living_bark"
+chance = 1.0
+min_quantity = 6
+max_quantity = 10
+
+[[monsters.loot.pick_one]]
+item_template_id = "grovewarden_hood"
+chance = 0.4
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "mossheart_amulet"
+chance = 0.35
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "grovewarden_barkmail"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1

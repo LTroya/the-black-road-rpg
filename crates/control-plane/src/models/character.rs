@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use rpg_core::ids::{ClassId, LobbyId};
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{
-    DerivedStats, PrimaryStats, available_stat_points, compute_derived_stats,
+    DerivedStats, PrimaryStats, StatModifier, available_stat_points, compute_derived_stats,
 };
 
 use crate::models::Account;
@@ -65,6 +65,14 @@ impl Character {
     }
 
     pub fn derived_stats(&self, registry: &GameRegistry) -> Option<DerivedStats> {
+        self.derived_stats_with(registry, &[])
+    }
+
+    pub fn derived_stats_with(
+        &self,
+        registry: &GameRegistry,
+        modifiers: &[StatModifier],
+    ) -> Option<DerivedStats> {
         let class = registry.classes.get(&ClassId::new(&self.class_id))?;
 
         Some(compute_derived_stats(
@@ -72,8 +80,12 @@ impl Character {
             class.base_stats,
             class.stats_per_level,
             self.allocated_stats(),
-            &[],
+            modifiers,
         ))
+    }
+
+    pub fn gold_u64(&self) -> u64 {
+        self.gold.max(0) as u64
     }
 }
 

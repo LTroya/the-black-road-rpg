@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::abilities::DamageSchool;
-use crate::ids::MonsterId;
+use crate::ids::{ItemTemplateId, MonsterId};
 use crate::protocol::Vec2;
 use crate::stats::{
     DerivedStats, ModifierOp, PrimaryStats, StatKind, StatModifier, compute_derived_stats,
@@ -41,8 +41,22 @@ pub enum MonsterRank {
     Boss,
 }
 
+/// Where a telegraphed skill's circle is centred.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillAim {
+    /// `forward_offset` metres in front of the monster, towards its target.
+    #[default]
+    Front,
+    /// Under the target's feet at the moment the telegraph starts.
+    Target,
+    /// Centred on the monster itself (punishes melee stacking).
+    Caster,
+}
+
 /// A telegraphed area attack: the monster stops, a warning circle appears for `windup_secs`,
 /// then every player inside `radius` takes `damage_multiplier` x the monster's damage.
+/// `repeats` chains extra hits (a combo), each re-aimed and telegraphed for `repeat_windup_secs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MonsterSkillDef {
     /// Also sent to clients, which match it to an animation clip (`*_ground_slam` -> `Ground_Slam`).
@@ -61,6 +75,72 @@ pub struct MonsterSkillDef {
     pub school: DamageSchool,
     #[serde(default)]
     pub vfx_id: String,
+    #[serde(default)]
+    pub aim: SkillAim,
+    /// Extra hits after the first one (0 = single hit).
+    #[serde(default)]
+    pub repeats: u8,
+    /// Telegraph of each follow-up hit. Not shortened by phases: combos stay dodgeable.
+    #[serde(default = "default_repeat_windup")]
+    pub repeat_windup_secs: f32,
+}
+
+fn default_repeat_windup() -> f32 {
+    0.8
+}
+
+/// Extra monsters a boss calls in while a phase is active.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SummonDef {
+    pub monster_id: MonsterId,
+    /// Monsters per wave.
+    pub count: u8,
+    /// Seconds between waves (0 = only the wave on entering the phase).
+    #[serde(default)]
+    pub every_secs: f32,
+    /// Spawn one wave the moment the phase starts.
+    #[serde(default)]
+    pub on_enter: bool,
+    /// Waves stop while this many of this monster summoned by the boss are alive.
+    pub max_alive: u8,
+}
+
+/// One stage of a multi-phase fight. Each phase should feel like a new boss: its own moveset,
+/// tells, summons and punish windows. Phases only advance (healing a boss never rewinds one).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MonsterPhaseDef {
+    /// Shown to players when the phase starts ("Rootbound").
+    pub name: String,
+    /// The phase starts once HP / max HP drops to or below this (the first phase uses 1.0).
+    pub hp_below: f32,
+    /// Ids from the monster's `skills` usable in this phase.
+    pub skills: Vec<String>,
+    /// Multiplies each skill's `windup_secs`: lower = shorter tells.
+    #[serde(default = "one")]
+    pub windup_scale: f32,
+    /// Multiplies each skill's `cooldown_secs`.
+    #[serde(default = "one")]
+    pub cooldown_scale: f32,
+    /// Additive attack-speed / move-speed bonus while the phase is active (0.3 = +30%).
+    #[serde(default)]
+    pub attack_speed_bonus: f32,
+    #[serde(default)]
+    pub move_speed_bonus: f32,
+    /// After every skill the boss stands still for this long with `recovery_status` applied:
+    /// the punish window. 0 = no opening.
+    #[serde(default)]
+    pub recovery_secs: f32,
+    #[serde(default)]
+    pub recovery_status: Option<crate::ids::StatusId>,
+    /// Pause (roar) when the phase starts, before the boss acts again.
+    #[serde(default)]
+    pub transition_secs: f32,
+    #[serde(default)]
+    pub summons: Vec<SummonDef>,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 fn default_school() -> DamageSchool {
@@ -95,6 +175,92 @@ pub struct MonsterDef {
     pub corpse_secs: f32,
     #[serde(default)]
     pub skills: Vec<MonsterSkillDef>,
+    /// Multi-phase fights (bosses). Empty = one phase with every skill.
+    #[serde(default)]
+    pub phases: Vec<MonsterPhaseDef>,
+    /// Personal loot: rolled once per participating player when the monster dies.
+    #[serde(default)]
+    pub loot: LootTableDef,
+}
+
+/// One possible drop of a loot table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LootEntryDef {
+    pub item_template_id: ItemTemplateId,
+    /// Probability in `(0, 1]` that this entry drops.
+    pub chance: f32,
+    #[serde(default = "default_one_u32")]
+    pub min_quantity: u32,
+    #[serde(default = "default_one_u32")]
+    pub max_quantity: u32,
+}
+
+/// Data-driven personal loot table (`[monsters.loot]` in `data/monsters.toml`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LootTableDef {
+    #[serde(default)]
+    pub gold_min: u64,
+    #[serde(default)]
+    pub gold_max: u64,
+    #[serde(default)]
+    pub drops: Vec<LootEntryDef>,
+    /// Entries in `pick_one` award exactly one of them by weight (`chance` as weight) per roll.
+    #[serde(default)]
+    pub pick_one: Vec<LootEntryDef>,
+}
+
+fn default_one_u32() -> u32 {
+    1
+}
+
+/// What one player receives from one kill.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LootRoll {
+    pub items: Vec<(ItemTemplateId, u32)>,
+    pub gold: u64,
+}
+
+impl LootTableDef {
+    pub fn is_empty(&self) -> bool {
+        self.gold_max == 0 && self.drops.is_empty() && self.pick_one.is_empty()
+    }
+
+    /// Rolls this table with `unit()` returning uniform floats in `[0, 1)`.
+    pub fn roll(&self, mut unit: impl FnMut() -> f32) -> LootRoll {
+        let mut roll = LootRoll::default();
+        let quantity = |entry: &LootEntryDef, unit: &mut dyn FnMut() -> f32| {
+            let span = entry.max_quantity.saturating_sub(entry.min_quantity);
+            entry.min_quantity + ((unit() * (span + 1) as f32) as u32).min(span)
+        };
+        if self.gold_max > 0 {
+            let span = self.gold_max.saturating_sub(self.gold_min);
+            roll.gold = self.gold_min + ((unit() as f64 * (span + 1) as f64) as u64).min(span);
+        }
+        for entry in &self.drops {
+            if unit() < entry.chance {
+                let amount = quantity(entry, &mut unit);
+                roll.items.push((entry.item_template_id.clone(), amount));
+            }
+        }
+        let total: f32 = self.pick_one.iter().map(|e| e.chance).sum();
+        if total > 0.0 {
+            let mut needle = unit() * total;
+            let picked = self
+                .pick_one
+                .iter()
+                .find(|entry| {
+                    let hit = needle < entry.chance;
+                    needle -= entry.chance;
+                    hit
+                })
+                .or(self.pick_one.last());
+            if let Some(entry) = picked {
+                let amount = quantity(entry, &mut unit);
+                roll.items.push((entry.item_template_id.clone(), amount));
+            }
+        }
+        roll
+    }
 }
 
 fn default_corpse_secs() -> f32 {
@@ -136,6 +302,40 @@ impl MonsterDef {
             flat(StatKind::CritMultiplier, 1.5, baseline.crit_multiplier),
         ]
     }
+}
+
+impl MonsterPhaseDef {
+    /// Attack/move speed bonuses layered on top of the monster's base modifiers.
+    pub fn stat_modifiers(&self) -> Vec<StatModifier> {
+        let mut out = Vec::new();
+        for (stat, value) in [
+            (StatKind::AttackSpeed, self.attack_speed_bonus),
+            (StatKind::MoveSpeed, self.move_speed_bonus),
+        ] {
+            if value != 0.0 {
+                out.push(StatModifier {
+                    stat,
+                    op: ModifierOp::PercentAdd,
+                    value,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn allows_skill(&self, skill_id: &str) -> bool {
+        self.skills.iter().any(|s| s == skill_id)
+    }
+}
+
+/// Index of the phase a boss at `hp_fraction` should be in, never going back before
+/// `current` (phases only advance). Phases are ordered by descending `hp_below`.
+pub fn phase_for_hp(phases: &[MonsterPhaseDef], hp_fraction: f32, current: usize) -> usize {
+    let reached = phases
+        .iter()
+        .rposition(|p| hp_fraction <= p.hp_below)
+        .unwrap_or(0);
+    reached.max(current).min(phases.len().saturating_sub(1))
 }
 
 pub fn monster_baseline(level: u8) -> DerivedStats {
@@ -238,7 +438,80 @@ mod tests {
             respawn_secs: 25.0,
             corpse_secs: 4.0,
             skills: Vec::new(),
+            phases: Vec::new(),
+            loot: LootTableDef::default(),
         }
+    }
+
+    fn phase(name: &str, hp_below: f32) -> MonsterPhaseDef {
+        MonsterPhaseDef {
+            name: name.into(),
+            hp_below,
+            skills: vec!["slam".into()],
+            windup_scale: 1.0,
+            cooldown_scale: 1.0,
+            attack_speed_bonus: 0.0,
+            move_speed_bonus: 0.0,
+            recovery_secs: 0.0,
+            recovery_status: None,
+            transition_secs: 0.0,
+            summons: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn loot_tables_roll_independent_drops_and_exactly_one_pick() {
+        let entry = |id: &str, chance: f32, min: u32, max: u32| LootEntryDef {
+            item_template_id: ItemTemplateId::from(id),
+            chance,
+            min_quantity: min,
+            max_quantity: max,
+        };
+        let table = LootTableDef {
+            gold_min: 10,
+            gold_max: 20,
+            drops: vec![entry("bark", 0.5, 1, 3), entry("resin", 0.1, 1, 1)],
+            pick_one: vec![entry("hood", 1.0, 1, 1), entry("amulet", 1.0, 1, 1)],
+        };
+
+        // gold, bark hit + qty, resin miss, pick needle, pick qty
+        let mut rolls = [0.999, 0.2, 0.99, 0.5, 0.75, 0.0].into_iter();
+        let roll = table.roll(|| rolls.next().unwrap_or(0.0));
+        assert_eq!(roll.gold, 20);
+        assert_eq!(
+            roll.items,
+            vec![
+                (ItemTemplateId::from("bark"), 3),
+                (ItemTemplateId::from("amulet"), 1),
+            ]
+        );
+
+        let mut zeros = std::iter::repeat(0.0);
+        let low = table.roll(|| zeros.next().unwrap_or(0.0));
+        assert_eq!(low.gold, 10);
+        assert_eq!(low.items.len(), 3, "every chance hits at 0.0; pick_one still yields one");
+        assert!(LootTableDef::default().is_empty());
+        assert!(LootTableDef::default().roll(|| 0.0).items.is_empty());
+    }
+
+    #[test]
+    fn phases_follow_hp_thresholds_and_never_rewind() {
+        let phases = [phase("one", 1.0), phase("two", 0.5), phase("three", 0.25)];
+        assert_eq!(phase_for_hp(&phases, 1.0, 0), 0);
+        assert_eq!(phase_for_hp(&phases, 0.51, 0), 0);
+        assert_eq!(phase_for_hp(&phases, 0.5, 0), 1);
+        assert_eq!(phase_for_hp(&phases, 0.3, 0), 1);
+        assert_eq!(
+            phase_for_hp(&phases, 0.1, 0),
+            2,
+            "big hits can skip a phase"
+        );
+        assert_eq!(phase_for_hp(&phases, 0.9, 2), 2, "healing does not rewind");
+        assert_eq!(phase_for_hp(&[], 0.1, 0), 0);
+        let mut fast = phase("fast", 0.2);
+        fast.attack_speed_bonus = 0.4;
+        assert_eq!(fast.stat_modifiers().len(), 1);
+        assert!(fast.allows_skill("slam") && !fast.allows_skill("toss"));
     }
 
     #[test]

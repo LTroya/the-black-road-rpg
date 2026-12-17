@@ -291,9 +291,96 @@ impl GameRegistry {
                         m.id, skill.id
                     )));
                 }
+                if skill.repeats > 0 && skill.repeat_windup_secs <= 0.0 {
+                    return Err(RegistryError::InvalidData(format!(
+                        "monster '{}' combo skill '{}' needs repeat_windup_secs > 0",
+                        m.id, skill.id
+                    )));
+                }
             }
+            self.validate_phases(m)?;
+            self.validate_loot(m)?;
         }
 
+        Ok(())
+    }
+
+    fn validate_loot(&self, m: &MonsterDef) -> Result<(), RegistryError> {
+        if m.loot.gold_min > m.loot.gold_max {
+            return Err(RegistryError::InvalidData(format!(
+                "monster '{}' loot gold_min must not exceed gold_max",
+                m.id
+            )));
+        }
+        for entry in m.loot.drops.iter().chain(&m.loot.pick_one) {
+            if !self.items.contains_key(&entry.item_template_id) {
+                return Err(RegistryError::BrokenReference {
+                    context: format!("monster '{}' loot", m.id),
+                    target_kind: "item",
+                    target_id: entry.item_template_id.to_string(),
+                });
+            }
+            if !(entry.chance > 0.0 && entry.chance <= 1.0)
+                || entry.min_quantity == 0
+                || entry.min_quantity > entry.max_quantity
+            {
+                return Err(RegistryError::InvalidData(format!(
+                    "monster '{}' loot entry '{}' needs chance in (0, 1] and 1 <= min <= max quantity",
+                    m.id, entry.item_template_id
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_phases(&self, m: &MonsterDef) -> Result<(), RegistryError> {
+        let bad = |why: String| Err(RegistryError::InvalidData(format!("monster '{}' phases: {why}", m.id)));
+        let mut previous = f32::INFINITY;
+        for phase in &m.phases {
+            if !(phase.hp_below > 0.0 && phase.hp_below <= 1.0) || phase.hp_below >= previous {
+                return bad(format!(
+                    "'{}' hp_below must be in (0, 1] and strictly descending",
+                    phase.name
+                ));
+            }
+            previous = phase.hp_below;
+            if phase.windup_scale <= 0.0 || phase.cooldown_scale <= 0.0 || phase.recovery_secs < 0.0
+            {
+                return bad(format!("'{}' needs positive scales and recovery >= 0", phase.name));
+            }
+            if let Some(unknown) = phase
+                .skills
+                .iter()
+                .find(|id| !m.skills.iter().any(|s| &s.id == *id))
+            {
+                return bad(format!("'{}' uses unknown skill '{unknown}'", phase.name));
+            }
+            if let Some(status) = &phase.recovery_status
+                && !self.statuses.contains_key(status)
+            {
+                return bad(format!("'{}' unknown recovery_status '{status}'", phase.name));
+            }
+            for summon in &phase.summons {
+                match self.monsters.get(&summon.monster_id) {
+                    None => {
+                        return bad(format!(
+                            "'{}' summons unknown monster '{}'",
+                            phase.name, summon.monster_id
+                        ));
+                    }
+                    Some(def) if def.rank == MonsterRank::Boss => {
+                        return bad(format!("'{}' cannot summon a boss", phase.name));
+                    }
+                    Some(_) => {}
+                }
+                if summon.count == 0 || summon.max_alive == 0 || summon.every_secs < 0.0 {
+                    return bad(format!("'{}' summons need count/max_alive > 0", phase.name));
+                }
+            }
+        }
+        if m.phases.first().is_some_and(|p| p.hp_below < 1.0) {
+            return bad("the first phase must start at hp_below = 1.0".into());
+        }
         Ok(())
     }
 }

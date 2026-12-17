@@ -10,6 +10,7 @@ pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8100";
 pub const DEFAULT_ZONE_ID: &str = "ashen_road";
 pub const DEFAULT_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_OUTBOUND_QUEUE_CAP: usize = 64;
+pub const DEFAULT_LOOT_FLUSH_SECS: u64 = 15;
 pub const DEFAULT_DEV_JOIN_SECRET: &str = "black-road-rpg-dev-join-secret";
 
 /// Runtime configuration for the Layer 2 game server.
@@ -34,6 +35,14 @@ pub struct ServerConfig {
     /// When `true`, `ClientMessage::Hello` must include a valid signed `join_token` from Layer 1.
     /// Defaults to `false` so local Milestone 1 sandbox prototyping works without control-plane.
     pub require_join_token: bool,
+    /// Layer 1 base URL (`RPG_CONTROL_PLANE_URL`, e.g. `http://black-road-rpg:8000`) that receives
+    /// signed personal-loot checkpoints. `None` keeps loot in-session only.
+    pub control_plane_url: Option<String>,
+    /// `Host` header for checkpoint posts (`RPG_CONTROL_PLANE_HOST`): Layer 1 only answers its
+    /// public host in production, even when reached over the private network.
+    pub control_plane_host: Option<String>,
+    /// How often non-boss loot is checkpointed (`GAME_SERVER_LOOT_FLUSH_SECS`).
+    pub loot_flush_interval: Duration,
 }
 
 impl Default for ServerConfig {
@@ -49,6 +58,9 @@ impl Default for ServerConfig {
             outbound_queue_capacity: DEFAULT_OUTBOUND_QUEUE_CAP,
             join_token_secret: DEFAULT_DEV_JOIN_SECRET.as_bytes().to_vec(),
             require_join_token: false,
+            control_plane_url: None,
+            control_plane_host: None,
+            loot_flush_interval: Duration::from_secs(DEFAULT_LOOT_FLUSH_SECS),
         }
     }
 }
@@ -94,6 +106,25 @@ impl ServerConfig {
             && !app_key.trim().is_empty()
         {
             cfg.join_token_secret = app_key.into_bytes();
+        }
+
+        if let Ok(url) = std::env::var("RPG_CONTROL_PLANE_URL")
+            && !url.trim().is_empty()
+        {
+            cfg.control_plane_url = Some(url.trim().trim_end_matches('/').to_owned());
+        }
+
+        if let Ok(host) = std::env::var("RPG_CONTROL_PLANE_HOST")
+            && !host.trim().is_empty()
+        {
+            cfg.control_plane_host = Some(host.trim().to_owned());
+        }
+
+        if let Ok(secs) = std::env::var("GAME_SERVER_LOOT_FLUSH_SECS") {
+            let parsed: u64 = secs
+                .parse()
+                .map_err(|e| format!("invalid GAME_SERVER_LOOT_FLUSH_SECS '{secs}': {e}"))?;
+            cfg.loot_flush_interval = Duration::from_secs(parsed.clamp(1, 600));
         }
 
         if let Ok(require) = std::env::var("GAME_SERVER_REQUIRE_JOIN_TOKEN") {

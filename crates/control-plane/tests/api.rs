@@ -15,6 +15,21 @@ async fn the_api_exposes_the_loaded_rpg_catalog_summary(app: Application) {
 }
 
 #[laravel::test]
+async fn the_api_lists_recipes_with_readable_names(app: Application) {
+    let response = app.get("/api/catalog/recipes").await;
+    let recipes = response.assert_ok().json();
+    let cudgel = recipes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "forge_grovewarden_cudgel")
+        .expect("cudgel recipe is listed");
+    assert_eq!(cudgel["output_name"], "Grovewarden Cudgel");
+    assert_eq!(cudgel["profession"], "blacksmith");
+    assert_eq!(cudgel["ingredient_names"][0], "Living Bark");
+}
+
+#[laravel::test]
 async fn accounts_can_be_created_with_uuid_keys(app: Application) -> laravel::Result<()> {
     let account = Account::factory().create().await?;
 

@@ -1,7 +1,8 @@
 use app::config::rpg::Rpg;
-use app::models::{Account, Character, Lobby};
+use app::models::{Account, Character, Item, Lobby, Slot};
 use laravel::testing::prelude::*;
-use rpg_core::ids::{AccountId, CharacterId, LobbyId};
+use rpg_core::ids::{AccountId, CharacterId, ClassId, LobbyId};
+use rpg_core::stats::StatKind;
 use rpg_core::protocol::verify_join_token;
 
 #[laravel::test]
@@ -41,6 +42,12 @@ async fn players_can_run_full_locked_lobby_lifecycle_and_verify_join_tokens(
     let outsider_hero = Character::factory()
         .for_(Character::account, &outsider)
         .class("assassin")
+        .create()
+        .await?;
+    Item::factory()
+        .for_(Item::owner, &host_hero)
+        .template("grovewarden_cudgel")
+        .equipped(Slot::Weapon)
         .create()
         .await?;
 
@@ -135,6 +142,13 @@ async fn players_can_run_full_locked_lobby_lifecycle_and_verify_join_tokens(
     assert_eq!(host_claims.lobby_id, LobbyId(lobby_id));
     assert_eq!(host_claims.account_id, AccountId(host.id));
     assert_eq!(host_claims.character_id, CharacterId(host_hero.id));
+    let loadout = host_claims.loadout.expect("join token carries the signed loadout");
+    assert_eq!(loadout.class_id, ClassId::from("spartan_warlord"));
+    assert_eq!(loadout.display_name, host_hero.name);
+    assert!(
+        loadout.gear_modifiers.iter().any(|m| m.stat == StatKind::AttackPower),
+        "worn cudgel feeds the loadout"
+    );
 
     // Ally fetches a signed join token (also used for reconnects)...
     let ally_token_resp = app

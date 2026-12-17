@@ -4,11 +4,13 @@
 
 use std::sync::Arc;
 
+use rpg_core::casting::apply_status;
 use rpg_core::combat::DamageRequest;
 use rpg_core::ids::{AbilityId, BossId, EntityId, MonsterId};
 use rpg_core::monsters::{
-    MonsterDef, OUT_OF_COMBAT_REGEN_DELAY_SECS, OUT_OF_COMBAT_REGEN_PER_SEC, PLAYER_RESPAWN_SECS,
-    SOCIAL_AGGRO_RADIUS, pick_threat_target, should_leash, spawn_group_positions,
+    MonsterDef, MonsterSkillDef, OUT_OF_COMBAT_REGEN_DELAY_SECS, OUT_OF_COMBAT_REGEN_PER_SEC,
+    PLAYER_RESPAWN_SECS, SOCIAL_AGGRO_RADIUS, SkillAim, SummonDef, phase_for_hp,
+    pick_threat_target, should_leash, spawn_group_positions,
 };
 use rpg_core::protocol::{CombatEvent, Vec2};
 use rpg_core::registry::GameRegistry;
@@ -18,6 +20,8 @@ use super::{POSITION_EPSILON, RoomSim};
 
 /// Distance from home that counts as "back home" for an evading monster.
 const HOME_EPSILON: f32 = 0.15;
+/// Summoned monsters appear on a ring this far from their boss.
+const SUMMON_RING_RADIUS: f32 = 3.5;
 
 /// One monster placement of the zone. The entity respawns here after it dies.
 #[derive(Debug, Clone)]
@@ -102,7 +106,7 @@ impl RoomSim {
             damage,
             slot.home,
             slot.boss_id,
-            slot_index,
+            Some(slot_index),
         );
         self.pending_spawned.push(monster.to_descriptor());
         self.entities.insert(id, monster);
@@ -129,7 +133,11 @@ impl RoomSim {
             };
             let (level, max_hp, damage) = self.monster_numbers(def, Some(&boss_id));
             if let Some(e) = self.entities.get_mut(&id) {
-                e.stat_profile.modifiers = def.stat_modifiers(level, max_hp, damage);
+                let modifiers = def.stat_modifiers(level, max_hp, damage);
+                if let Some(state) = e.enemy_mut() {
+                    state.base_modifiers = modifiers.clone();
+                }
+                e.stat_profile.modifiers = modifiers;
                 e.refresh_stats(&registry);
                 e.hp = e.stats.max_hp;
             }
@@ -184,6 +192,15 @@ impl RoomSim {
                 state.taunt = None;
             }
             state.threat.retain(|(who, _)| alive_players.contains(who));
+            state.hold_secs = (state.hold_secs - dt).max(0.0);
+        }
+        self.prune_summons(id);
+        // Summon waves run on their own clock, even while the boss winds up a skill.
+        if self.entities[&id]
+            .enemy()
+            .is_some_and(|s| s.in_combat && !s.evading)
+        {
+            self.tick_summon_waves(id, def, dt);
         }
 
         if self.advance_monster_skill(id, def, dt) {
@@ -231,6 +248,11 @@ impl RoomSim {
 
         if should_leash(home, pos, def.leash_radius) {
             self.start_evade(id);
+            return;
+        }
+
+        // Multi-phase bosses: thresholds, summon waves, and roar / punish-window holds.
+        if self.update_phase(id, def) {
             return;
         }
 
@@ -294,20 +316,227 @@ impl RoomSim {
             for (cd, skill) in state.skill_cooldowns.iter_mut().zip(&member_def.skills) {
                 *cd = skill.cooldown_secs * 0.5;
             }
+            if !member_def.phases.is_empty() {
+                let member_def = member_def.clone();
+                self.enter_phase(member, &member_def, 0);
+            }
         }
     }
 
     fn start_evade(&mut self, id: EntityId) {
+        let mut summons = Vec::new();
+        let mut is_summon = false;
         if let Some(e) = self.entities.get_mut(&id) {
             e.attack_target = None;
+            let mut base = None;
             if let Some(state) = e.enemy_mut() {
                 state.evading = true;
                 state.in_combat = false;
                 state.threat.clear();
                 state.taunt = None;
                 state.pending_skill = None;
-                e.move_target = Some(state.home);
+                state.phase = 0;
+                state.hold_secs = 0.0;
+                state.summon_timers.clear();
+                summons = std::mem::take(&mut state.summons);
+                is_summon = state.summoner.is_some();
+                base = Some((state.base_modifiers.clone(), state.home));
             }
+            if let Some((modifiers, home)) = base {
+                e.stat_profile.modifiers = modifiers;
+                e.move_target = Some(home);
+            }
+        }
+        // A reset boss takes its adds with it; a summon that lost every target crumbles.
+        for summon in summons {
+            self.dismiss_summon(summon);
+        }
+        if is_summon {
+            self.dismiss_summon(id);
+        }
+    }
+
+    /// Removes a summoned monster from the fight: it dies in place (no loot, no respawn slot).
+    fn dismiss_summon(&mut self, id: EntityId) {
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.hp = 0.0;
+            e.attack_target = None;
+            e.move_target = None;
+            if let Some(state) = e.enemy_mut() {
+                state.threat.clear();
+                state.taunt = None;
+                state.pending_skill = None;
+                state.in_combat = false;
+                state.evading = false;
+            }
+        }
+    }
+
+    fn prune_summons(&mut self, id: EntityId) {
+        let alive: Vec<EntityId> = match self.entities.get(&id).and_then(SimEntity::enemy) {
+            Some(s) if !s.summons.is_empty() => s
+                .summons
+                .iter()
+                .copied()
+                .filter(|m| self.entities.get(m).is_some_and(SimEntity::is_alive))
+                .collect(),
+            _ => return,
+        };
+        if let Some(state) = self.entities.get_mut(&id).and_then(SimEntity::enemy_mut) {
+            state.summons = alive;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Boss phases
+    // -----------------------------------------------------------------------
+
+    /// Advances the phase when HP crosses a threshold.
+    /// Returns true while the boss is holding (phase roar or post-skill punish window).
+    fn update_phase(&mut self, id: EntityId, def: &MonsterDef) -> bool {
+        if !def.phases.is_empty() {
+            let (fraction, current) = {
+                let e = &self.entities[&id];
+                let phase = e.enemy().map_or(0, |s| s.phase);
+                (e.hp / e.stats.max_hp.max(1.0), phase)
+            };
+            let next = phase_for_hp(&def.phases, fraction, current);
+            if next != current {
+                self.enter_phase(id, def, next);
+            }
+        }
+        self.entities[&id]
+            .enemy()
+            .is_some_and(|s| s.hold_secs > 0.0)
+    }
+
+    /// Switches to `index`: new stat bonuses, newly unlocked skills half-ready, summon timers,
+    /// the transition roar, the `BossPhaseChanged` announcement and any on-enter wave.
+    fn enter_phase(&mut self, id: EntityId, def: &MonsterDef, index: usize) {
+        let Some(phase) = def.phases.get(index) else {
+            return;
+        };
+        let registry = Arc::clone(&self.registry);
+        let Some(e) = self.entities.get_mut(&id) else {
+            return;
+        };
+        let mut modifiers = None;
+        if let Some(state) = e.enemy_mut() {
+            let previous = (index > 0).then(|| &def.phases[state.phase.min(index - 1)]);
+            for (cd, skill) in state.skill_cooldowns.iter_mut().zip(&def.skills) {
+                let unlocked = phase.allows_skill(&skill.id)
+                    && previous.is_some_and(|p| !p.allows_skill(&skill.id));
+                if unlocked {
+                    *cd = skill.cooldown_secs * phase.cooldown_scale * 0.5;
+                }
+            }
+            state.phase = index;
+            state.hold_secs = state.hold_secs.max(phase.transition_secs);
+            state.summon_timers = phase
+                .summons
+                .iter()
+                .map(|w| {
+                    if w.every_secs > 0.0 {
+                        w.every_secs
+                    } else {
+                        f32::INFINITY
+                    }
+                })
+                .collect();
+            let mut m = state.base_modifiers.clone();
+            m.extend(phase.stat_modifiers());
+            modifiers = Some(m);
+        }
+        if let Some(m) = modifiers {
+            let hp_fraction = e.hp / e.stats.max_hp.max(1.0);
+            e.stat_profile.modifiers = m;
+            e.refresh_stats(&registry);
+            e.hp = (e.stats.max_hp * hp_fraction).min(e.stats.max_hp);
+            e.move_target = None;
+        }
+        self.pending_events.push(CombatEvent::BossPhaseChanged {
+            boss: id,
+            phase: (index + 1).min(u8::MAX as usize) as u8,
+            name: phase.name.clone(),
+        });
+        for wave in phase.summons.iter().filter(|w| w.on_enter) {
+            self.summon_wave(id, wave);
+        }
+    }
+
+    fn tick_summon_waves(&mut self, id: EntityId, def: &MonsterDef, dt: f32) {
+        let Some((phase, timers)) = self
+            .entities
+            .get_mut(&id)
+            .and_then(SimEntity::enemy_mut)
+            .map(|s| (s.phase, &mut s.summon_timers))
+        else {
+            return;
+        };
+        let Some(phase) = def.phases.get(phase) else {
+            return;
+        };
+        let mut due = Vec::new();
+        for (i, (timer, wave)) in timers.iter_mut().zip(&phase.summons).enumerate() {
+            *timer -= dt;
+            if *timer <= 0.0 {
+                *timer = wave.every_secs;
+                due.push(i);
+            }
+        }
+        for i in due {
+            self.summon_wave(id, &phase.summons[i]);
+        }
+    }
+
+    /// Spawns up to `wave.count` monsters around the boss (capped by `max_alive`),
+    /// already fighting the boss's current target.
+    fn summon_wave(&mut self, boss: EntityId, wave: &SummonDef) {
+        let registry = Arc::clone(&self.registry);
+        let Some(def) = registry.monsters.get(&wave.monster_id) else {
+            return;
+        };
+        let Some((boss_pos, target, alive, summoned_total)) =
+            self.entities.get(&boss).and_then(|e| {
+                let s = e.enemy()?;
+                let target = e
+                    .attack_target
+                    .or_else(|| pick_threat_target(&s.threat, None, None))?;
+                let alive = s
+                    .summons
+                    .iter()
+                    .filter(|m| {
+                        self.entities
+                            .get(m)
+                            .and_then(SimEntity::enemy)
+                            .is_some_and(|ms| ms.monster_id == wave.monster_id)
+                    })
+                    .count();
+                Some((e.pos, target, alive, s.summons.len()))
+            })
+        else {
+            return;
+        };
+        let room = (wave.max_alive as usize).saturating_sub(alive);
+        for i in 0..(wave.count as usize).min(room) {
+            let angle = std::f32::consts::TAU * ((summoned_total + i) as f32) * 0.381_966;
+            let pos = self.clamp_walkable_pos(Vec2::new(
+                boss_pos.x + angle.sin() * SUMMON_RING_RADIUS,
+                boss_pos.z + angle.cos() * SUMMON_RING_RADIUS,
+            ));
+            let id = self.allocate_entity_id();
+            let mut minion =
+                SimEntity::new_monster(id, def, def.level, def.max_hp, def.damage, pos, None, None);
+            if let Some(state) = minion.enemy_mut() {
+                state.summoner = Some(boss);
+            }
+            minion.facing_radians = pos.facing_angle_to(boss_pos);
+            self.pending_spawned.push(minion.to_descriptor());
+            self.entities.insert(id, minion);
+            if let Some(state) = self.entities.get_mut(&boss).and_then(SimEntity::enemy_mut) {
+                state.summons.push(id);
+            }
+            self.engage(id, target, def);
         }
     }
 
@@ -339,17 +568,21 @@ impl RoomSim {
             return false;
         };
         let dist = pos.distance_to(target_pos);
-        let ready = self.entities[&id]
+        let (ready, phase) = self.entities[&id]
             .enemy()
-            .map_or(Vec::new(), |s| s.skill_cooldowns.clone());
+            .map_or((Vec::new(), 0), |s| (s.skill_cooldowns.clone(), s.phase));
+        let phase = def.phases.get(phase);
         let Some((index, skill)) = def.skills.iter().enumerate().find(|(i, skill)| {
-            ready.get(*i).is_some_and(|cd| *cd <= 0.0) && dist <= skill.trigger_range
+            ready.get(*i).is_some_and(|cd| *cd <= 0.0)
+                && dist <= skill.trigger_range
+                && phase.is_none_or(|p| p.allows_skill(&skill.id))
         }) else {
             return false;
         };
+        let windup = skill.windup_secs * phase.map_or(1.0, |p| p.windup_scale);
+        let cooldown = skill.cooldown_secs * phase.map_or(1.0, |p| p.cooldown_scale);
 
-        let dir = (target_pos - pos).normalized();
-        let center = self.clamp_walkable_pos(pos + dir.scale(skill.forward_offset));
+        let center = self.skill_center(skill, pos, target_pos);
         let Some(e) = self.entities.get_mut(&id) else {
             return false;
         };
@@ -359,21 +592,31 @@ impl RoomSim {
         e.attack_target = Some(target);
         e.move_target = None;
         if let Some(state) = e.enemy_mut() {
-            state.skill_cooldowns[index] = skill.cooldown_secs;
+            state.skill_cooldowns[index] = cooldown;
             state.pending_skill = Some(PendingSkill {
                 index,
                 pos: center,
-                remaining_secs: skill.windup_secs,
+                remaining_secs: windup,
+                hits_left: skill.repeats,
             });
         }
         self.pending_events.push(CombatEvent::BossTelegraph {
             boss: id,
             pos: center,
             radius: skill.radius,
-            detonate_in_secs: skill.windup_secs,
+            detonate_in_secs: windup,
             skill_id: skill.id.clone(),
         });
         true
+    }
+
+    fn skill_center(&self, skill: &MonsterSkillDef, pos: Vec2, target_pos: Vec2) -> Vec2 {
+        let center = match skill.aim {
+            SkillAim::Front => pos + (target_pos - pos).normalized().scale(skill.forward_offset),
+            SkillAim::Target => target_pos,
+            SkillAim::Caster => pos,
+        };
+        self.clamp_walkable_pos(center)
     }
 
     /// Counts a wind-up down (standing still) and lands it. Returns true while a skill owns the tick.
@@ -425,9 +668,6 @@ impl RoomSim {
                 1.0,
             );
         }
-        if let Some(state) = self.entities.get_mut(&id).and_then(SimEntity::enemy_mut) {
-            state.pending_skill = None;
-        }
         self.pending_events.push(CombatEvent::AbilityResolved {
             caster: id,
             ability_id: AbilityId::new(skill.id.as_str()),
@@ -437,7 +677,84 @@ impl RoomSim {
             radius: skill.radius,
             targets,
         });
+
+        // Combo: re-aim at the target and telegraph the next hit.
+        let follow_target = self
+            .entities
+            .get(&id)
+            .and_then(|e| e.attack_target)
+            .and_then(|t| {
+                self.entities
+                    .get(&t)
+                    .filter(|t| t.is_alive())
+                    .map(|t| t.pos)
+            });
+        if pending.hits_left > 0
+            && let Some(target_pos) = follow_target
+            && self.entities.get(&id).is_some_and(SimEntity::is_alive)
+        {
+            let center = self.skill_center(skill, origin, target_pos);
+            if let Some(e) = self.entities.get_mut(&id) {
+                if (target_pos - origin).length() > POSITION_EPSILON {
+                    e.facing_radians = origin.facing_angle_to(target_pos);
+                }
+                if let Some(state) = e.enemy_mut() {
+                    state.pending_skill = Some(PendingSkill {
+                        index: pending.index,
+                        pos: center,
+                        remaining_secs: skill.repeat_windup_secs,
+                        hits_left: pending.hits_left - 1,
+                    });
+                }
+            }
+            self.pending_events.push(CombatEvent::BossTelegraph {
+                boss: id,
+                pos: center,
+                radius: skill.radius,
+                detonate_in_secs: skill.repeat_windup_secs,
+                skill_id: skill.id.clone(),
+            });
+            return true;
+        }
+
+        if let Some(state) = self.entities.get_mut(&id).and_then(SimEntity::enemy_mut) {
+            state.pending_skill = None;
+        }
+        self.start_recovery(id, def);
         true
+    }
+
+    /// The punish window after a skill: the boss holds still with the phase's recovery status.
+    fn start_recovery(&mut self, id: EntityId, def: &MonsterDef) {
+        let Some(phase) = self
+            .entities
+            .get(&id)
+            .and_then(SimEntity::enemy)
+            .and_then(|s| def.phases.get(s.phase))
+        else {
+            return;
+        };
+        if phase.recovery_secs <= 0.0 {
+            return;
+        }
+        let registry = Arc::clone(&self.registry);
+        let Some(e) = self.entities.get_mut(&id) else {
+            return;
+        };
+        if let Some(state) = e.enemy_mut() {
+            state.hold_secs = state.hold_secs.max(phase.recovery_secs);
+        }
+        if let Some(status) = phase
+            .recovery_status
+            .as_ref()
+            .and_then(|s| registry.statuses.get(s))
+        {
+            apply_status(&mut e.statuses, status, 1);
+            if let Some(active) = e.statuses.iter_mut().find(|a| a.status_id == status.id) {
+                active.remaining_secs = phase.recovery_secs;
+            }
+            e.refresh_stats(&registry);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -483,7 +800,7 @@ impl RoomSim {
         for (id, slot, monster_id) in expired_corpses {
             self.despawn_entity(id);
             self.pending_despawned.push(id);
-            if let Some(s) = self.spawn_slots.get_mut(slot) {
+            if let Some(s) = slot.and_then(|slot| self.spawn_slots.get_mut(slot)) {
                 s.entity = None;
                 s.respawn_in_secs = registry
                     .monsters
@@ -553,6 +870,7 @@ impl RoomSim {
         };
         t.since_damaged_secs = 0.0;
         let died = !t.is_alive();
+        let mut loot_participants: Option<Vec<EntityId>> = None;
 
         if let Some(state) = t.enemy_mut() {
             if source_is_player && !state.evading {
@@ -566,13 +884,24 @@ impl RoomSim {
                     .max(0.01),
                 );
             }
+            if died && !state.looted {
+                loot_participants = Some(state.threat.iter().map(|(who, _)| *who).collect());
+            }
             if died {
                 state.threat.clear();
                 state.taunt = None;
                 state.pending_skill = None;
                 state.in_combat = false;
+                state.hold_secs = 0.0;
             }
         }
+        let orphaned = if died {
+            t.enemy_mut()
+                .map(|s| std::mem::take(&mut s.summons))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         if died {
             let had_cast = t.casting.take().map(|c| c.ability_id);
             t.queued_cast = None;
@@ -584,6 +913,13 @@ impl RoomSim {
                     ability_id,
                 });
             }
+        }
+        // The boss falls: its summons crumble with it.
+        for summon in orphaned {
+            self.dismiss_summon(summon);
+        }
+        if let Some(participants) = loot_participants {
+            self.award_loot(target, participants);
         }
     }
 
@@ -960,5 +1296,292 @@ mod tests {
             "solo {solo} duo {duo}"
         );
         assert_eq!(sim.entity(boss).unwrap().hp, duo);
+    }
+
+    /// Like `run`, but keeps `heroes` at full HP so long boss tests are about the boss.
+    fn run_immortal(sim: &mut RoomSim, secs: f32, heroes: &[EntityId]) -> Vec<CombatEvent> {
+        let mut events = Vec::new();
+        for _ in 0..(secs / DT).round() as usize {
+            for h in heroes {
+                let e = sim.entities.get_mut(h).unwrap();
+                e.hp = e.stats.max_hp;
+            }
+            events.extend(sim.step(DT).events);
+        }
+        events
+    }
+
+    fn set_hp_fraction(sim: &mut RoomSim, id: EntityId, fraction: f32) {
+        let e = sim.entities.get_mut(&id).unwrap();
+        e.hp = e.stats.max_hp * fraction;
+    }
+
+    fn phase_events(events: &[CombatEvent], boss: EntityId) -> Vec<(u8, String)> {
+        events
+            .iter()
+            .filter_map(|ev| match ev {
+                CombatEvent::BossPhaseChanged {
+                    boss: b,
+                    phase,
+                    name,
+                } if *b == boss => Some((*phase, name.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn summons_of(sim: &RoomSim, boss: EntityId) -> Vec<(EntityId, String)> {
+        sim.entities
+            .values()
+            .filter(|e| e.is_alive())
+            .filter_map(|e| {
+                let s = e.enemy()?;
+                (s.summoner == Some(boss)).then(|| (e.id, s.monster_id.as_str().to_owned()))
+            })
+            .collect()
+    }
+
+    fn pull_boss(sim: &mut RoomSim) -> (EntityId, EntityId, Vec2) {
+        let tank = hero(sim, "spartan_warlord");
+        let (boss, home) = monsters(sim, MonsterRank::Boss)[0];
+        teleport(sim, tank, Vec2::new(home.x, home.z - 2.5));
+        (boss, tank, home)
+    }
+
+    #[test]
+    fn boss_phases_change_moveset_tells_and_call_adds() {
+        let mut sim = ashen_room();
+        let (boss, tank, _) = pull_boss(&mut sim);
+
+        let events = run_immortal(&mut sim, 0.5, &[tank]);
+        assert_eq!(
+            phase_events(&events, boss),
+            vec![(1, "Stirring".to_owned())]
+        );
+        assert!(summons_of(&sim, boss).is_empty(), "phase 1 has no adds");
+
+        set_hp_fraction(&mut sim, boss, 0.49);
+        let events = run_immortal(&mut sim, 0.2, &[tank]);
+        assert_eq!(
+            phase_events(&events, boss),
+            vec![(2, "Rootbound".to_owned())]
+        );
+        assert!(
+            sim.entity(boss).unwrap().is_holding(),
+            "phase change roars in place"
+        );
+        let adds = summons_of(&sim, boss);
+        assert_eq!(adds.len(), 2);
+        assert!(adds.iter().all(|(_, m)| m == "grovekin"));
+        assert!(
+            adds.iter()
+                .all(|(id, _)| sim.entity(*id).unwrap().enemy().unwrap().threat_of(tank) > 0.0),
+            "adds arrive already fighting"
+        );
+        assert!(
+            sim.take_lifecycle()
+                .0
+                .iter()
+                .filter(|d| adds.iter().any(|(id, _)| *id == d.id))
+                .count()
+                == 2,
+            "clients are told about the adds"
+        );
+
+        // Phase 2 tells are 75% as long and new skills come out.
+        let events = run_immortal(&mut sim, 25.0, &[tank]);
+        let tells: Vec<(String, f32)> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                CombatEvent::BossTelegraph {
+                    boss: b,
+                    skill_id,
+                    detonate_in_secs,
+                    ..
+                } if *b == boss => Some((skill_id.clone(), *detonate_in_secs)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            tells.iter().any(|(id, _)| id != "mossback_ground_slam"),
+            "new moves: {tells:?}"
+        );
+        assert!(
+            tells.iter().all(|(id, _)| id != "mossback_triple_slam"),
+            "no phase 3 combo yet"
+        );
+        if let Some((_, secs)) = tells.iter().find(|(id, _)| id == "mossback_ground_slam") {
+            assert!((secs - 1.2).abs() < 1e-3, "1.6 s x 0.75 = {secs}");
+        }
+        let waves = summons_of(&sim, boss).len();
+        assert!(
+            waves > 2 && waves <= 4,
+            "a second wave, capped at 4: {waves}"
+        );
+
+        set_hp_fraction(&mut sim, boss, 0.2);
+        let events = run_immortal(&mut sim, 0.2, &[tank]);
+        assert_eq!(
+            phase_events(&events, boss),
+            vec![(3, "Earthshatter".to_owned())]
+        );
+        assert!(
+            summons_of(&sim, boss)
+                .iter()
+                .any(|(_, m)| m == "grovekin_elite")
+        );
+        let fast = sim.entity(boss).unwrap().stats;
+        assert!(
+            fast.move_speed > 3.6 * 1.2,
+            "phase 3 is faster: {}",
+            fast.move_speed
+        );
+
+        // Healing the boss never rewinds the phase.
+        set_hp_fraction(&mut sim, boss, 0.9);
+        let events = run_immortal(&mut sim, 1.0, &[tank]);
+        assert!(phase_events(&events, boss).is_empty());
+        assert_eq!(sim.entity(boss).unwrap().enemy().unwrap().phase, 2);
+    }
+
+    #[test]
+    fn after_each_skill_the_boss_is_staggered_and_holds_still() {
+        let mut sim = ashen_room();
+        let (boss, tank, _) = pull_boss(&mut sim);
+        let armor = sim.entity(boss).unwrap().stats.armor;
+        let mut events = Vec::new();
+        for _ in 0..(12.0 / DT) as usize {
+            sim.entities.get_mut(&tank).unwrap().hp = 1e3;
+            let step = sim.step(DT).events;
+            let landed = step.iter().any(
+                |ev| matches!(ev, CombatEvent::AbilityResolved { caster, .. } if *caster == boss),
+            );
+            events.extend(step);
+            if landed {
+                break;
+            }
+        }
+        assert!(events.iter().any(
+            |ev| matches!(ev, CombatEvent::AbilityResolved { caster, .. } if *caster == boss)
+        ));
+        let b = sim.entity(boss).unwrap();
+        assert!(
+            b.statuses
+                .iter()
+                .any(|s| s.status_id.as_str() == "staggered")
+        );
+        assert!(
+            b.stats.armor < armor * 0.1,
+            "guard broken: {} -> {}",
+            armor,
+            b.stats.armor
+        );
+        assert!(b.is_holding());
+
+        // The tank walks away: a staggered boss neither chases nor swings.
+        let pos = b.pos;
+        teleport(&mut sim, tank, Vec2::new(pos.x + 4.5, pos.z));
+        let events = run_immortal(&mut sim, 2.5, &[tank]);
+        assert_eq!(sim.entity(boss).unwrap().pos, pos);
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, CombatEvent::DamageDealt { source, .. } if *source == boss))
+        );
+        run_immortal(&mut sim, 1.0, &[tank]);
+        let b = sim.entity(boss).unwrap();
+        assert!(
+            !b.is_holding()
+                && !b
+                    .statuses
+                    .iter()
+                    .any(|s| s.status_id.as_str() == "staggered")
+        );
+        assert!((b.stats.armor - armor).abs() < 1e-3);
+    }
+
+    #[test]
+    fn phase_three_combo_chains_three_telegraphed_slams() {
+        let mut sim = ashen_room();
+        let (boss, tank, _) = pull_boss(&mut sim);
+        run_immortal(&mut sim, 0.2, &[tank]);
+        set_hp_fraction(&mut sim, boss, 0.2);
+        let events = run_immortal(&mut sim, 20.0, &[tank]);
+        let combo_tells = events
+            .iter()
+            .filter(|ev| matches!(ev, CombatEvent::BossTelegraph { boss: b, skill_id, .. } if *b == boss && skill_id == "mossback_triple_slam"))
+            .count();
+        let combo_hits = events
+            .iter()
+            .filter(|ev| matches!(ev, CombatEvent::AbilityResolved { caster, ability_id, .. } if *caster == boss && ability_id.as_str() == "mossback_triple_slam"))
+            .count();
+        assert!(combo_hits >= 3, "at least one full combo: {combo_hits}");
+        assert!(
+            combo_tells - combo_hits <= 1,
+            "every telegraph lands (one may still be pending): {combo_tells} vs {combo_hits}"
+        );
+        // The three hits of a combo come back to back, nothing else in between.
+        let boss_tells: Vec<&str> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                CombatEvent::BossTelegraph {
+                    boss: b, skill_id, ..
+                } if *b == boss => Some(skill_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let first = boss_tells
+            .iter()
+            .position(|id| *id == "mossback_triple_slam")
+            .unwrap();
+        assert_eq!(boss_tells[first..first + 3], ["mossback_triple_slam"; 3]);
+    }
+
+    #[test]
+    fn resetting_or_killing_the_boss_clears_its_adds_and_phase() {
+        let mut sim = ashen_room();
+        let (boss, tank, home) = pull_boss(&mut sim);
+        run_immortal(&mut sim, 0.2, &[tank]);
+        set_hp_fraction(&mut sim, boss, 0.4);
+        run_immortal(&mut sim, 0.2, &[tank]);
+        assert_eq!(summons_of(&sim, boss).len(), 2);
+
+        // Run far past the leash: the boss resets and its adds crumble.
+        teleport(&mut sim, tank, Vec2::new(0.0, -30.0));
+        run(&mut sim, 30.0);
+        assert!(summons_of(&sim, boss).is_empty());
+        let b = sim.entity(boss).unwrap();
+        assert_eq!(b.enemy().unwrap().phase, 0);
+        assert_eq!(b.hp, b.stats.max_hp);
+        assert!(b.pos.distance_to(home) < 0.5);
+        assert!(
+            (b.stats.move_speed - 3.6).abs() < 1e-3,
+            "phase bonuses removed"
+        );
+
+        // Pull again, reach phase 2, then kill it: adds die with it and never respawn.
+        teleport(&mut sim, tank, Vec2::new(home.x, home.z - 2.5));
+        run_immortal(&mut sim, 0.2, &[tank]);
+        set_hp_fraction(&mut sim, boss, 0.4);
+        run_immortal(&mut sim, 0.2, &[tank]);
+        let adds: Vec<EntityId> = summons_of(&sim, boss)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(adds.len(), 2);
+        sim.entities.get_mut(&boss).unwrap().hp = 1.0;
+        sim.apply_intent(tank, ClientIntent::AttackEntity { target: boss })
+            .unwrap();
+        run_immortal(&mut sim, 3.0, &[tank]);
+        assert!(!sim.entity(boss).unwrap().is_alive());
+        assert!(
+            adds.iter()
+                .all(|id| sim.entity(*id).is_none_or(|e| !e.is_alive()))
+        );
+        run(&mut sim, 60.0);
+        assert!(
+            adds.iter().all(|id| sim.entity(*id).is_none()),
+            "summon corpses vanish for good"
+        );
     }
 }

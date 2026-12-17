@@ -25,6 +25,9 @@ func _process(_delta: float) -> bool:
 	_test_ability_vfx_and_status_visuals()
 	_test_mock_server_30hz_loop()
 	_test_main_scene_instantiation()
+	_test_control_plane_api_parsing()
+	_test_online_lobby_room()
+	_test_character_window_paper_doll()
 
 	var live_url := OS.get_environment("BLACK_ROAD_LIVE_WS").strip_edges()
 	if not live_url.is_empty():
@@ -274,6 +277,9 @@ func _test_monsters_and_ashen_road() -> void:
 	golem.play_cast_timed("mossback_ground_slam", 1.6)
 	_assert(golem.current_clip() == "Ground_Slam", "Boss telegraph skill maps to the Ground_Slam clip")
 	_assert(golem._player.speed_scale < 1.0, "Ground_Slam is slowed so its impact lands on the telegraph detonation")
+	_assert(golem.cast_clip_for("mossback_boulder_toss") == "Boulder_Toss", "Boulder Toss skill plays the Boulder_Toss clip")
+	_assert(golem.cast_clip_for("mossback_rootquake_roar") == "Roar", "Rootquake skill plays the Roar clip")
+	_assert(golem.cast_clip_for("mossback_triple_slam") == "Ground_Slam", "Earthshatter combo reuses Ground_Slam")
 	golem.cancel_oneshot()
 	_assert(is_equal_approx(golem._player.speed_scale, 1.0), "Cancelling a timed one-shot restores normal playback speed")
 	golem.free()
@@ -289,7 +295,16 @@ func _test_monsters_and_ashen_road() -> void:
 	_assert(shape.height >= boss.get_model_height() - 0.01, "Boss click capsule covers the whole model")
 	boss.free()
 	_assert(WorldEntity.rank_color("elite") != WorldEntity.rank_color("") and WorldEntity.rank_color("boss") != WorldEntity.rank_color("elite"), "Elite and boss nameplates are tinted differently")
-	_assert(AbilityVfx.STYLES.has("vfx_ground_slam"), "Golem slam has its own VFX style")
+	for vfx in ["vfx_ground_slam", "vfx_boulder_toss", "vfx_rootquake"]:
+		_assert(AbilityVfx.STYLES.has(vfx), "Golem skill VFX style %s exists" % vfx)
+	var staggered: Dictionary = AbilityVfx.STATUS_STYLES.get("staggered", {})
+	_assert(staggered.has("tint") and staggered.has("marker"), "Staggered boss is tinted and marked (punish window)")
+
+	var hud := (load("res://scenes/ui/hud.tscn") as PackedScene).instantiate() as GameHUD
+	root.add_child(hud)
+	hud.show_announcement("Mossback Golem — Rootbound", "Phase 2", Color(1, 0.5, 0.2))
+	_assert(hud.get_announcement_text() == "Mossback Golem — Rootbound", "Boss phase change shows a banner")
+	hud.free()
 
 	var zone_scene := load("res://scenes/zones/ashen_road.tscn") as PackedScene
 	_assert(zone_scene != null, "ashen_road zone scene exists")
@@ -422,7 +437,127 @@ func _test_main_scene_instantiation() -> void:
 	class_select.item_selected.emit(magician_idx)
 	var rigs := _live_rig_ids(entities_root)
 	_assert(rigs.has("rig_magician") and not rigs.has("rig_spartan_warlord"), "Picking another class in the HUD respawns the hero with that class rig")
+
+	var main: MainClient = instance
+	var hud: GameHUD = main.hud
+	_assert(main.online_panel != null and not main.online_panel.visible, "Online panel is created hidden under the HUD")
+	main._toggle_online_panel()
+	_assert(main.online_panel.visible and main.online_panel.screen == OnlinePanel.Screen.LOGIN, "L opens the online panel on the login screen when logged out")
+	main._toggle_character_window()
+	_assert(main.character_window.visible and not main.online_panel.visible, "I swaps to the character window")
+	main._toggle_character_window()
+
+	var before := hud.get_toast_count()
+	main._handle_combat_event({"type": "loot_dropped", "recipient": main._local_entity_id + 999, "source": 0, "items": [], "gold": 9, "saved": false})
+	_assert(hud.get_toast_count() == before, "Other players' personal loot is not shown")
+	main._handle_combat_event({
+		"type": "loot_dropped", "recipient": main._local_entity_id, "source": 0, "gold": 7, "saved": true,
+		"items": [{"item_template_id": "grovewarden_hood", "display_name": "Grovewarden Hood", "rarity": "rare", "quantity": 1}],
+	})
+	_assert(hud.get_toast_count() == before + 1, "Local hero's loot_dropped event shows a loot toast")
+	var lines := MainClient.loot_lines({"gold": 3, "items": [{"item_template_id": "mat_living_bark", "display_name": "Living Bark", "quantity": 2}, {"item_template_id": "mat_amber_resin", "quantity": 1}]})
+	_assert(lines.size() == 3 and lines[0][0] == "3 gold" and lines[1][0] == "Living Bark x2", "Loot lines list gold then named stacks")
+	_assert(lines[2][0] == "Mat Amber Resin", "Loot lines fall back to a readable id without a display name")
 	instance.free()
+
+
+func _test_control_plane_api_parsing() -> void:
+	var ok := ControlPlaneApi.parse_response(HTTPRequest.RESULT_SUCCESS, 200, '{"token":"t","account":{"id":"a"}}'.to_utf8_buffer())
+	_assert(ok.ok and ok.data.token == "t" and ok.error == "", "API parses 2xx JSON bodies")
+	var invalid := ControlPlaneApi.parse_response(HTTPRequest.RESULT_SUCCESS, 422, '{"message":"The given data was invalid.","errors":{"name":["The name has already been taken."]}}'.to_utf8_buffer())
+	_assert(not invalid.ok and invalid.error == "The name has already been taken.", "API surfaces the first validation error")
+	var conflict := ControlPlaneApi.parse_response(HTTPRequest.RESULT_SUCCESS, 409, '{"message":"This trade is no longer pending."}'.to_utf8_buffer())
+	_assert(conflict.error == "This trade is no longer pending.", "API surfaces abort messages")
+	var empty := ControlPlaneApi.parse_response(HTTPRequest.RESULT_SUCCESS, 204, PackedByteArray())
+	_assert(empty.ok and empty.data == null, "API accepts empty 204 bodies")
+	var offline := ControlPlaneApi.parse_response(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedByteArray())
+	_assert(not offline.ok and offline.error.begins_with("Network error"), "API reports network failures without crashing")
+	_assert(ControlPlaneApi.error_message(401, null).begins_with("Not logged in"), "API explains a 401 without a body")
+
+
+func _test_online_lobby_room() -> void:
+	var api := ControlPlaneApi.new()
+	api.persist_session = false
+	root.add_child(api)
+	api.token = "test-token"
+	api.account = {"id": "acc-host", "username": "host"}
+	var panel := OnlinePanel.new()
+	panel.setup(api, [{"id": "cleric", "display_name": "Cleric"}])
+	root.add_child(panel)
+	panel.character = {"id": "char-host", "name": "Hostia", "class_id": "cleric", "level": 1}
+	panel.lobby = {
+		"id": "lobby-1", "name": "Grove run", "status": "open", "host_account_id": "acc-host", "host_username": "host",
+		"member_count": 2, "max_players": 4,
+		"members": [
+			{"character_id": "char-host", "name": "Hostia", "class_id": "cleric", "level": 1, "is_ready": true},
+			{"character_id": "char-guest", "name": "Guesto", "class_id": "assassin", "level": 1, "is_ready": false},
+		],
+	}
+	panel.screen = OnlinePanel.Screen.LOBBY_ROOM
+	panel._render()
+	var texts := _button_texts(panel)
+	_assert(texts.has("Start match") and texts.has("Not ready") and texts.has("Close lobby"), "Lobby host sees Start / Not ready / Close")
+	_assert(_label_text(panel).contains("Guesto"), "Lobby room lists party members")
+
+	api.account = {"id": "acc-guest", "username": "guest"}
+	panel.character = {"id": "char-guest", "name": "Guesto", "class_id": "assassin", "level": 1}
+	panel._render()
+	texts = _button_texts(panel)
+	_assert(texts.has("Ready") and texts.has("Leave") and not texts.has("Start match"), "Lobby guest sees Ready / Leave but cannot start")
+
+	var entered: Array = []
+	panel.enter_world_requested.connect(func(join: Dictionary, c: Dictionary) -> void: entered.append([join, c]))
+	panel._enter_world({"token": "abc", "lobby_id": "lobby-1", "game_server_addr": "wss://example/ws"})
+	_assert(entered.size() == 1 and entered[0][0].token == "abc" and entered[0][1].id == "char-guest", "Entering the world hands the join token and hero to the client")
+	panel.free()
+	api.free()
+
+
+func _test_character_window_paper_doll() -> void:
+	var api := ControlPlaneApi.new()
+	root.add_child(api)
+	var win := CharacterWindow.new()
+	win.setup(api)
+	root.add_child(win)
+	win.character = {"id": "char-1", "name": "Hostia"}
+	var cudgel := {
+		"id": "item-1", "template_id": "grovewarden_cudgel", "quantity": 1, "effective_bind_state": "soulbound",
+		"template": {"display_name": "Grovewarden Cudgel", "rarity": "uncommon", "kind": "weapon", "equip_slot": "weapon",
+			"stat_modifiers": [{"stat": "attack_power", "op": "flat", "value": 18.0}], "set_id": "grovewarden_set", "description": ""},
+	}
+	var bark := {"id": "item-2", "template_id": "mat_living_bark", "quantity": 5, "effective_bind_state": "unbound",
+		"template": {"display_name": "Living Bark", "rarity": "common", "kind": "material", "equip_slot": null, "stat_modifiers": []}}
+	win._inventory = {
+		"gold": 42, "capacity": {"backpack": 30, "backpack_used": 1, "bank": 60, "bank_used": 0},
+		"equipment": [{"slot": "weapon", "item": cudgel}, {"slot": "helm", "item": null}],
+		"backpack": [bark], "bank": [], "escrow": [],
+		"bonuses": {"sets": [{"display_name": "Grovewarden Regalia", "pieces_equipped": 1, "active_tiers": [], "next_tier": 2}]},
+		"base_stats": {"attack_power": 30.0, "crit_chance": 0.05}, "derived_stats": {"attack_power": 48.0, "crit_chance": 0.05},
+	}
+	win._render_inventory()
+	var text := _label_text(win)
+	_assert(text.contains("Grovewarden Cudgel") and text.contains("Living Bark x5"), "Paper-Doll shows equipped gear and backpack stacks")
+	_assert(text.contains("48  (+18)"), "Stats show the gear bonus over base stats")
+	_assert(text.contains("Grovewarden Regalia: 1 pieces · next at 2pc"), "Set progress is listed")
+	var texts := _button_texts(win)
+	_assert(texts.has("Unequip") and texts.has("Bank") and not texts.has("Equip"), "Materials offer Bank/Destroy but not Equip")
+	_assert(CharacterWindow._item_tooltip(cudgel).contains("+18 Attack Power"), "Item tooltip lists stat modifiers")
+	win.free()
+	api.free()
+
+
+func _button_texts(node: Node) -> Array:
+	var out := []
+	for child in node.find_children("*", "Button", true, false):
+		out.append((child as Button).text)
+	return out
+
+
+func _label_text(node: Node) -> String:
+	var parts: PackedStringArray = []
+	for child in node.find_children("*", "Label", true, false):
+		parts.append((child as Label).text)
+	return "\n".join(parts)
 
 
 func _live_rig_ids(entities_root: Node) -> Array:

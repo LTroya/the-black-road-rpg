@@ -8,14 +8,16 @@ use thiserror::Error;
 use crate::abilities::{AbilityDef, HotkeySlot, TargetType};
 use crate::ids::{
     AbilityId, AccountId, BossId, CharacterId, ClassId, CraftOrderId, EntityId, ItemInstanceId,
-    LobbyId, MonsterId, RecipeId, StatusId, ZoneId,
+    ItemTemplateId, LobbyId, MonsterId, RecipeId, StatusId, ZoneId,
 };
+use crate::items::ItemRarity;
 use crate::monsters::MonsterRank;
+use crate::stats::{PrimaryStats, StatModifier};
 
 type HmacSha256 = Hmac<Sha256>;
 
 /// Short-lived signed ticket issued by Layer 1 (`control-plane`) and verified by Layer 2 (`game-server`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JoinTokenClaims {
     pub lobby_id: LobbyId,
     pub account_id: AccountId,
@@ -23,6 +25,23 @@ pub struct JoinTokenClaims {
     pub game_server_addr: String,
     pub issued_at: i64,
     pub expires_at: i64,
+    /// The persisted hero Layer 2 must spawn (class, level, points, worn gear); signed with the
+    /// token so the client cannot inflate its own stats.
+    #[serde(default)]
+    pub loadout: Option<CharacterLoadout>,
+}
+
+/// Durable character build snapshotted by Layer 1 at join time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CharacterLoadout {
+    pub display_name: String,
+    pub class_id: ClassId,
+    pub level: u8,
+    #[serde(default)]
+    pub allocated: PrimaryStats,
+    /// Item + active set-tier modifiers from the Paper-Doll (`items::equipment_bonuses`).
+    #[serde(default)]
+    pub gear_modifiers: Vec<StatModifier>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -82,6 +101,169 @@ pub fn verify_join_token(
     }
 
     Ok(claims)
+}
+
+/// Header carrying the base64url HMAC-SHA256 of a loot checkpoint body.
+pub const LOOT_CHECKPOINT_SIGNATURE_HEADER: &str = "x-black-road-signature";
+pub const LOOT_CHECKPOINT_MAX_SKEW_SECS: i64 = 300;
+pub const LOOT_CHECKPOINT_MAX_DROPS: usize = 64;
+pub const LOOT_DROP_MAX_QUANTITY: u32 = 999;
+pub const LOOT_GOLD_MAX_PER_AWARD: u64 = 1_000_000;
+const LOOT_CHECKPOINT_DOMAIN: &[u8] = b"loot-checkpoint.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointReason {
+    BossKill,
+    ZoneCleared,
+    Waypoint,
+    LobbyClosed,
+    Periodic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LootItem {
+    pub item_template_id: ItemTemplateId,
+    pub quantity: u32,
+    /// Presentation copy from the catalog so the thin client never needs its own item table.
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub rarity: Option<ItemRarity>,
+}
+
+/// One personal drop rolled by Layer 2 for a single recipient.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LootDrop {
+    pub recipient: CharacterId,
+    pub item_template_id: ItemTemplateId,
+    pub quantity: u32,
+    #[serde(default)]
+    pub source_monster_id: Option<MonsterId>,
+    /// Characters present for the kill; seeds the party trade window.
+    #[serde(default)]
+    pub participants: Vec<CharacterId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoldAward {
+    pub character_id: CharacterId,
+    pub amount: u64,
+}
+
+/// Idempotent batch of personal loot that Layer 2 flushes to Layer 1 at checkpoints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LootCheckpoint {
+    pub checkpoint_id: uuid::Uuid,
+    pub lobby_id: LobbyId,
+    pub reason: CheckpointReason,
+    pub issued_at: i64,
+    #[serde(default)]
+    pub drops: Vec<LootDrop>,
+    #[serde(default)]
+    pub gold: Vec<GoldAward>,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum LootCheckpointError {
+    #[error("loot checkpoint signature is invalid")]
+    InvalidSignature,
+    #[error("loot checkpoint payload could not be decoded")]
+    Malformed,
+    #[error("loot checkpoint timestamp is outside the accepted window")]
+    Stale,
+    #[error("loot checkpoint carries no loot")]
+    Empty,
+    #[error("loot checkpoint carries more than {LOOT_CHECKPOINT_MAX_DROPS} drops")]
+    TooManyDrops,
+    #[error("drop quantity must be between 1 and {LOOT_DROP_MAX_QUANTITY}")]
+    InvalidQuantity,
+    #[error("gold award must be between 1 and {LOOT_GOLD_MAX_PER_AWARD}")]
+    InvalidGold,
+    #[error("drop recipient was not a participant of the kill")]
+    RecipientNotParticipant,
+}
+
+impl LootCheckpoint {
+    pub fn validate(&self) -> Result<(), LootCheckpointError> {
+        if self.drops.is_empty() && self.gold.is_empty() {
+            return Err(LootCheckpointError::Empty);
+        }
+        if self.drops.len() > LOOT_CHECKPOINT_MAX_DROPS
+            || self.gold.len() > LOOT_CHECKPOINT_MAX_DROPS
+        {
+            return Err(LootCheckpointError::TooManyDrops);
+        }
+        for drop in &self.drops {
+            if drop.quantity == 0 || drop.quantity > LOOT_DROP_MAX_QUANTITY {
+                return Err(LootCheckpointError::InvalidQuantity);
+            }
+            if !drop.participants.is_empty() && !drop.participants.contains(&drop.recipient) {
+                return Err(LootCheckpointError::RecipientNotParticipant);
+            }
+        }
+        if self
+            .gold
+            .iter()
+            .any(|award| award.amount == 0 || award.amount > LOOT_GOLD_MAX_PER_AWARD)
+        {
+            return Err(LootCheckpointError::InvalidGold);
+        }
+        Ok(())
+    }
+
+    /// Every character referenced by the checkpoint, sorted for deterministic row locking.
+    pub fn characters(&self) -> Vec<CharacterId> {
+        let mut ids: Vec<CharacterId> = self
+            .drops
+            .iter()
+            .flat_map(|d| std::iter::once(d.recipient).chain(d.participants.iter().copied()))
+            .chain(self.gold.iter().map(|g| g.character_id))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+}
+
+fn loot_checkpoint_mac(body: &[u8], secret: &[u8]) -> Result<HmacSha256, LootCheckpointError> {
+    let mut mac =
+        HmacSha256::new_from_slice(secret).map_err(|_| LootCheckpointError::InvalidSignature)?;
+    mac.update(LOOT_CHECKPOINT_DOMAIN);
+    mac.update(body);
+    Ok(mac)
+}
+
+/// Serializes and signs a checkpoint; send `body` verbatim with the signature header.
+pub fn sign_loot_checkpoint(
+    checkpoint: &LootCheckpoint,
+    secret: &[u8],
+) -> Result<(Vec<u8>, String), LootCheckpointError> {
+    let body = serde_json::to_vec(checkpoint).map_err(|_| LootCheckpointError::Malformed)?;
+    let signature =
+        URL_SAFE_NO_PAD.encode(loot_checkpoint_mac(&body, secret)?.finalize().into_bytes());
+    Ok((body, signature))
+}
+
+pub fn verify_loot_checkpoint(
+    body: &[u8],
+    signature: &str,
+    secret: &[u8],
+    now_unix: i64,
+) -> Result<LootCheckpoint, LootCheckpointError> {
+    let sig_bytes = URL_SAFE_NO_PAD
+        .decode(signature.trim())
+        .map_err(|_| LootCheckpointError::InvalidSignature)?;
+    loot_checkpoint_mac(body, secret)?
+        .verify_slice(&sig_bytes)
+        .map_err(|_| LootCheckpointError::InvalidSignature)?;
+    let checkpoint: LootCheckpoint =
+        serde_json::from_slice(body).map_err(|_| LootCheckpointError::Malformed)?;
+    if (now_unix - checkpoint.issued_at).abs() > LOOT_CHECKPOINT_MAX_SKEW_SECS {
+        return Err(LootCheckpointError::Stale);
+    }
+    checkpoint.validate()?;
+    Ok(checkpoint)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -375,9 +557,20 @@ pub enum CombatEvent {
         #[serde(default)]
         skill_id: String,
     },
-    PersonalLootDropped {
-        recipient: CharacterId,
-        item_instance_id: ItemInstanceId,
+    /// A multi-phase boss crossed an HP threshold. `phase` is 1-based for display.
+    BossPhaseChanged {
+        boss: EntityId,
+        phase: u8,
+        name: String,
+    },
+    /// Personal loot rolled for one player from one kill. `saved` is false in sandbox rooms
+    /// (no Layer 1 character), so the client can say the drop is not persisted.
+    LootDropped {
+        recipient: EntityId,
+        source: EntityId,
+        items: Vec<LootItem>,
+        gold: u64,
+        saved: bool,
     },
 }
 

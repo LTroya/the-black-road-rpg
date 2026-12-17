@@ -172,3 +172,197 @@ value = 40.0
 stat = "move_speed"
 op = "percent_add"
 value = 0.08
+
+# --- Ashen Road starter loot (level 1+): Grovewarden set, materials and trinkets ---
+
+[[items]]
+id = "mat_living_bark"
+display_name = "Living Bark"
+description = "Still-warm bark peeled from fallen Grovekin. The Ashen Road's staple crafting wood."
+rarity = "common"
+kind = "material"
+max_stack = 99
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_amber_resin"
+display_name = "Amber Resin"
+description = "Golden sap that hardens like glass. Jewelcrafters and armorsmiths prize it."
+rarity = "uncommon"
+kind = "material"
+max_stack = 50
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_mossheart_core"
+display_name = "Mossheart Core"
+description = "The pulsing heart of the Mossback Golem. Tradeable only among the party that felled it."
+rarity = "rare"
+kind = "material"
+max_stack = 20
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+
+[[items]]
+id = "grovewarden_cudgel"
+display_name = "Grovewarden Cudgel"
+description = "A knotted heartwood club that hums when it strikes."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "weapon"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 18.0
+
+[[items.stat_modifiers]]
+stat = "strength"
+op = "flat"
+value = 4.0
+
+[[items]]
+id = "grovewarden_barkmail"
+display_name = "Grovewarden Barkmail"
+description = "Overlapping plates of living bark, laced with amber."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "chest"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 40.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 60.0
+
+[[items]]
+id = "grovewarden_hood"
+display_name = "Grovewarden Hood"
+description = "A moss-lined cowl grown, not sewn. Dropped by the Mossback Golem."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "helm"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 20.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 5.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 12.0
+
+[[items]]
+id = "grovewarden_treads"
+display_name = "Grovewarden Treads"
+description = "Root-soled boots that never slip on ash."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "boots"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 4.0
+
+[[items.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = 0.06
+
+[[items]]
+id = "rootwood_buckler"
+display_name = "Rootwood Buckler"
+description = "A small round shield of braided roots."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "offhand"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "block_chance"
+op = "flat"
+value = 0.05
+
+[[items.stat_modifiers]]
+stat = "block_value"
+op = "flat"
+value = 20.0
+
+[[items]]
+id = "amber_signet"
+display_name = "Amber Signet"
+description = "A resin-set ring that sharpens the wearer's instincts. Fits either hand."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "unbound" }
+equip_slot = "ring1"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "crit_chance"
+op = "flat"
+value = 0.02
+
+[[items]]
+id = "mossheart_amulet"
+display_name = "Mossheart Amulet"
+description = "A sliver of the golem's core, still beating."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "amulet"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 80.0
+
+[[items.stat_modifiers]]
+stat = "healing_power"
+op = "flat"
+value = 10.0

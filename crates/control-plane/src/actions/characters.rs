@@ -9,7 +9,7 @@ use rpg_core::stats::{
 };
 use serde::Serialize;
 
-use crate::models::{Account, Character};
+use crate::models::{Account, Character, CraftOrder, CraftOrderStatus};
 
 #[derive(Serialize)]
 pub struct CharacterSheet {
@@ -63,6 +63,14 @@ pub async fn delete(character_id: Uuid, account_id: Uuid) -> laravel::Result<()>
 
         if character.is_in_active_lobby() {
             laravel::abort!(409, "Cannot delete a character while in an active lobby.");
+        }
+
+        let open_commission = CraftOrder::query()
+            .filter(CraftOrder::requester_id.eq(character_id) & CraftOrder::status.eq(CraftOrderStatus::Open))
+            .exists()
+            .await?;
+        if open_commission {
+            laravel::abort!(409, "Cancel this hero's open commissions first to recover the escrowed materials.");
         }
 
         character.delete().await?;
@@ -140,7 +148,7 @@ pub async fn respec_stats(character_id: Uuid, account_id: Uuid) -> laravel::Resu
     .await
 }
 
-async fn lock_owned_character(character_id: Uuid, account_id: Uuid) -> laravel::Result<Character> {
+pub(crate) async fn lock_owned_character(character_id: Uuid, account_id: Uuid) -> laravel::Result<Character> {
     let exists = db::table("characters")
         .filter(col("id").eq(character_id))
         .lock_for_update()
