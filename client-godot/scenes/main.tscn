@@ -1,0 +1,39 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/world/zone_manager.gd" id="2_zone"]
+[ext_resource type="Script" path="res://scripts/world/isometric_camera.gd" id="3_cam"]
+[ext_resource type="Script" path="res://scripts/world/input_controller.gd" id="4_input"]
+[ext_resource type="Script" path="res://scripts/net/websocket_transport.gd" id="5_ws"]
+[ext_resource type="Script" path="res://scripts/net/mock_server_transport.gd" id="6_mock"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="7_hud"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="ZoneManager" type="Node3D" parent="."]
+script = ExtResource("2_zone")
+
+[node name="EntitiesRoot" type="Node3D" parent="."]
+
+[node name="VfxRoot" type="Node3D" parent="."]
+
+[node name="IsometricCamera" type="Node3D" parent="."]
+script = ExtResource("3_cam")
+
+[node name="Camera3D" type="Camera3D" parent="IsometricCamera"]
+current = true
+fov = 44.0
+near = 0.2
+far = 160.0
+
+[node name="InputController" type="Node" parent="."]
+script = ExtResource("4_input")
+
+[node name="WebSocketTransport" type="Node" parent="."]
+script = ExtResource("5_ws")
+
+[node name="MockServerTransport" type="Node" parent="."]
+script = ExtResource("6_mock")
+
+[node name="HUD" parent="." instance=ExtResource("7_hud")]

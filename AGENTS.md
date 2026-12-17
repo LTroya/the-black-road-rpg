@@ -6,7 +6,7 @@ Read `ARCHITECTURE.md` before making structural changes and keep it updated when
 
 - `crates/rpg-core` — Shared pure-Rust RPG domain schemas, deterministic stat formulas, equipment/trade/profession validators, network protocol (`ClientIntent` / `ServerSnapshot`), and TOML `GameRegistry`.
 - `crates/control-plane` — Layer 1 (**Laravel Rust** + Inertia React + PostgreSQL 17). Owns accounts, migrations (`database/migrations/`), characters, locked 1–8 player lobbies, ACID trades, and scam-proof Craft Commissions / Work Orders. See `crates/control-plane/AGENTS.md` for Laravel Rust specifics and skills.
-- `crates/game-server` *(planned)* — Layer 2 (Pure Rust 20–30 Hz authoritative simulation in RAM; zero DB queries mid-tick).
+- `crates/game-server` — Layer 2 (Pure Rust 30 Hz authoritative simulation in RAM + Axum WebSocket server on `/ws`; zero DB queries mid-tick).
 - `client-godot` *(planned)* — Layer 3 (Thin Godot 4 stylized low-poly 3D client; pure GDScript/C# + standard shaders + WebSockets so Linux/Windows/macOS cross-exports stay frictionless).
 - `data/*.toml` — Authoritative data-driven game catalogs (classes, abilities, statuses, items, sets, recipes, zones).
 

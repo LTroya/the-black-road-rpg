@@ -33,8 +33,8 @@ A standalone, server-authoritative co-op RPG inspired by *Warcraft III: The Blac
 ├── crates/
 │   ├── rpg-core/              # [DONE] Shared schemas, formulas, protocol, TOML registry
 │   ├── control-plane/         # [LIVE] Layer 1 — Laravel Rust (https://blackroad.brokenbutfine.xyz)
-│   └── game-server/           # [PLANNED] Layer 2 — Pure Rust 30 Hz authoritative sim
-└── client-godot/              # [PLANNED] Layer 3 — Thin Godot 4 client (swappable)
+│   └── game-server/           # [M1 DONE] Layer 2 — Pure Rust 30 Hz authoritative sim + WS
+└── client-godot/              # [M1 DONE] Layer 3 — Thin Godot 4 client (swappable)
 ```
 
 ---
@@ -68,10 +68,10 @@ A standalone, server-authoritative co-op RPG inspired by *Warcraft III: The Blac
 ### Shared Foundation: `crates/rpg-core`
 Pure Rust library imported by **both** `control-plane` and `game-server` so there is never drift between API validation and live combat:
 - Typed IDs (`ClassId`, `CharacterId`, `ItemInstanceId`, `CraftOrderId`, etc.)
-- Deterministic stat pipeline (`compute_derived_stats`)
+- Deterministic stat pipeline (`compute_derived_stats`) and combat damage/mitigation resolution (`combat::resolve_damage`, `auto_attack_raw_damage`, `auto_attack_interval_secs`)
 - Equipment requirement checks (`can_equip`), Personal Loot trade rules (`can_trade_to`), 2-profession cap (`validate_learn_profession`), and Craft Order validation (`validate_fulfill_craft_order`)
 - Boss/Titan scaling curves (`BossEncounterDef::scaled_hp`)
-- Client-agnostic network protocol (`ClientIntent`, `ServerSnapshot`)
+- Client-agnostic network protocol (`ClientMessage` / `ClientIntent`, `ServerMessage` / `ServerSnapshot`, `EntityDescriptor`)
 - Boot-time `GameRegistry` TOML loader with cross-reference validation
 
 ---
@@ -81,16 +81,18 @@ Pure Rust library imported by **both** `control-plane` and `game-server` so ther
 `crates/control-plane` is the **account, database, lobby, and economy backend** built with **Laravel Rust** (Tokio + Axum + PostgreSQL + Laravel Rust migrations in `database/migrations/`). It handles everything that must be **durable, secure, and ACID-transactional**, and **never** runs 30 Hz combat ticks:
 
 1. **Accounts & Authentication**
-   - Registration, login, password hashing, JWT/session issuance, and short-lived signed **game-room join tokens** for Layer 2.
+   - Registration, login (throttled per email+IP), bcrypt password hashing, stateless SHA-256-hashed bearer tokens (`api_tokens` via `ApiTokenGuard`), web sessions, and short-lived HMAC-SHA256 signed **game-room join tokens** (`rpg_core::protocol::JoinTokenClaims`) for Layer 2.
+   - Routes: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`.
 2. **Database Migrations & Persistence**
    - Owns all PostgreSQL migrations via Laravel Rust (`laravel make:migration` / `laravel migrate`), compiled directly into the binary.
-   - Manages `accounts`, `characters`, `character_professions`, `item_instances`, `lobbies`, `lobby_members`, `trade_ledger`, and `craft_orders`.
+   - Manages `accounts`, `api_tokens`, `characters`, `character_professions`, `item_instances`, `lobbies`, `lobby_members`, `trade_ledger`, and `craft_orders`.
 3. **Character & Inventory Management (Out-of-Combat)**
-   - Create/delete characters, allocate STR/AGI/INT points, town stat respecs.
+   - Create/list/view/delete characters (`GET/POST /api/characters`, `GET/DELETE /api/characters/{character}`), allocate STR/AGI/INT points (`POST /api/characters/{character}/stats`), town stat respecs (`DELETE /api/characters/{character}/stats`), validated via `rpg-core` inside `FOR UPDATE` transactions with cross-account 404 isolation (`CharacterPolicy`).
    - Paper-Doll equip/unequip validation (via `rpg-core`), Backpack ↔ Bank transfers, and learning professions (enforcing the **max 2 professions per character** rule in Rust inside a `SELECT ... FOR UPDATE` transaction—no hidden SQL triggers).
 4. **Locked 8-Player Lobby Browser & Match Orchestration**
-   - Create/list/join/ready-up lobbies (1–8 players, configurable `classic_raid_mode`, `allow_duplicate_classes`, `dynamic_scaling`).
-   - On host **Start**: locks the lobby (`status = 'in_progress'`), loads the party's character snapshots from Postgres, spawns/assigns a `game-server` room, and hands each player a signed join token.
+   - Create/list/view/join/ready-up/leave/close lobbies (`GET/POST /api/lobbies`, `GET/DELETE /api/lobbies/{lobby}`, `POST /api/lobbies/{lobby}/members`, `PATCH/DELETE /api/lobbies/{lobby}/members/{character}`) with configurable `max_players` (1–8), `classic_raid_mode`, `allow_duplicate_classes`, and `dynamic_scaling`.
+   - On host **Start** (`POST /api/lobbies/{lobby}/start`): locks the lobby (`status = 'in_progress'`) and participating character rows in deterministic UUID order, validates readiness via `rpg-core`, sets `active_lobby_id` on every party character, assigns `game_server_addr`, and returns party snapshots + host join token.
+   - Existing locked-session members can obtain or refresh signed join tokens for initial connect or reconnect via `POST /api/lobbies/{lobby}/join-tokens` (outsiders receive `403`; late joiners receive `409`).
    - Tracks `active_lobby_id` on characters so out-of-game API calls cannot race with live in-game inventory state.
 5. **Atomic Economy: Direct Trades & Scam-Proof Craft Commissions**
    - **Direct Trade Commit:** Receives confirmed 2-player swap from Layer 2, locks item rows in deterministic UUID order (`FOR UPDATE`), checks `can_trade_to`, swaps ownership + gold in one Postgres transaction, and writes `trade_ledger`.
@@ -104,10 +106,13 @@ Pure Rust library imported by **both** `control-plane` and `game-server` so ther
 
 ## 5. Deep Dive: What `crates/game-server` Owns (Layer 2 — Pure Rust)
 
-- Fixed **20–30 Hz simulation loop** per active 8-player lobby room, entirely in RAM.
-- Loads exported zone navmeshes (`data/zones.toml` → `.nav` files) for authoritative movement, collision, and pathfinding.
-- Executes abilities, cast times, cooldowns, status effects/synergies, threat/aggro tables, boss AI phases/telegraphs, and Personal Loot rolls.
-- Flushes character XP, gold, waypoints, and loot snapshots back to `control-plane` at checkpoints, boss kills, and disconnect/match end.
+- Fixed **30 Hz simulation loop** (`RoomSim` + per-room Tokio actor in `RoomManager`) per active 1–8 player lobby room, entirely in RAM with zero DB I/O.
+- Axum HTTP + WebSocket server (`GET /health`, `GET /rooms`, `GET /ws`) with automatic dual-format framing: **JSON over WebSocket Text frames** (easy Godot prototyping / CLI debugging) and **MessagePack over WebSocket Binary frames** (compact 30 Hz production traffic).
+- Verifies Layer 1 HMAC-SHA256 `JoinTokenClaims` on `ClientMessage::Hello` (`RPG_JOIN_TOKEN_SECRET`, optional `GAME_SERVER_REQUIRE_JOIN_TOKEN=true`), routing authenticated clients into their signed `lobby_id` room while keeping local sandbox prototyping frictionless.
+- Milestone 1 sandbox room spawns a self-resetting `TrainingDummy`, enforces `LobbyConfig` player cap & class rules from `GameRegistry`, runs click-to-move (`MoveTo` / `Stop`), chase-and-auto-attack (`AttackEntity`) with `rpg-core` damage/crit/block mitigation and TBR level-scaled auto-attack resource return.
+- *(Next)* Loads exported zone navmeshes (`data/zones.toml` → `.nav` files) for authoritative movement, collision, and pathfinding.
+- *(Next)* Executes abilities, cast times, cooldowns, status effects/synergies, threat/aggro tables, boss AI phases/telegraphs, and Personal Loot rolls.
+- *(Next)* Flushes character XP, gold, waypoints, and loot snapshots back to `control-plane` at checkpoints, boss kills, and disconnect/match end.
 - Consumes uniform `ClientIntent` events so **optional AI Party Bots** can be plugged in later as a server-side controller with zero client or combat rewrites.
 
 ---
@@ -130,7 +135,11 @@ Pure Rust library imported by **both** `control-plane` and `game-server` so ther
 ## 7. Build Roadmap & Status
 
 - [x] **Milestone 0 — Architecture & `rpg-core` Schemas:** Cargo workspace, typed domain models, TOML data catalogs, validation unit tests (`cargo test` passing).
-- [ ] **Milestone 1 — "Walking & Hitting a Dummy":** `crates/game-server` 30 Hz tick loop + WebSocket server + minimal Godot 4 client (click-to-move, smooth interpolation, target dummy auto-attack & damage numbers).
+- [x] **Milestone 1 — "Walking & Hitting a Dummy":**
+  - [x] `crates/game-server`: 30 Hz fixed-tick room simulation (`RoomSim`), WebSocket server (`/ws` with JSON + MessagePack framing, `/health`, `/rooms`), click-to-move, chase & auto-attack vs. self-resetting training dummy, resource generation, and integration tests.
+  - [x] `client-godot`: Thin Godot 4 stylized low-poly 3D client (`sanctuary_town.tscn`, click-to-move/attack/stop, 60–144 FPS snapshot interpolation, floating damage/crit/block numbers, isometric camera, dual JSON + pure-GDScript MessagePack WebSocket client, local 30 Hz mock sandbox, and headless E2E tests against `game-server`).
 - [ ] **Milestone 2 — "First Boss Fight":** Ability/status/synergy execution engine, threat/aggro, telegraphed boss AoEs, 4 core classes vs. 1 multi-phase Titan.
-- [ ] **Milestone 3 — "The Loot & Save Loop":** Scaffold `crates/control-plane` with **Laravel Rust**, convert `db/001_initial_schema.sql` into Laravel Rust migrations, wire up auth, locked 8-player lobbies, Postgres saves, Paper-Doll gear, Personal Loot, ACID trades, and live Craft Commissions.
+- [ ] **Milestone 3 — "The Loot & Save Loop":**
+  - [x] `crates/control-plane`: Laravel Rust scaffold, PostgreSQL migrations (`accounts`, `api_tokens`, `characters`, `character_professions`, `item_instances`, `lobbies`, `lobby_members`, `trade_ledger`, `craft_orders`), stateless bearer auth, character CRUD + stat allocation/respec, locked 1–8 player lobby lifecycle, HMAC-signed Layer 2 join tokens, and HTTP feature tests.
+  - [ ] Inventory / Paper-Doll gear API, professions (2-cap), Personal Loot checkpoint saves, ACID direct trades, and live Craft Commissions.
 - [ ] **Milestone 4 — "The Road":** Connect Town → Ashen Road → Sunken Temple → Titan Sanctum with Waypoints, quests, async Crafting Board Work Orders, and additional TBR classes via TOML.

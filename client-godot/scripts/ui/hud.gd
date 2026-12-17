@@ -1,0 +1,450 @@
+class_name GameHUD
+extends CanvasLayer
+## Layer 3 thin HUD: connection bar, server telemetry, player & target vitals,
+## Q/W/E/R/D intent buttons, combat feed, and floating combat text overlay.
+
+signal connect_ws_requested(url: String, wire_format: GameTransport.WireFormat, hello_options: Dictionary)
+signal start_mock_requested(hello_options: Dictionary)
+signal disconnect_requested()
+signal ability_slot_clicked(slot: String)
+signal toggle_camera_lock_requested()
+
+const MAX_LOG_LINES := 7
+
+var _floating_layer: Control = null
+var _status_label: Label = null
+var _zone_label: Label = null
+var _telemetry_label: Label = null
+var _url_input: LineEdit = null
+var _name_input: LineEdit = null
+var _class_select: OptionButton = null
+var _format_select: OptionButton = null
+var _lock_btn: Button = null
+var _class_ids: Array[String] = []
+
+var _target_panel: PanelContainer = null
+var _target_name_label: Label = null
+var _target_hp_bar: ProgressBar = null
+var _target_hp_text: Label = null
+var _target_status_label: Label = null
+
+var _player_name_label: Label = null
+var _player_hp_bar: ProgressBar = null
+var _player_hp_text: Label = null
+var _player_res_bar: ProgressBar = null
+var _player_res_text: Label = null
+
+var _log_label: RichTextLabel = null
+var _log_entries: Array[String] = []
+
+
+func _ready() -> void:
+	_build_ui()
+
+
+func set_default_ws_url(url: String) -> void:
+	if _url_input != null:
+		_url_input.text = url
+
+
+func set_available_classes(classes: Array) -> void:
+	if _class_select == null:
+		return
+	_class_select.clear()
+	_class_ids.clear()
+	for entry in classes:
+		if typeof(entry) == TYPE_DICTIONARY:
+			var cid := str(entry.get("id", ""))
+			var label := str(entry.get("display_name", cid))
+			if not cid.is_empty():
+				_class_ids.append(cid)
+				_class_select.add_item(label)
+
+
+func get_hello_options() -> Dictionary:
+	var hero_name := _name_input.text.strip_edges() if _name_input != null else "Vanguard"
+	if hero_name.is_empty():
+		hero_name = "Vanguard"
+	var class_id := "spartan_warlord"
+	if _class_select != null and _class_select.selected >= 0 and _class_select.selected < _class_ids.size():
+		class_id = _class_ids[_class_select.selected]
+	return {
+		"display_name": hero_name,
+		"class_id": class_id,
+		"level": 1,
+	}
+
+
+func set_connection_state(connected: bool, label: String, is_mock: bool = false) -> void:
+	if _status_label == null:
+		return
+	_status_label.text = label
+	if connected:
+		var col := Color(0.95, 0.76, 0.30) if is_mock else Color(0.28, 0.90, 0.52)
+		_status_label.add_theme_color_override("font_color", col)
+	else:
+		_status_label.add_theme_color_override("font_color", Color(0.92, 0.38, 0.34))
+
+
+func set_zone_name(zone_id: String) -> void:
+	if _zone_label != null:
+		_zone_label.text = "Zone: %s" % zone_id
+
+
+func set_telemetry(tick: int, snap_hz: float, fps: int, entity_count: int, rtt_ms: int = -1) -> void:
+	if _telemetry_label != null:
+		var rtt_str := ("%dms" % rtt_ms) if rtt_ms >= 0 else "--"
+		_telemetry_label.text = "Tick #%d | %.1fHz | RTT %s | %d FPS | %d ent" % [tick, snap_hz, rtt_str, fps, entity_count]
+
+
+func set_camera_locked(locked: bool) -> void:
+	if _lock_btn != null:
+		_lock_btn.text = "Cam: Locked [Y]" if locked else "Cam: Free [Y]"
+
+
+func update_player_vitals(entity: WorldEntity) -> void:
+	if _player_hp_bar == null:
+		return
+	if entity == null:
+		_player_name_label.text = "No Hero Entity"
+		_player_hp_bar.value = 0.0
+		_player_hp_text.text = "0 / 0"
+		_player_res_bar.value = 0.0
+		_player_res_text.text = "0 / 0"
+		return
+
+	_player_name_label.text = "%s (#%d)" % [entity.display_name, entity.entity_id]
+	_player_hp_bar.max_value = maxf(1.0, entity.max_hp)
+	_player_hp_bar.value = clampf(entity.hp, 0.0, entity.max_hp)
+	_player_hp_text.text = "HP  %d / %d" % [roundi(entity.hp), roundi(entity.max_hp)]
+
+	_player_res_bar.max_value = maxf(1.0, entity.max_resource)
+	_player_res_bar.value = clampf(entity.resource, 0.0, entity.max_resource)
+	_player_res_text.text = "RES %d / %d" % [roundi(entity.resource), roundi(entity.max_resource)]
+
+
+func update_target_vitals(entity: WorldEntity) -> void:
+	if _target_panel == null:
+		return
+	if entity == null:
+		_target_panel.visible = false
+		return
+
+	_target_panel.visible = true
+	_target_name_label.text = "%s  (#%d)" % [entity.display_name, entity.entity_id]
+	_target_hp_bar.max_value = maxf(1.0, entity.max_hp)
+	_target_hp_bar.value = clampf(entity.hp, 0.0, entity.max_hp)
+	_target_hp_text.text = "%d / %d  (%.0f%%)" % [
+		roundi(entity.hp),
+		roundi(entity.max_hp),
+		100.0 * clampf(entity.hp / maxf(1.0, entity.max_hp), 0.0, 1.0),
+	]
+
+	if entity.active_statuses.is_empty():
+		_target_status_label.text = ""
+		_target_status_label.visible = false
+	else:
+		var tags: PackedStringArray = []
+		for st in entity.active_statuses:
+			if typeof(st) == TYPE_DICTIONARY:
+				tags.append("[%s x%d %.1fs]" % [str(st.get("status_id", "")), int(st.get("stacks", 1)), float(st.get("remaining_secs", 0.0))])
+		_target_status_label.text = " ".join(tags)
+		_target_status_label.visible = true
+
+
+func push_combat_log(bbcode_line: String) -> void:
+	_log_entries.append(bbcode_line)
+	while _log_entries.size() > MAX_LOG_LINES:
+		_log_entries.pop_front()
+	if _log_label != null:
+		_log_label.text = "\n".join(_log_entries)
+
+
+func spawn_floating_text(camera: Camera3D, world_pos: Vector3, text_value: String, color: Color, is_crit: bool = false) -> void:
+	if _floating_layer == null or camera == null:
+		return
+	var popup := FloatingCombatText.new()
+	_floating_layer.add_child(popup)
+	popup.setup(camera, world_pos, text_value, color, is_crit)
+
+
+func _build_ui() -> void:
+	# Floating text layer sits beneath interactive HUD chrome and ignores mouse input.
+	_floating_layer = Control.new()
+	_floating_layer.name = "FloatingCombatTextLayer"
+	_floating_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_floating_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_floating_layer)
+
+	var root := Control.new()
+	root.name = "HUDRoot"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	_build_top_bar(root)
+	_build_target_frame(root)
+	_build_bottom_action_bar(root)
+	_build_combat_log(root)
+
+
+func _build_top_bar(root: Control) -> void:
+	var bar := PanelContainer.new()
+	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	bar.offset_left = 10
+	bar.offset_right = -10
+	bar.offset_top = 8
+	bar.offset_bottom = 52
+	bar.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.09, 0.13, 0.88), Color(0.68, 0.52, 0.24, 0.7)))
+	root.add_child(bar)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 10)
+	bar.add_child(hbox)
+
+	var title := Label.new()
+	title.text = "BLACK ROAD RPG"
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", Color(0.92, 0.74, 0.36))
+	hbox.add_child(title)
+
+	_status_label = Label.new()
+	_status_label.text = "Disconnected"
+	_status_label.add_theme_font_size_override("font_size", 13)
+	hbox.add_child(_status_label)
+
+	_zone_label = Label.new()
+	_zone_label.text = "Zone: sanctuary_town"
+	_zone_label.add_theme_font_size_override("font_size", 13)
+	_zone_label.add_theme_color_override("font_color", Color(0.75, 0.80, 0.88))
+	hbox.add_child(_zone_label)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.add_child(spacer)
+
+	_url_input = LineEdit.new()
+	_url_input.text = "ws://127.0.0.1:8100/ws"
+	_url_input.custom_minimum_size = Vector2(195, 28)
+	_url_input.placeholder_text = "ws://127.0.0.1:8100/ws"
+	hbox.add_child(_url_input)
+
+	_name_input = LineEdit.new()
+	_name_input.text = "Vanguard"
+	_name_input.custom_minimum_size = Vector2(96, 28)
+	_name_input.placeholder_text = "Hero Name"
+	hbox.add_child(_name_input)
+
+	_class_select = OptionButton.new()
+	_class_select.custom_minimum_size = Vector2(130, 28)
+	hbox.add_child(_class_select)
+
+	_format_select = OptionButton.new()
+	_format_select.add_item("JSON", GameTransport.WireFormat.JSON)
+	_format_select.add_item("MsgPack", GameTransport.WireFormat.MSGPACK)
+	hbox.add_child(_format_select)
+
+	var ws_btn := Button.new()
+	ws_btn.text = "Connect WS"
+	ws_btn.pressed.connect(func() -> void:
+		var fmt := _format_select.get_selected_id() as GameTransport.WireFormat
+		connect_ws_requested.emit(_url_input.text, fmt, get_hello_options())
+	)
+	hbox.add_child(ws_btn)
+
+	var mock_btn := Button.new()
+	mock_btn.text = "Local Mock"
+	mock_btn.pressed.connect(func() -> void: start_mock_requested.emit(get_hello_options()))
+	hbox.add_child(mock_btn)
+
+	var dc_btn := Button.new()
+	dc_btn.text = "Disconnect"
+	dc_btn.pressed.connect(func() -> void: disconnect_requested.emit())
+	hbox.add_child(dc_btn)
+
+	_lock_btn = Button.new()
+	_lock_btn.text = "Cam: Locked [Y]"
+	_lock_btn.pressed.connect(func() -> void: toggle_camera_lock_requested.emit())
+	hbox.add_child(_lock_btn)
+
+	_telemetry_label = Label.new()
+	_telemetry_label.text = "Tick #0 | 0.0 Hz | 0 FPS"
+	_telemetry_label.add_theme_font_size_override("font_size", 12)
+	_telemetry_label.add_theme_color_override("font_color", Color(0.68, 0.72, 0.80))
+	hbox.add_child(_telemetry_label)
+
+
+func _build_target_frame(root: Control) -> void:
+	_target_panel = PanelContainer.new()
+	_target_panel.anchor_left = 0.5
+	_target_panel.anchor_right = 0.5
+	_target_panel.anchor_top = 0.0
+	_target_panel.anchor_bottom = 0.0
+	_target_panel.offset_left = -180
+	_target_panel.offset_right = 180
+	_target_panel.offset_top = 62
+	_target_panel.offset_bottom = 136
+	_target_panel.visible = false
+	_target_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.08, 0.10, 0.90), Color(0.84, 0.28, 0.24, 0.85)))
+	root.add_child(_target_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 4)
+	_target_panel.add_child(vbox)
+
+	_target_name_label = Label.new()
+	_target_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_target_name_label.add_theme_font_size_override("font_size", 14)
+	_target_name_label.add_theme_color_override("font_color", Color(0.98, 0.88, 0.84))
+	vbox.add_child(_target_name_label)
+
+	var bar_wrap := Control.new()
+	bar_wrap.custom_minimum_size = Vector2(330, 22)
+	vbox.add_child(bar_wrap)
+
+	_target_hp_bar = _make_bar(Color(0.82, 0.22, 0.20), Color(0.18, 0.08, 0.09))
+	_target_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bar_wrap.add_child(_target_hp_bar)
+
+	_target_hp_text = Label.new()
+	_target_hp_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_target_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_target_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_target_hp_text.add_theme_font_size_override("font_size", 12)
+	bar_wrap.add_child(_target_hp_text)
+
+	_target_status_label = Label.new()
+	_target_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_target_status_label.add_theme_font_size_override("font_size", 11)
+	_target_status_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.42))
+	vbox.add_child(_target_status_label)
+
+
+func _build_bottom_action_bar(root: Control) -> void:
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = -225
+	panel.offset_right = 225
+	panel.offset_top = -132
+	panel.offset_bottom = -12
+	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.09, 0.13, 0.90), Color(0.72, 0.56, 0.26, 0.85)))
+	root.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	panel.add_child(vbox)
+
+	_player_name_label = Label.new()
+	_player_name_label.text = "Awaiting Snapshot..."
+	_player_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_player_name_label.add_theme_font_size_override("font_size", 13)
+	_player_name_label.add_theme_color_override("font_color", Color(0.92, 0.88, 0.78))
+	vbox.add_child(_player_name_label)
+
+	# HP bar
+	var hp_wrap := Control.new()
+	hp_wrap.custom_minimum_size = Vector2(420, 20)
+	vbox.add_child(hp_wrap)
+	_player_hp_bar = _make_bar(Color(0.20, 0.76, 0.40), Color(0.09, 0.18, 0.12))
+	_player_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hp_wrap.add_child(_player_hp_bar)
+	_player_hp_text = Label.new()
+	_player_hp_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_player_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_player_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_player_hp_text.add_theme_font_size_override("font_size", 12)
+	hp_wrap.add_child(_player_hp_text)
+
+	# Resource bar
+	var res_wrap := Control.new()
+	res_wrap.custom_minimum_size = Vector2(420, 15)
+	vbox.add_child(res_wrap)
+	_player_res_bar = _make_bar(Color(0.88, 0.58, 0.18), Color(0.18, 0.13, 0.07))
+	_player_res_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	res_wrap.add_child(_player_res_bar)
+	_player_res_text = Label.new()
+	_player_res_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_player_res_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_player_res_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_player_res_text.add_theme_font_size_override("font_size", 10)
+	res_wrap.add_child(_player_res_text)
+
+	# Q W E R D ability hotkey bar (pure intent buttons — zero hardcoded class logic)
+	var skills := HBoxContainer.new()
+	skills.alignment = BoxContainer.ALIGNMENT_CENTER
+	skills.add_theme_constant_override("separation", 8)
+	vbox.add_child(skills)
+
+	for slot in Protocol.HOTKEY_SLOTS:
+		var btn := Button.new()
+		btn.text = "[%s]" % slot.to_upper()
+		btn.custom_minimum_size = Vector2(68, 36)
+		btn.focus_mode = Control.FOCUS_NONE
+		var captured_slot: String = slot
+		btn.pressed.connect(func() -> void: ability_slot_clicked.emit(captured_slot))
+		skills.add_child(btn)
+
+
+func _build_combat_log(root: Control) -> void:
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = 12
+	panel.offset_right = 380
+	panel.offset_top = -172
+	panel.offset_bottom = -12
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.07, 0.10, 0.78), Color(0.32, 0.34, 0.42, 0.55)))
+	root.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(vbox)
+
+	_log_label = RichTextLabel.new()
+	_log_label.bbcode_enabled = true
+	_log_label.fit_content = false
+	_log_label.scroll_following = true
+	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_log_label.add_theme_font_size_override("normal_font_size", 12)
+	vbox.add_child(_log_label)
+
+	var hint := Label.new()
+	hint.text = "RMB Move/Attack · S Stop · LMB Select · QWERD Skills · Space Center · Y Lock"
+	hint.add_theme_font_size_override("font_size", 10)
+	hint.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(hint)
+
+
+static func _panel_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(6)
+	s.content_margin_left = 10
+	s.content_margin_right = 10
+	s.content_margin_top = 6
+	s.content_margin_bottom = 6
+	return s
+
+
+static func _make_bar(fill_color: Color, bg_color: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = bg_color
+	bg.set_corner_radius_all(3)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = fill_color
+	fill.set_corner_radius_all(3)
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	return bar

@@ -145,27 +145,27 @@ impl GameRegistry {
         }
 
         for item in self.items.values() {
-            if let Some(set_id) = &item.set_id {
-                if !self.sets.contains_key(set_id) {
-                    return Err(RegistryError::BrokenReference {
-                        context: format!("item '{}'", item.id),
-                        target_kind: "set",
-                        target_id: set_id.to_string(),
-                    });
-                }
+            if let Some(set_id) = &item.set_id
+                && !self.sets.contains_key(set_id)
+            {
+                return Err(RegistryError::BrokenReference {
+                    context: format!("item '{}'", item.id),
+                    target_kind: "set",
+                    target_id: set_id.to_string(),
+                });
             }
         }
 
         for set in self.sets.values() {
             for tier in &set.tiers {
-                if let Some(passive) = &tier.granted_passive {
-                    if !self.abilities.contains_key(passive) {
-                        return Err(RegistryError::BrokenReference {
-                            context: format!("set '{}'", set.id),
-                            target_kind: "ability",
-                            target_id: passive.to_string(),
-                        });
-                    }
+                if let Some(passive) = &tier.granted_passive
+                    && !self.abilities.contains_key(passive)
+                {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("set '{}'", set.id),
+                        target_kind: "ability",
+                        target_id: passive.to_string(),
+                    });
                 }
             }
         }
@@ -200,14 +200,14 @@ impl GameRegistry {
                 }
             }
             for boss in &zone.bosses {
-                if let Some(stone) = &boss.summoning_item_id {
-                    if !self.items.contains_key(stone) {
-                        return Err(RegistryError::BrokenReference {
-                            context: format!("boss '{}' summoning stone", boss.id),
-                            target_kind: "item",
-                            target_id: stone.to_string(),
-                        });
-                    }
+                if let Some(stone) = &boss.summoning_item_id
+                    && !self.items.contains_key(stone)
+                {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("boss '{}' summoning stone", boss.id),
+                        target_kind: "item",
+                        target_id: stone.to_string(),
+                    });
                 }
                 for drop in &boss.personal_loot_table {
                     if !self.items.contains_key(&drop.item_template_id) {

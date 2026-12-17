@@ -1,0 +1,458 @@
+class_name MockServerTransport
+extends GameTransport
+## Dev-only isolated 30 Hz loopback server mock for standalone Milestone 1 client testing.
+##
+## IMPORTANT: This script is NOT part of Layer 3 gameplay logic; it stands in for Layer 2
+## (`crates/game-server`) behind the exact same `GameTransport` (`ClientMessage` -> `ServerMessage`)
+## boundary so the Godot client can be developed and tested offline when `game-server` isn't running.
+
+const TICK_RATE_HZ := 30.0
+const TICK_DT := 1.0 / TICK_RATE_HZ
+const ARENA_HALF_EXTENT := 18.0
+const HERO_ID := 2
+const DUMMY_STANDARD_ID := 1
+const DUMMY_ARMORED_ID := 3
+
+const HERO_MOVE_SPEED := 6.8
+const HERO_ATTACK_RANGE := 2.75
+const HERO_ATTACK_INTERVAL := 1.05
+
+var _running: bool = false
+var _accumulator: float = 0.0
+var _tick: int = 0
+var _rng := RandomNumberGenerator.new()
+
+var _hero_name: String = "Vanguard"
+var _hero_class_id: String = "spartan_warlord"
+var _hero_pos := Vector3(0.0, 0.0, 6.0)
+var _hero_facing: float = PI
+var _hero_move_target := Vector3(0.0, 0.0, 6.0)
+var _hero_has_move_target: bool = false
+var _hero_attack_target_id: int = 0
+var _hero_hp: float = 1200.0
+var _hero_max_hp: float = 1200.0
+var _hero_resource: float = 35.0
+var _hero_max_resource: float = 100.0
+var _hero_attack_cd: float = 0.0
+var _hero_ability_cds := {"q": 0.0, "w": 0.0, "e": 0.0, "r": 0.0, "d": 0.0}
+
+var _dummies: Dictionary = {}
+var _pending_events: Array = []
+
+
+func _ready() -> void:
+	_rng.seed = 0xB1AC04D
+
+
+func connect_to_endpoint(
+	_endpoint: String = "local://mock-30hz",
+	_wire_format: WireFormat = WireFormat.JSON,
+	hello_options: Dictionary = {}
+) -> void:
+	_hero_name = str(hello_options.get("display_name", "Vanguard")).strip_edges()
+	if _hero_name.is_empty():
+		_hero_name = "Vanguard"
+	_hero_class_id = str(hello_options.get("class_id", "spartan_warlord")).strip_edges()
+	_reset_world()
+	_running = true
+	connected.emit("local://mock-30hz")
+
+	var descriptors: Array = [
+		{
+			"id": HERO_ID,
+			"display_name": _hero_name,
+			"kind": "player",
+			"class_id": _hero_class_id,
+			"visual_rig_id": "rig_%s" % _hero_class_id,
+			"level": int(hello_options.get("level", 1)),
+			"boss_id": "",
+			"pos": _hero_pos,
+			"facing_radians": _hero_facing,
+			"hp": _hero_hp,
+			"max_hp": _hero_max_hp,
+			"resource": _hero_resource,
+			"max_resource": _hero_max_resource,
+			"attack_range": HERO_ATTACK_RANGE,
+			"move_speed": HERO_MOVE_SPEED,
+			"active_statuses": [],
+		}
+	]
+	for id in _dummies.keys():
+		var d: Dictionary = _dummies[id]
+		descriptors.append({
+			"id": id,
+			"display_name": d["name"],
+			"kind": "training_dummy",
+			"class_id": "",
+			"visual_rig_id": "",
+			"level": 1,
+			"boss_id": "",
+			"pos": d["pos"],
+			"facing_radians": d["facing"],
+			"hp": d["hp"],
+			"max_hp": d["max_hp"],
+			"resource": 0.0,
+			"max_resource": 100.0,
+			"attack_range": 0.0,
+			"move_speed": 0.0,
+			"active_statuses": [],
+		})
+
+	welcome_received.emit({
+		"your_entity_id": HERO_ID,
+		"tick_rate_hz": int(TICK_RATE_HZ),
+		"zone_id": "sanctuary_town",
+		"room_id": "00000000-0000-0000-0000-000000000001",
+		"entities": descriptors,
+	})
+	_emit_snapshot()
+
+
+func disconnect_transport(reason: String = "Stopped local sandbox") -> void:
+	if not _running:
+		return
+	_running = false
+	disconnected.emit(reason)
+
+
+func is_transport_connected() -> bool:
+	return _running
+
+
+func get_transport_label() -> String:
+	return "Local 30 Hz Mock"
+
+
+func send_ping() -> bool:
+	if not _running:
+		return false
+	pong_received.emit(0, _tick)
+	return true
+
+
+func send_intent(intent: Dictionary) -> bool:
+	if not _running:
+		return false
+
+	var intent_type := str(intent.get("type", ""))
+	match intent_type:
+		"move_to":
+			var pos := Protocol.vec2_from_dict(intent.get("pos", {}))
+			_hero_move_target = _clamp_arena(pos)
+			_hero_has_move_target = true
+			_hero_attack_target_id = 0
+			return true
+		"attack_entity":
+			var target_id := int(intent.get("target", 0))
+			if _dummies.has(target_id):
+				_hero_attack_target_id = target_id
+				_hero_has_move_target = false
+				return true
+			return false
+		"stop":
+			_hero_has_move_target = false
+			_hero_attack_target_id = 0
+			return true
+		"cast_ability":
+			_handle_mock_ability(
+				str(intent.get("slot", "")).to_lower(),
+				intent.get("target", {})
+			)
+			return true
+		_:
+			return true
+
+
+func _process(delta: float) -> void:
+	if not _running:
+		return
+	_accumulator += minf(delta, 0.25)
+	while _accumulator >= TICK_DT:
+		_accumulator -= TICK_DT
+		step_tick(TICK_DT)
+
+
+func step_tick(dt: float) -> void:
+	_tick += 1
+	_hero_attack_cd = maxf(0.0, _hero_attack_cd - dt)
+	for slot in _hero_ability_cds.keys():
+		_hero_ability_cds[slot] = maxf(0.0, float(_hero_ability_cds[slot]) - dt)
+
+	if _hero_attack_target_id != 0 and _dummies.has(_hero_attack_target_id):
+		var dummy: Dictionary = _dummies[_hero_attack_target_id]
+		var dummy_pos: Vector3 = dummy["pos"]
+		var to_target := dummy_pos - _hero_pos
+		to_target.y = 0.0
+		var dist := to_target.length()
+		if dist > 0.001:
+			_hero_facing = atan2(to_target.x, to_target.z)
+		if dist > HERO_ATTACK_RANGE:
+			var step := minf(HERO_MOVE_SPEED * dt, dist - HERO_ATTACK_RANGE + 0.05)
+			_hero_pos = _clamp_arena(_hero_pos + to_target.normalized() * step)
+		elif _hero_attack_cd <= 0.0:
+			_perform_auto_attack(_hero_attack_target_id)
+	elif _hero_has_move_target:
+		var to_dest := _hero_move_target - _hero_pos
+		to_dest.y = 0.0
+		var dist := to_dest.length()
+		if dist <= 0.08:
+			_hero_pos = _hero_move_target
+			_hero_has_move_target = false
+		else:
+			_hero_facing = atan2(to_dest.x, to_dest.z)
+			var step := minf(HERO_MOVE_SPEED * dt, dist)
+			_hero_pos = _clamp_arena(_hero_pos + to_dest.normalized() * step)
+
+	for id in _dummies.keys():
+		var d: Dictionary = _dummies[id]
+		d["out_of_combat_secs"] = float(d["out_of_combat_secs"]) + dt
+		var next_statuses: Array = []
+		for st in d["statuses"]:
+			var rem := float(st["remaining_secs"]) - dt
+			if rem > 0.0:
+				st["remaining_secs"] = rem
+				next_statuses.append(st)
+		d["statuses"] = next_statuses
+
+		if float(d["out_of_combat_secs"]) > 5.0 and float(d["hp"]) < float(d["max_hp"]):
+			var heal := minf(float(d["max_hp"]) - float(d["hp"]), float(d["max_hp"]) * 0.35 * dt)
+			d["hp"] = float(d["hp"]) + heal
+		_dummies[id] = d
+
+	_emit_snapshot()
+
+
+func _perform_auto_attack(target_id: int) -> void:
+	_hero_attack_cd = HERO_ATTACK_INTERVAL
+	_hero_resource = minf(_hero_max_resource, _hero_resource + 8.0)
+	_apply_damage(target_id, _rng.randf_range(58.0, 82.0), 0.22)
+
+
+func _handle_mock_ability(slot: String, target: Variant) -> void:
+	if not _hero_ability_cds.has(slot) or float(_hero_ability_cds[slot]) > 0.0:
+		return
+
+	var target_dict: Dictionary = target if typeof(target) == TYPE_DICTIONARY else {}
+	var target_id := int(target_dict.get("entity_id", _hero_attack_target_id))
+	if target_id == 0:
+		target_id = DUMMY_STANDARD_ID
+
+	match slot:
+		"q":
+			if not _dummies.has(target_id):
+				return
+			var d_pos: Vector3 = _dummies[target_id]["pos"]
+			if _hero_pos.distance_to(d_pos) > 4.5:
+				return
+			_hero_ability_cds["q"] = 4.0
+			_pending_events.append({
+				"type": "ability_cast_started",
+				"caster": HERO_ID,
+				"ability_id": "mock_q_strike",
+				"target": Protocol.cast_target_entity(target_id),
+			})
+			_add_dummy_status(target_id, "sundered", 6.0, 3)
+			_apply_damage(target_id, _rng.randf_range(120.0, 155.0), 0.30)
+		"w":
+			if not _dummies.has(target_id):
+				return
+			var d_pos: Vector3 = _dummies[target_id]["pos"]
+			if _hero_pos.distance_to(d_pos) > 5.5:
+				return
+			_hero_ability_cds["w"] = 6.0
+			_pending_events.append({
+				"type": "ability_cast_started",
+				"caster": HERO_ID,
+				"ability_id": "mock_w_cleave",
+				"target": Protocol.cast_target_entity(target_id),
+			})
+			var has_sunder := _dummy_has_status(target_id, "sundered")
+			_apply_damage(target_id, 210.0 if has_sunder else 135.0, 1.0 if has_sunder else 0.25)
+		"e":
+			_hero_ability_cds["e"] = 8.0
+			var heal := 180.0
+			_hero_hp = minf(_hero_max_hp, _hero_hp + heal)
+			_pending_events.append({
+				"type": "ability_cast_started",
+				"caster": HERO_ID,
+				"ability_id": "mock_e_rally",
+				"target": Protocol.cast_target_self(),
+			})
+			_pending_events.append({
+				"type": "healing_done",
+				"source": HERO_ID,
+				"target": HERO_ID,
+				"amount": heal,
+			})
+		"r":
+			_hero_ability_cds["r"] = 10.0
+			var aoe_pos := Protocol.vec2_from_dict(target_dict.get("pos", {}))
+			if str(target_dict.get("kind", "")) != "point":
+				aoe_pos = _dummies[target_id]["pos"] if _dummies.has(target_id) else _hero_pos
+			_pending_events.append({
+				"type": "ability_cast_started",
+				"caster": HERO_ID,
+				"ability_id": "mock_r_cataclysm",
+				"target": Protocol.cast_target_point(aoe_pos),
+			})
+			_pending_events.append({
+				"type": "boss_telegraph",
+				"boss": DUMMY_STANDARD_ID,
+				"pos": Protocol.vec2_dict(aoe_pos),
+				"radius": 3.5,
+				"detonate_in_secs": 1.6,
+			})
+			for id in _dummies.keys():
+				if Vector3(_dummies[id]["pos"]).distance_to(aoe_pos) <= 4.2:
+					_apply_damage(id, _rng.randf_range(240.0, 310.0), 0.45)
+		"d":
+			_hero_ability_cds["d"] = 5.0
+			var dest := Protocol.vec2_from_dict(target_dict.get("pos", {}))
+			if str(target_dict.get("kind", "")) == "point":
+				var dir := dest - _hero_pos
+				dir.y = 0.0
+				if dir.length() > 0.05:
+					_hero_facing = atan2(dir.x, dir.z)
+					_hero_pos = _clamp_arena(_hero_pos + dir.normalized() * minf(5.0, dir.length()))
+					_hero_has_move_target = false
+			_pending_events.append({
+				"type": "ability_cast_started",
+				"caster": HERO_ID,
+				"ability_id": "mock_d_dash",
+				"target": target_dict,
+			})
+
+
+func _apply_damage(target_id: int, raw_amount: float, crit_chance: float) -> void:
+	if not _dummies.has(target_id):
+		return
+	var d: Dictionary = _dummies[target_id]
+	var is_crit := _rng.randf() < crit_chance
+	var dmg := raw_amount * (1.75 if is_crit else 1.0)
+	var blocked := 0.0
+	if bool(d["armored"]) and _rng.randf() < 0.45:
+		blocked = snappedf(dmg * 0.28, 1.0)
+		dmg = maxf(1.0, dmg - blocked)
+	dmg = snappedf(dmg, 1.0)
+
+	d["hp"] = float(d["hp"]) - dmg
+	d["out_of_combat_secs"] = 0.0
+	if float(d["hp"]) <= 0.0:
+		d["hp"] = float(d["max_hp"])
+	_dummies[target_id] = d
+
+	_pending_events.append({
+		"type": "damage_dealt",
+		"source": HERO_ID,
+		"target": target_id,
+		"amount": dmg,
+		"is_crit": is_crit,
+		"blocked": blocked,
+	})
+
+
+func _add_dummy_status(target_id: int, status_id: String, duration: float, max_stacks: int) -> void:
+	var d: Dictionary = _dummies[target_id]
+	var statuses: Array = d["statuses"]
+	for st in statuses:
+		if str(st["status_id"]) == status_id:
+			st["stacks"] = mini(max_stacks, int(st["stacks"]) + 1)
+			st["remaining_secs"] = duration
+			return
+	statuses.append({
+		"status_id": status_id,
+		"stacks": 1,
+		"remaining_secs": duration,
+	})
+
+
+func _dummy_has_status(target_id: int, status_id: String) -> bool:
+	var d: Dictionary = _dummies[target_id]
+	for st in d["statuses"]:
+		if str(st["status_id"]) == status_id:
+			return true
+	return false
+
+
+func _emit_snapshot() -> void:
+	var entities: Array = [
+		{
+			"id": HERO_ID,
+			"pos": _hero_pos,
+			"facing_radians": _hero_facing,
+			"hp": _hero_hp,
+			"max_hp": _hero_max_hp,
+			"resource": _hero_resource,
+			"max_resource": _hero_max_resource,
+			"active_statuses": [],
+		}
+	]
+	for id in _dummies.keys():
+		var d: Dictionary = _dummies[id]
+		entities.append({
+			"id": id,
+			"pos": d["pos"],
+			"facing_radians": d["facing"],
+			"hp": d["hp"],
+			"max_hp": d["max_hp"],
+			"resource": 0.0,
+			"max_resource": 100.0,
+			"active_statuses": d["statuses"].duplicate(true),
+		})
+
+	var events := _pending_events.duplicate(true)
+	_pending_events.clear()
+
+	snapshot_received.emit({
+		"tick": _tick,
+		"zone_id": "sanctuary_town",
+		"entities": entities,
+		"events": events,
+	})
+
+
+func _reset_world() -> void:
+	_tick = 0
+	_accumulator = 0.0
+	_hero_pos = Vector3(0.0, 0.0, 6.0)
+	_hero_facing = PI
+	_hero_move_target = _hero_pos
+	_hero_has_move_target = false
+	_hero_attack_target_id = 0
+	_hero_hp = _hero_max_hp
+	_hero_resource = 35.0
+	_hero_attack_cd = 0.0
+	for slot in _hero_ability_cds.keys():
+		_hero_ability_cds[slot] = 0.0
+	_pending_events.clear()
+
+	_dummies = {
+		DUMMY_STANDARD_ID: {
+			"name": "Training Dummy",
+			"pos": Vector3(-2.5, 0.0, -3.0),
+			"facing": 0.15,
+			"hp": 5000.0,
+			"max_hp": 5000.0,
+			"armored": false,
+			"out_of_combat_secs": 0.0,
+			"statuses": [],
+		},
+		DUMMY_ARMORED_ID: {
+			"name": "Armored Dummy",
+			"pos": Vector3(3.5, 0.0, -3.0),
+			"facing": -0.25,
+			"hp": 8000.0,
+			"max_hp": 8000.0,
+			"armored": true,
+			"out_of_combat_secs": 0.0,
+			"statuses": [],
+		},
+	}
+
+
+func _clamp_arena(p: Vector3) -> Vector3:
+	return Vector3(
+		clampf(p.x, -ARENA_HALF_EXTENT, ARENA_HALF_EXTENT),
+		0.0,
+		clampf(p.z, -ARENA_HALF_EXTENT, ARENA_HALF_EXTENT)
+	)

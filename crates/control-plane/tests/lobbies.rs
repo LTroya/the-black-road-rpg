@@ -1,0 +1,333 @@
+use app::config::rpg::Rpg;
+use app::models::{Account, Character, Lobby};
+use laravel::testing::prelude::*;
+use rpg_core::ids::{AccountId, CharacterId, LobbyId};
+use rpg_core::protocol::verify_join_token;
+
+#[laravel::test]
+async fn guests_cannot_access_lobby_endpoints(app: Application) -> laravel::Result<()> {
+    let lobby = Lobby::factory().create().await?;
+
+    app.get("/api/lobbies").await.assert_unauthorized();
+    app.post("/api/lobbies")
+        .json(json!({ "name": "Guest Lobby" }))
+        .await
+        .assert_unauthorized();
+    app.get(format!("/api/lobbies/{}", lobby.id))
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn players_can_run_full_locked_lobby_lifecycle_and_verify_join_tokens(
+    app: Application,
+) -> laravel::Result<()> {
+    let host = Account::factory().create().await?;
+    let ally = Account::factory().create().await?;
+    let outsider = Account::factory().create().await?;
+
+    let host_hero = Character::factory()
+        .for_(Character::account, &host)
+        .class("spartan_warlord")
+        .create()
+        .await?;
+    let ally_hero = Character::factory()
+        .for_(Character::account, &ally)
+        .class("cleric")
+        .create()
+        .await?;
+    let outsider_hero = Character::factory()
+        .for_(Character::account, &outsider)
+        .class("assassin")
+        .create()
+        .await?;
+
+    // Host creates an open lobby and auto-joins ready with their character...
+    let created = app
+        .post("/api/lobbies")
+        .acting_as(&host)
+        .json(json!({
+            "name": "Titan Sanctum Clear",
+            "max_players": 4,
+            "character_id": host_hero.id,
+        }))
+        .await;
+
+    created
+        .assert_created()
+        .assert_json_path("name", "Titan Sanctum Clear")
+        .assert_json_path("status", "open")
+        .assert_json_path("max_players", 4)
+        .assert_json_path("member_count", 1)
+        .assert_json_path("members.0.character_id", host_hero.id.to_string())
+        .assert_json_path("members.0.is_ready", true);
+
+    let lobby_id: laravel::str::Uuid = created.json()["id"]
+        .as_str()
+        .expect("lobby id")
+        .parse()?;
+
+    // Lobby browser lists the open lobby with accurate member count...
+    app.get("/api/lobbies")
+        .acting_as(&ally)
+        .await
+        .assert_ok()
+        .assert_json_count(1)
+        .assert_json_path("0.id", lobby_id.to_string())
+        .assert_json_path("0.member_count", 1);
+
+    // Ally joins (initially not ready)...
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&ally)
+        .json(json!({ "character_id": ally_hero.id }))
+        .await
+        .assert_created()
+        .assert_json_path("member_count", 2)
+        .assert_json_path("members.1.is_ready", false);
+
+    // Starting before every member is ready fails with 409...
+    app.post(format!("/api/lobbies/{lobby_id}/start"))
+        .acting_as(&host)
+        .await
+        .assert_status(409);
+
+    // Ally readies up...
+    app.patch(format!("/api/lobbies/{lobby_id}/members/{}", ally_hero.id))
+        .acting_as(&ally)
+        .json(json!({ "is_ready": true }))
+        .await
+        .assert_ok()
+        .assert_json_path("members.1.is_ready", true);
+
+    // Host starts and locks the lobby...
+    let started = app
+        .post(format!("/api/lobbies/{lobby_id}/start"))
+        .acting_as(&host)
+        .await;
+
+    started
+        .assert_ok()
+        .assert_json_path("lobby.status", "in_progress")
+        .assert_json_path("join_token.lobby_id", lobby_id.to_string())
+        .assert_json_path("join_token.character_id", host_hero.id.to_string());
+    assert_eq!(started.json()["party"].as_array().unwrap().len(), 2);
+
+    // Both participating characters are locked to this active lobby...
+    let reloaded_host_hero = Character::find_or_fail(host_hero.id).await?;
+    let reloaded_ally_hero = Character::find_or_fail(ally_hero.id).await?;
+    assert_eq!(reloaded_host_hero.active_lobby_id, Some(lobby_id));
+    assert_eq!(reloaded_ally_hero.active_lobby_id, Some(lobby_id));
+
+    // Verify host's signed join token using rpg-core directly (as Layer 2 game-server will)...
+    let secret = laravel::config()
+        .section::<Rpg>()
+        .resolved_join_token_secret();
+    let now_unix = laravel::now().timestamp().as_second();
+
+    let host_token = started.json()["join_token"]["token"]
+        .as_str()
+        .expect("host join token")
+        .to_owned();
+    let host_claims = verify_join_token(&host_token, &secret, now_unix)
+        .expect("host join token should verify");
+    assert_eq!(host_claims.lobby_id, LobbyId(lobby_id));
+    assert_eq!(host_claims.account_id, AccountId(host.id));
+    assert_eq!(host_claims.character_id, CharacterId(host_hero.id));
+
+    // Ally fetches a signed join token (also used for reconnects)...
+    let ally_token_resp = app
+        .post(format!("/api/lobbies/{lobby_id}/join-tokens"))
+        .acting_as(&ally)
+        .await;
+    ally_token_resp
+        .assert_ok()
+        .assert_json_path("character_id", ally_hero.id.to_string());
+
+    let ally_token = ally_token_resp.json()["token"]
+        .as_str()
+        .expect("ally join token")
+        .to_owned();
+    let ally_claims = verify_join_token(&ally_token, &secret, now_unix)
+        .expect("ally join token should verify");
+    assert_eq!(ally_claims.account_id, AccountId(ally.id));
+    assert_eq!(ally_claims.character_id, CharacterId(ally_hero.id));
+
+    // Locked session rejects late joiners (409) and outsiders requesting join tokens (403)...
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&outsider)
+        .json(json!({ "character_id": outsider_hero.id }))
+        .await
+        .assert_status(409);
+
+    app.post(format!("/api/lobbies/{lobby_id}/join-tokens"))
+        .acting_as(&outsider)
+        .await
+        .assert_forbidden();
+
+    // Closing the lobby releases both characters' active_lobby_id locks...
+    app.delete(format!("/api/lobbies/{lobby_id}"))
+        .acting_as(&host)
+        .await
+        .assert_ok()
+        .assert_json_path("status", "closed");
+
+    assert_eq!(Character::find_or_fail(host_hero.id).await?.active_lobby_id, None);
+    assert_eq!(Character::find_or_fail(ally_hero.id).await?.active_lobby_id, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn lobby_enforces_capacity_duplicate_class_rules_and_one_character_per_account(
+    app: Application,
+) -> laravel::Result<()> {
+    let host = Account::factory().create().await?;
+    let player_two = Account::factory().create().await?;
+    let player_three = Account::factory().create().await?;
+
+    let host_spartan = Character::factory()
+        .for_(Character::account, &host)
+        .class("spartan_warlord")
+        .create()
+        .await?;
+    let host_alt = Character::factory()
+        .for_(Character::account, &host)
+        .class("magician")
+        .create()
+        .await?;
+    let p2_spartan = Character::factory()
+        .for_(Character::account, &player_two)
+        .class("spartan_warlord")
+        .create()
+        .await?;
+    let p2_cleric = Character::factory()
+        .for_(Character::account, &player_two)
+        .class("cleric")
+        .create()
+        .await?;
+    let p3_assassin = Character::factory()
+        .for_(Character::account, &player_three)
+        .class("assassin")
+        .create()
+        .await?;
+
+    let created = app
+        .post("/api/lobbies")
+        .acting_as(&host)
+        .json(json!({
+            "name": "No Dupes 2p",
+            "max_players": 2,
+            "allow_duplicate_classes": false,
+            "character_id": host_spartan.id,
+        }))
+        .await;
+    created.assert_created();
+    let lobby_id = created.json()["id"].as_str().unwrap().to_owned();
+
+    // Same account cannot add a second character...
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&host)
+        .json(json!({ "character_id": host_alt.id }))
+        .await
+        .assert_status(409);
+
+    // Duplicate class rejected when allow_duplicate_classes = false...
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&player_two)
+        .json(json!({ "character_id": p2_spartan.id }))
+        .await
+        .assert_status(409);
+
+    // Different class succeeds, filling the 2-player lobby...
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&player_two)
+        .json(json!({ "character_id": p2_cleric.id }))
+        .await
+        .assert_created()
+        .assert_json_path("member_count", 2);
+
+    // Third player blocked by max_players = 2...
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&player_three)
+        .json(json!({ "character_id": p3_assassin.id }))
+        .await
+        .assert_status(409);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn lobby_authorization_protects_host_actions_and_supports_leave_and_kick(
+    app: Application,
+) -> laravel::Result<()> {
+    let host = Account::factory().create().await?;
+    let ally = Account::factory().create().await?;
+    let other = Account::factory().create().await?;
+
+    let host_char = Character::factory()
+        .for_(Character::account, &host)
+        .create()
+        .await?;
+    let ally_char = Character::factory()
+        .for_(Character::account, &ally)
+        .create()
+        .await?;
+
+    let created = app
+        .post("/api/lobbies")
+        .acting_as(&host)
+        .json(json!({
+            "name": "Host Controlled",
+            "character_id": host_char.id,
+        }))
+        .await;
+    created.assert_created();
+    let lobby_id = created.json()["id"].as_str().unwrap().to_owned();
+
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&ally)
+        .json(json!({ "character_id": ally_char.id }))
+        .await
+        .assert_created();
+
+    // Non-host cannot start or close the lobby...
+    app.post(format!("/api/lobbies/{lobby_id}/start"))
+        .acting_as(&ally)
+        .await
+        .assert_forbidden();
+
+    app.delete(format!("/api/lobbies/{lobby_id}"))
+        .acting_as(&ally)
+        .await
+        .assert_forbidden();
+
+    // Unrelated player cannot remove ally...
+    app.delete(format!("/api/lobbies/{lobby_id}/members/{}", ally_char.id))
+        .acting_as(&other)
+        .await
+        .assert_forbidden();
+
+    // Host can kick ally from an open lobby...
+    app.delete(format!("/api/lobbies/{lobby_id}/members/{}", ally_char.id))
+        .acting_as(&host)
+        .await
+        .assert_ok()
+        .assert_json_path("member_count", 1);
+
+    // Ally can rejoin and leave on their own...
+    app.post(format!("/api/lobbies/{lobby_id}/members"))
+        .acting_as(&ally)
+        .json(json!({ "character_id": ally_char.id }))
+        .await
+        .assert_created();
+
+    app.delete(format!("/api/lobbies/{lobby_id}/members/{}", ally_char.id))
+        .acting_as(&ally)
+        .await
+        .assert_ok()
+        .assert_json_path("member_count", 1);
+
+    Ok(())
+}

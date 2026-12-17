@@ -1,8 +1,45 @@
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
-use crate::ids::{BossId, ItemTemplateId, ZoneId};
+use crate::ids::{AccountId, BossId, CharacterId, ClassId, ItemTemplateId, LobbyId, ZoneId};
 
 pub const DEFAULT_MAX_LOBBY_PLAYERS: u8 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LobbyStatus {
+    Open,
+    InProgress,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LobbyMemberSnapshot {
+    pub account_id: AccountId,
+    pub character_id: CharacterId,
+    pub class_id: ClassId,
+    pub is_ready: bool,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum LobbyValidationError {
+    #[error("lobby is not open for changes")]
+    LobbyNotOpen,
+    #[error("lobby is full (max {max_players} players)")]
+    LobbyFull { max_players: u8 },
+    #[error("duplicate class `{class_id}` is not allowed in this lobby")]
+    DuplicateClassNotAllowed { class_id: ClassId },
+    #[error("character is already in this lobby")]
+    CharacterAlreadyInLobby,
+    #[error("account already has a character in this lobby")]
+    AccountAlreadyInLobby,
+    #[error("character is locked in another active lobby")]
+    CharacterInActiveLobby,
+    #[error("cannot start an empty lobby")]
+    EmptyLobby,
+    #[error("all lobby members must be ready before starting")]
+    MembersNotReady,
+}
 
 /// Host-configurable rules for a locked 1–8 player session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +62,57 @@ impl Default for LobbyConfig {
             dynamic_scaling: true,
         }
     }
+}
+
+pub fn validate_lobby_join(
+    status: LobbyStatus,
+    config: &LobbyConfig,
+    members: &[LobbyMemberSnapshot],
+    account_id: AccountId,
+    character_id: CharacterId,
+    class_id: &ClassId,
+    character_active_lobby_id: Option<LobbyId>,
+) -> Result<(), LobbyValidationError> {
+    if status != LobbyStatus::Open {
+        return Err(LobbyValidationError::LobbyNotOpen);
+    }
+    if character_active_lobby_id.is_some() {
+        return Err(LobbyValidationError::CharacterInActiveLobby);
+    }
+    if members.iter().any(|m| m.character_id == character_id) {
+        return Err(LobbyValidationError::CharacterAlreadyInLobby);
+    }
+    if members.iter().any(|m| m.account_id == account_id) {
+        return Err(LobbyValidationError::AccountAlreadyInLobby);
+    }
+    let max_players = config.max_players.clamp(1, DEFAULT_MAX_LOBBY_PLAYERS);
+    if members.len() >= max_players as usize {
+        return Err(LobbyValidationError::LobbyFull { max_players });
+    }
+    if !config.allow_duplicate_classes && members.iter().any(|m| &m.class_id == class_id) {
+        return Err(LobbyValidationError::DuplicateClassNotAllowed {
+            class_id: class_id.clone(),
+        });
+    }
+
+    Ok(())
+}
+
+pub fn validate_lobby_start(
+    status: LobbyStatus,
+    members: &[LobbyMemberSnapshot],
+) -> Result<(), LobbyValidationError> {
+    if status != LobbyStatus::Open {
+        return Err(LobbyValidationError::LobbyNotOpen);
+    }
+    if members.is_empty() {
+        return Err(LobbyValidationError::EmptyLobby);
+    }
+    if members.iter().any(|m| !m.is_ready) {
+        return Err(LobbyValidationError::MembersNotReady);
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

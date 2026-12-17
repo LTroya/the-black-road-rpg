@@ -1,2 +1,10 @@
+pub mod auth_registrations;
+pub mod auth_tokens;
 pub mod catalog;
+pub mod character_stats;
+pub mod characters;
+pub mod lobbies;
+pub mod lobby_join_tokens;
+pub mod lobby_members;
+pub mod lobby_starts;
 pub mod welcome;

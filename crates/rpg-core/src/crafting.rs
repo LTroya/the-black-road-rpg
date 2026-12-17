@@ -115,10 +115,10 @@ pub fn validate_fulfill_craft_order(
     if order.status != CraftOrderStatus::Open {
         return Err(ProfessionError::OrderNotOpen(order.status));
     }
-    if let Some(assigned) = order.crafter_id {
-        if assigned != crafter_id {
-            return Err(ProfessionError::CrafterMismatch);
-        }
+    if let Some(assigned) = order.crafter_id
+        && assigned != crafter_id
+    {
+        return Err(ProfessionError::CrafterMismatch);
     }
     let prof = crafter_professions
         .iter()

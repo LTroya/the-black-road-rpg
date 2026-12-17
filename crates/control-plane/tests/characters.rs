@@ -1,0 +1,225 @@
+use app::models::{Account, Character, Lobby};
+use laravel::model::create;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn guests_cannot_access_character_endpoints(app: Application) -> laravel::Result<()> {
+    let character = Character::factory().create().await?;
+
+    app.get("/api/characters").await.assert_unauthorized();
+    app.post("/api/characters")
+        .json(json!({ "name": "GuestHero", "class_id": "spartan_warlord" }))
+        .await
+        .assert_unauthorized();
+    app.get(format!("/api/characters/{}", character.id))
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn accounts_can_create_list_view_and_delete_characters_with_derived_stats(
+    app: Application,
+) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+
+    let created = app
+        .post("/api/characters")
+        .acting_as(&account)
+        .json(json!({
+            "name": "Achilles",
+            "class_id": "spartan_warlord",
+        }))
+        .await;
+
+    created
+        .assert_created()
+        .assert_json_path("name", "Achilles")
+        .assert_json_path("class_id", "spartan_warlord")
+        .assert_json_path("level", 1)
+        .assert_json_path("available_stat_points", 0)
+        .assert_json_path("derived_stats.primary.strength", 22)
+        .assert_json_path("unlocked_waypoints.0", "sanctuary_town");
+
+    let character_id = created.json()["id"]
+        .as_str()
+        .expect("character id returned")
+        .to_owned();
+
+    app.get("/api/characters")
+        .acting_as(&account)
+        .await
+        .assert_ok()
+        .assert_json_count(1)
+        .assert_json_path("0.id", &character_id);
+
+    app.get(format!("/api/characters/{character_id}"))
+        .acting_as(&account)
+        .await
+        .assert_ok()
+        .assert_json_path("name", "Achilles");
+
+    app.delete(format!("/api/characters/{character_id}"))
+        .acting_as(&account)
+        .await
+        .assert_no_content();
+
+    app.assert_database_missing("characters", json!({ "id": character_id }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn character_creation_rejects_unknown_class_id_and_duplicate_names(
+    app: Application,
+) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    create!(Character::factory() {
+        account: &account,
+        name: "TakenHero",
+    })
+    .await?;
+
+    app.post("/api/characters")
+        .acting_as(&account)
+        .json(json!({
+            "name": "ValidName",
+            "class_id": "nonexistent_class",
+        }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["class_id"]);
+
+    app.post("/api/characters")
+        .acting_as(&account)
+        .json(json!({
+            "name": "TakenHero",
+            "class_id": "cleric",
+        }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["name"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn accounts_cannot_access_another_accounts_character(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = Account::factory().create().await?;
+    let stranger = Account::factory().create().await?;
+    let character = Character::factory()
+        .for_(Character::account, &owner)
+        .level(5)
+        .create()
+        .await?;
+
+    app.get(format!("/api/characters/{}", character.id))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&stranger)
+        .json(json!({ "strength": 1 }))
+        .await
+        .assert_not_found();
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+
+    app.delete(format!("/api/characters/{}", character.id))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn characters_can_allocate_and_respec_stat_points_within_level_budget(
+    app: Application,
+) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let character = Character::factory()
+        .for_(Character::account, &account)
+        .class("magician")
+        .level(3)
+        .create()
+        .await?;
+
+    // Level 3 provides (3 - 1) * 5 = 10 stat points...
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "intelligence": 11 }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["strength"]);
+
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "strength": 0, "agility": 0, "intelligence": 0 }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["strength"]);
+
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "intelligence": 7, "strength": 3 }))
+        .await
+        .assert_ok()
+        .assert_json_path("alloc_intelligence", 7)
+        .assert_json_path("alloc_strength", 3)
+        .assert_json_path("available_stat_points", 0);
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_ok()
+        .assert_json_path("alloc_intelligence", 0)
+        .assert_json_path("alloc_strength", 0)
+        .assert_json_path("available_stat_points", 10);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn characters_in_an_active_lobby_cannot_be_mutated_or_deleted(
+    app: Application,
+) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let lobby = Lobby::factory()
+        .for_(Lobby::host, &account)
+        .in_progress()
+        .create()
+        .await?;
+    let character = Character::factory()
+        .for_(Character::account, &account)
+        .level(5)
+        .in_lobby(lobby.id)
+        .create()
+        .await?;
+
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "strength": 2 }))
+        .await
+        .assert_status(409);
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409);
+
+    app.delete(format!("/api/characters/{}", character.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409);
+
+    Ok(())
+}

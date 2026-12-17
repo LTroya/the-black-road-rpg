@@ -19,6 +19,7 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock ./
 COPY crates/rpg-core ./crates/rpg-core
 COPY crates/control-plane ./crates/control-plane
+COPY crates/game-server ./crates/game-server
 COPY data ./data
 RUN cargo build --release -p control-plane
 

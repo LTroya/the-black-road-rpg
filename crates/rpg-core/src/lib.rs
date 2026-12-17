@@ -1,5 +1,6 @@
 pub mod abilities;
 pub mod classes;
+pub mod combat;
 pub mod crafting;
 pub mod ids;
 pub mod items;
@@ -18,13 +19,23 @@ mod tests {
         validate_fulfill_craft_order, validate_learn_profession, CharacterProfession, CraftOrder,
         CraftOrderStatus, ProfessionError, ProfessionKind,
     };
-    use crate::ids::{CharacterId, CraftOrderId, ItemInstanceId, ItemTemplateId, RecipeId};
+    use crate::ids::{
+        AccountId, CharacterId, ClassId, CraftOrderId, ItemInstanceId, ItemTemplateId, LobbyId,
+        RecipeId,
+    };
     use crate::items::{
         BindState, ContainerKind, EquipError, ItemInstance, TradeValidationError,
     };
+    use crate::protocol::{sign_join_token, verify_join_token, JoinTokenClaims, JoinTokenError};
     use crate::registry::GameRegistry;
-    use crate::stats::{compute_derived_stats, ModifierOp, PrimaryStats, StatKind, StatModifier};
-    use crate::world::LobbyConfig;
+    use crate::stats::{
+        available_stat_points, compute_derived_stats, validate_stat_allocation, ModifierOp,
+        PrimaryStats, StatAllocationError, StatKind, StatModifier,
+    };
+    use crate::world::{
+        validate_lobby_join, validate_lobby_start, LobbyConfig, LobbyMemberSnapshot, LobbyStatus,
+        LobbyValidationError,
+    };
 
     #[test]
     fn loads_and_validates_sample_tbr_data_files() {
@@ -177,5 +188,158 @@ mod tests {
         assert!(boss.scaled_hp(1, &dynamic) < boss.scaled_hp(4, &dynamic));
         assert!(boss.scaled_hp(4, &dynamic) < boss.scaled_hp(8, &dynamic));
         assert_eq!(boss.scaled_hp(1, &classic), boss.scaled_hp(8, &classic));
+    }
+
+    #[test]
+    fn validates_stat_point_allocation_and_bounds() {
+        let base = PrimaryStats::default();
+        assert_eq!(available_stat_points(1, base), 0);
+        assert_eq!(available_stat_points(3, base), 10);
+
+        assert_eq!(
+            validate_stat_allocation(3, base, PrimaryStats::default()),
+            Err(StatAllocationError::ZeroAllocation)
+        );
+        assert_eq!(
+            validate_stat_allocation(
+                3,
+                base,
+                PrimaryStats {
+                    strength: 6,
+                    agility: 5,
+                    intelligence: 0,
+                }
+            ),
+            Err(StatAllocationError::InsufficientPoints {
+                available: 10,
+                requested: 11,
+            })
+        );
+
+        let updated = validate_stat_allocation(
+            3,
+            base,
+            PrimaryStats {
+                strength: 6,
+                agility: 4,
+                intelligence: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(available_stat_points(3, updated), 0);
+    }
+
+    #[test]
+    fn enforces_lobby_join_and_start_invariants() {
+        let config = LobbyConfig {
+            max_players: 2,
+            allow_duplicate_classes: false,
+            ..Default::default()
+        };
+        let host_acc = AccountId::new_v4();
+        let host_char = CharacterId::new_v4();
+        let member_acc = AccountId::new_v4();
+        let member_char = CharacterId::new_v4();
+        let spartan = ClassId::from("spartan_warlord");
+        let cleric = ClassId::from("cleric");
+
+        let members = vec![LobbyMemberSnapshot {
+            account_id: host_acc,
+            character_id: host_char,
+            class_id: spartan.clone(),
+            is_ready: true,
+        }];
+
+        assert_eq!(
+            validate_lobby_join(
+                LobbyStatus::InProgress,
+                &config,
+                &members,
+                member_acc,
+                member_char,
+                &cleric,
+                None,
+            ),
+            Err(LobbyValidationError::LobbyNotOpen)
+        );
+        assert_eq!(
+            validate_lobby_join(
+                LobbyStatus::Open,
+                &config,
+                &members,
+                member_acc,
+                member_char,
+                &spartan,
+                None,
+            ),
+            Err(LobbyValidationError::DuplicateClassNotAllowed {
+                class_id: spartan.clone()
+            })
+        );
+        assert_eq!(
+            validate_lobby_join(
+                LobbyStatus::Open,
+                &config,
+                &members,
+                member_acc,
+                member_char,
+                &cleric,
+                Some(LobbyId::new_v4()),
+            ),
+            Err(LobbyValidationError::CharacterInActiveLobby)
+        );
+        assert_eq!(
+            validate_lobby_join(
+                LobbyStatus::Open,
+                &config,
+                &members,
+                member_acc,
+                member_char,
+                &cleric,
+                None,
+            ),
+            Ok(())
+        );
+
+        let unready = vec![
+            members[0].clone(),
+            LobbyMemberSnapshot {
+                account_id: member_acc,
+                character_id: member_char,
+                class_id: cleric,
+                is_ready: false,
+            },
+        ];
+        assert_eq!(
+            validate_lobby_start(LobbyStatus::Open, &unready),
+            Err(LobbyValidationError::MembersNotReady)
+        );
+        assert_eq!(validate_lobby_start(LobbyStatus::Open, &members), Ok(()));
+    }
+
+    #[test]
+    fn signs_and_verifies_game_room_join_tokens() {
+        let secret = b"test-join-token-secret";
+        let claims = JoinTokenClaims {
+            lobby_id: LobbyId::new_v4(),
+            account_id: AccountId::new_v4(),
+            character_id: CharacterId::new_v4(),
+            game_server_addr: "ws://127.0.0.1:8100/ws".into(),
+            issued_at: 1_700_000_000,
+            expires_at: 1_700_000_300,
+        };
+
+        let token = sign_join_token(&claims, secret).unwrap();
+        let verified = verify_join_token(&token, secret, 1_700_000_100).unwrap();
+        assert_eq!(verified, claims);
+
+        assert_eq!(
+            verify_join_token(&token, b"wrong-secret", 1_700_000_100),
+            Err(JoinTokenError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_join_token(&token, secret, 1_700_000_300),
+            Err(JoinTokenError::Expired)
+        );
     }
 }

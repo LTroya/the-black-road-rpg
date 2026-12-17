@@ -1,7 +1,18 @@
+use std::ops::Add;
+
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 pub const MAX_CHARACTER_LEVEL: u8 = 100;
 pub const STAT_POINTS_PER_LEVEL: u32 = 5;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum StatAllocationError {
+    #[error("stat allocation must spend at least 1 point")]
+    ZeroAllocation,
+    #[error("insufficient stat points: available {available}, requested {requested}")]
+    InsufficientPoints { available: u32, requested: u32 },
+}
 
 /// Primary attributes allocated manually on level-up (respeccable in town).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,14 +26,6 @@ pub struct PrimaryStats {
 }
 
 impl PrimaryStats {
-    pub fn add(self, other: Self) -> Self {
-        Self {
-            strength: self.strength.saturating_add(other.strength),
-            agility: self.agility.saturating_add(other.agility),
-            intelligence: self.intelligence.saturating_add(other.intelligence),
-        }
-    }
-
     pub fn scale(self, factor: u32) -> Self {
         Self {
             strength: self.strength.saturating_mul(factor),
@@ -30,6 +33,53 @@ impl PrimaryStats {
             intelligence: self.intelligence.saturating_mul(factor),
         }
     }
+
+    pub fn total(self) -> u32 {
+        self.strength
+            .saturating_add(self.agility)
+            .saturating_add(self.intelligence)
+    }
+}
+
+impl Add for PrimaryStats {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            strength: self.strength.saturating_add(other.strength),
+            agility: self.agility.saturating_add(other.agility),
+            intelligence: self.intelligence.saturating_add(other.intelligence),
+        }
+    }
+}
+
+pub fn total_stat_points_for_level(level: u8) -> u32 {
+    level.clamp(1, MAX_CHARACTER_LEVEL).saturating_sub(1) as u32 * STAT_POINTS_PER_LEVEL
+}
+
+pub fn available_stat_points(level: u8, allocated: PrimaryStats) -> u32 {
+    total_stat_points_for_level(level).saturating_sub(allocated.total())
+}
+
+pub fn validate_stat_allocation(
+    level: u8,
+    current: PrimaryStats,
+    delta: PrimaryStats,
+) -> Result<PrimaryStats, StatAllocationError> {
+    let requested = delta.total();
+    if requested == 0 {
+        return Err(StatAllocationError::ZeroAllocation);
+    }
+
+    let available = available_stat_points(level, current);
+    if requested > available {
+        return Err(StatAllocationError::InsufficientPoints {
+            available,
+            requested,
+        });
+    }
+
+    Ok(current + delta)
 }
 
 /// Which stat a modifier targets (used by items, set bonuses, passives, and buffs).
@@ -103,7 +153,7 @@ pub fn compute_derived_stats(
     modifiers: &[StatModifier],
 ) -> DerivedStats {
     let gained_levels = level.saturating_sub(1) as u32;
-    let raw_primary = base.add(per_level.scale(gained_levels)).add(allocated);
+    let raw_primary = base + per_level.scale(gained_levels) + allocated;
 
     let final_str = apply_stat(raw_primary.strength as f32, StatKind::Strength, modifiers).max(1.0);
     let final_agi = apply_stat(raw_primary.agility as f32, StatKind::Agility, modifiers).max(1.0);

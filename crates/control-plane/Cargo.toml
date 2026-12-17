@@ -11,11 +11,13 @@ publish = false
 name = "app"
 
 [dependencies]
+hex.workspace = true
 laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 rpg-core = { path = "../rpg-core" }
 serde.workspace = true
-serde_json = "1"
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }
 tracing = "0.1"

@@ -1,0 +1,480 @@
+use std::net::SocketAddr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use futures_util::{SinkExt, StreamExt};
+use game_server::config::ServerConfig;
+use game_server::start_server;
+use rpg_core::ids::{AccountId, CharacterId, ClassId, EntityId, LobbyId};
+use rpg_core::protocol::{
+    sign_join_token, ClientIntent, ClientMessage, CombatEvent, EntityKind, JoinTokenClaims,
+    ServerMessage, Vec2,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+
+type WsClient = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn spawn_test_server() -> SocketAddr {
+    spawn_test_server_with(ServerConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        tick_rate_hz: 60, // Faster tick in tests for snappy integration assertions
+        ..ServerConfig::default()
+    })
+    .await
+}
+
+async fn spawn_test_server_with(config: ServerConfig) -> SocketAddr {
+    let (listener, router, _rooms) = start_server(config).await.expect("server should start");
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    addr
+}
+
+async fn recv_json(ws: &mut WsClient) -> ServerMessage {
+    let frame = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await
+        .expect("timed out waiting for server frame")
+        .expect("stream ended unexpectedly")
+        .expect("ws read error");
+    match frame {
+        WsMessage::Text(txt) => serde_json::from_str(&txt).expect("valid JSON ServerMessage"),
+        other => panic!("expected Text JSON frame, got {other:?}"),
+    }
+}
+
+async fn recv_msgpack(ws: &mut WsClient) -> ServerMessage {
+    let frame = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await
+        .expect("timed out waiting for binary frame")
+        .expect("stream ended unexpectedly")
+        .expect("ws read error");
+    match frame {
+        WsMessage::Binary(bytes) => {
+            rmp_serde::from_slice(&bytes).expect("valid MessagePack ServerMessage")
+        }
+        other => panic!("expected Binary MessagePack frame, got {other:?}"),
+    }
+}
+
+async fn send_json(ws: &mut WsClient, msg: &ClientMessage) {
+    let text = serde_json::to_string(msg).unwrap();
+    ws.send(WsMessage::Text(text.into())).await.unwrap();
+}
+
+async fn send_msgpack(ws: &mut WsClient, msg: &ClientMessage) {
+    let bytes = rmp_serde::to_vec_named(msg).unwrap();
+    ws.send(WsMessage::Binary(bytes.into())).await.unwrap();
+}
+
+#[tokio::test]
+async fn json_client_can_walk_attack_dummy_and_ping() {
+    let addr = spawn_test_server().await;
+    let url = format!("ws://{addr}/ws");
+    let (mut ws, _) = connect_async(&url).await.expect("ws connect");
+
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Leonidas".into(),
+            class_id: ClassId::from("spartan_warlord"),
+            level: Some(15),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+
+    let (hero_id, dummy_id) = match recv_json(&mut ws).await {
+        ServerMessage::Welcome {
+            your_entity_id,
+            tick_rate_hz,
+            zone_id,
+            entities,
+            ..
+        } => {
+            assert_eq!(tick_rate_hz, 60);
+            assert_eq!(zone_id.as_str(), "sanctuary_town");
+            let dummy = entities
+                .iter()
+                .find(|e| matches!(e.kind, EntityKind::TrainingDummy))
+                .expect("sandbox room should include a TrainingDummy");
+            (your_entity_id, dummy.id)
+        }
+        other => panic!("expected Welcome as first message, got {other:?}"),
+    };
+
+    // Click-to-move first
+    send_json(
+        &mut ws,
+        &ClientMessage::Intent {
+            intent: ClientIntent::MoveTo {
+                pos: Vec2::new(2.0, 0.0),
+            },
+        },
+    )
+    .await;
+
+    let mut moved = false;
+    for _ in 0..40 {
+        if let ServerMessage::Snapshot(snap) = recv_json(&mut ws).await
+            && let Some(me) = snap.entities.iter().find(|e| e.id == hero_id)
+            && me.pos.x > 0.5
+        {
+            moved = true;
+            break;
+        }
+    }
+    assert!(moved, "hero should move toward MoveTo destination");
+
+    // Attack the training dummy
+    send_json(
+        &mut ws,
+        &ClientMessage::Intent {
+            intent: ClientIntent::AttackEntity { target: dummy_id },
+        },
+    )
+    .await;
+
+    let mut saw_damage = false;
+    let mut dummy_hp_dropped = false;
+    let mut hero_gained_rage = false;
+    for _ in 0..120 {
+        if let ServerMessage::Snapshot(snap) = recv_json(&mut ws).await {
+            for ev in &snap.events {
+                if let CombatEvent::DamageDealt {
+                    source,
+                    target,
+                    amount,
+                    ..
+                } = ev
+                    && *source == hero_id
+                    && *target == dummy_id
+                    && *amount > 0.0
+                {
+                    saw_damage = true;
+                }
+            }
+            if let Some(dummy) = snap.entities.iter().find(|e| e.id == dummy_id)
+                && dummy.hp < dummy.max_hp
+            {
+                dummy_hp_dropped = true;
+            }
+            if let Some(me) = snap.entities.iter().find(|e| e.id == hero_id)
+                && me.resource > 0.0
+            {
+                hero_gained_rage = true;
+            }
+            if saw_damage && dummy_hp_dropped && hero_gained_rage {
+                break;
+            }
+        }
+    }
+    assert!(saw_damage, "expected DamageDealt event against dummy");
+    assert!(dummy_hp_dropped, "expected dummy HP to drop");
+    assert!(hero_gained_rage, "expected Spartan Warlord to build Rage on hit");
+
+    // Ping/Pong round-trip
+    send_json(
+        &mut ws,
+        &ClientMessage::Ping {
+            client_time_ms: 123456,
+        },
+    )
+    .await;
+
+    let mut saw_pong = false;
+    for _ in 0..30 {
+        if let ServerMessage::Pong {
+            client_time_ms,
+            server_tick,
+        } = recv_json(&mut ws).await
+        {
+            assert_eq!(client_time_ms, 123456);
+            assert!(server_tick > 0);
+            saw_pong = true;
+            break;
+        }
+    }
+    assert!(saw_pong, "expected Pong response");
+}
+
+#[tokio::test]
+async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
+    let addr = spawn_test_server().await;
+    let url = format!("ws://{addr}/ws");
+    let room_id = LobbyId::new_v4();
+
+    // Client A joins over JSON
+    let (mut ws_a, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_a,
+        &ClientMessage::Hello {
+            display_name: "ClericA".into(),
+            class_id: ClassId::from("cleric"),
+            level: Some(1),
+            room_id: Some(room_id),
+            join_token: None,
+        },
+    )
+    .await;
+    assert!(matches!(recv_json(&mut ws_a).await, ServerMessage::Welcome { .. }));
+
+    // Client B joins the same room over MessagePack Binary!
+    let (mut ws_b, _) = connect_async(&url).await.unwrap();
+    send_msgpack(
+        &mut ws_b,
+        &ClientMessage::Hello {
+            display_name: "MageB".into(),
+            class_id: ClassId::from("magician"),
+            level: Some(1),
+            room_id: Some(room_id),
+            join_token: None,
+        },
+    )
+    .await;
+
+    let b_entity_id: EntityId = match recv_msgpack(&mut ws_b).await {
+        ServerMessage::Welcome {
+            your_entity_id,
+            entities,
+            ..
+        } => {
+            // Dummy + Client A + Client B = 3 entities
+            assert_eq!(entities.len(), 3);
+            your_entity_id
+        }
+        other => panic!("expected MessagePack Welcome, got {other:?}"),
+    };
+
+    // Client B also receives binary Snapshots
+    assert!(matches!(
+        recv_msgpack(&mut ws_b).await,
+        ServerMessage::Snapshot(_)
+    ));
+
+    // Client A observes EntitySpawned for Client B
+    let mut saw_spawn = false;
+    for _ in 0..30 {
+        if let ServerMessage::EntitySpawned { entity } = recv_json(&mut ws_a).await
+            && entity.id == b_entity_id
+            && entity.display_name == "MageB"
+        {
+            saw_spawn = true;
+            break;
+        }
+    }
+    assert!(saw_spawn, "Client A should receive EntitySpawned for Client B");
+
+    // Client B disconnects -> Client A observes EntityDespawned
+    let _ = ws_b.close(None).await;
+    drop(ws_b);
+
+    let mut saw_despawn = false;
+    for _ in 0..40 {
+        if let ServerMessage::EntityDespawned { entity_id } = recv_json(&mut ws_a).await
+            && entity_id == b_entity_id
+        {
+            saw_despawn = true;
+            break;
+        }
+    }
+    assert!(
+        saw_despawn,
+        "Client A should receive EntityDespawned when Client B leaves"
+    );
+}
+
+#[tokio::test]
+async fn rejects_unknown_class_and_exposes_health_and_rooms_http() {
+    let addr = spawn_test_server().await;
+    let url = format!("ws://{addr}/ws");
+
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Hacker".into(),
+            class_id: ClassId::from("nonexistent_class"),
+            level: Some(1),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+
+    match recv_json(&mut ws).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "unknown_class"),
+        other => panic!("expected unknown_class error, got {other:?}"),
+    }
+
+    // Check HTTP /health over raw TCP (zero extra test dependencies)
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"));
+    let body = response.split("\r\n\r\n").nth(1).unwrap();
+    let json: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(json["status"], "ok");
+    assert_eq!(json["classes_loaded"], 4);
+    assert_eq!(json["active_rooms"], 1);
+}
+
+#[tokio::test]
+async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
+    let secret = b"integration-test-shared-secret".to_vec();
+    let addr = spawn_test_server_with(ServerConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        tick_rate_hz: 60,
+        join_token_secret: secret.clone(),
+        require_join_token: true,
+        ..ServerConfig::default()
+    })
+    .await;
+    let url = format!("ws://{addr}/ws");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let lobby_id = LobbyId::new_v4();
+
+    // 1. Missing token is rejected when require_join_token is enabled.
+    let (mut ws_missing, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_missing,
+        &ClientMessage::Hello {
+            display_name: "Guest".into(),
+            class_id: ClassId::from("spartan_warlord"),
+            level: Some(1),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+    match recv_json(&mut ws_missing).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "missing_join_token"),
+        other => panic!("expected missing_join_token error, got {other:?}"),
+    }
+
+    // 2. Forged signature is rejected.
+    let forged = sign_join_token(
+        &JoinTokenClaims {
+            lobby_id,
+            account_id: AccountId::new_v4(),
+            character_id: CharacterId::new_v4(),
+            game_server_addr: url.clone(),
+            issued_at: now - 5,
+            expires_at: now + 300,
+        },
+        b"wrong-secret",
+    )
+    .unwrap();
+    let (mut ws_forged, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_forged,
+        &ClientMessage::Hello {
+            display_name: "Forger".into(),
+            class_id: ClassId::from("assassin"),
+            level: Some(1),
+            room_id: None,
+            join_token: Some(forged),
+        },
+    )
+    .await;
+    match recv_json(&mut ws_forged).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "invalid_join_token"),
+        other => panic!("expected invalid_join_token error, got {other:?}"),
+    }
+
+    // 3. Expired token is rejected with join_token_expired.
+    let expired = sign_join_token(
+        &JoinTokenClaims {
+            lobby_id,
+            account_id: AccountId::new_v4(),
+            character_id: CharacterId::new_v4(),
+            game_server_addr: url.clone(),
+            issued_at: now - 600,
+            expires_at: now - 10,
+        },
+        &secret,
+    )
+    .unwrap();
+    let (mut ws_expired, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_expired,
+        &ClientMessage::Hello {
+            display_name: "LatePlayer".into(),
+            class_id: ClassId::from("cleric"),
+            level: Some(1),
+            room_id: None,
+            join_token: Some(expired),
+        },
+    )
+    .await;
+    match recv_json(&mut ws_expired).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "join_token_expired"),
+        other => panic!("expected join_token_expired error, got {other:?}"),
+    }
+
+    // 4. Valid token with mismatched explicit room_id is rejected.
+    let valid_token = sign_join_token(
+        &JoinTokenClaims {
+            lobby_id,
+            account_id: AccountId::new_v4(),
+            character_id: CharacterId::new_v4(),
+            game_server_addr: url.clone(),
+            issued_at: now - 5,
+            expires_at: now + 300,
+        },
+        &secret,
+    )
+    .unwrap();
+    let (mut ws_mismatch, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_mismatch,
+        &ClientMessage::Hello {
+            display_name: "WrongRoom".into(),
+            class_id: ClassId::from("magician"),
+            level: Some(1),
+            room_id: Some(LobbyId::new_v4()),
+            join_token: Some(valid_token.clone()),
+        },
+    )
+    .await;
+    match recv_json(&mut ws_mismatch).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "room_mismatch"),
+        other => panic!("expected room_mismatch error, got {other:?}"),
+    }
+
+    // 5. Valid token routes player directly into the signed lobby room.
+    let (mut ws_ok, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_ok,
+        &ClientMessage::Hello {
+            display_name: "AuthorizedHero".into(),
+            class_id: ClassId::from("spartan_warlord"),
+            level: Some(10),
+            room_id: None,
+            join_token: Some(valid_token),
+        },
+    )
+    .await;
+    match recv_json(&mut ws_ok).await {
+        ServerMessage::Welcome {
+            room_id,
+            your_entity_id,
+            ..
+        } => {
+            assert_eq!(room_id, lobby_id);
+            assert!(your_entity_id.0 > 0);
+        }
+        other => panic!("expected Welcome in signed lobby room, got {other:?}"),
+    }
+}
