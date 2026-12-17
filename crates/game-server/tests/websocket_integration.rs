@@ -387,6 +387,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             issued_at: now - 5,
             expires_at: now + 300,
             loadout: None,
+            lobby_config: None,
         },
         b"wrong-secret",
     )
@@ -418,6 +419,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             issued_at: now - 600,
             expires_at: now - 10,
             loadout: None,
+            lobby_config: None,
         },
         &secret,
     )
@@ -454,12 +456,14 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 level: 1,
                 xp: 0,
                 allocated: PrimaryStats::default(),
+                unlocked_waypoints: Vec::new(),
                 gear_modifiers: vec![StatModifier {
                     stat: StatKind::MaxHp,
                     op: ModifierOp::Flat,
                     value: 500.0,
                 }],
             }),
+            lobby_config: None,
         },
         &secret,
     )
@@ -508,8 +512,10 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 level: 1,
                 xp: 0,
                 allocated: PrimaryStats::default(),
+                unlocked_waypoints: Vec::new(),
                 gear_modifiers: Vec::new(),
             }),
+            lobby_config: None,
         },
         &secret,
     )
@@ -619,4 +625,140 @@ async fn magician_casts_frost_nova_over_json_and_sees_cast_resolve_and_chill() {
     assert!(started && resolved, "cast should start and resolve on the dummy");
     assert!(chilled, "dummy snapshot should carry the Chilled status");
     assert!(on_cooldown, "hero snapshot should report the Q cooldown");
+}
+
+#[tokio::test]
+async fn lobby_rooms_enforce_the_signed_lobby_config() {
+    let secret = b"lobby-config-secret".to_vec();
+    let addr = spawn_test_server_with(ServerConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        tick_rate_hz: 60,
+        join_token_secret: secret.clone(),
+        require_join_token: true,
+        ..ServerConfig::default()
+    })
+    .await;
+    let url = format!("ws://{addr}/ws");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let lobby_id = LobbyId::new_v4();
+    let solo = rpg_core::world::LobbyConfig {
+        max_players: 1,
+        ..Default::default()
+    };
+    let token = |name: &str| {
+        sign_join_token(
+            &JoinTokenClaims {
+                lobby_id,
+                account_id: AccountId::new_v4(),
+                character_id: CharacterId::new_v4(),
+                game_server_addr: url.clone(),
+                issued_at: now - 5,
+                expires_at: now + 300,
+                loadout: Some(CharacterLoadout {
+                    display_name: name.into(),
+                    class_id: ClassId::from("cleric"),
+                    level: 1,
+                    xp: 0,
+                    allocated: PrimaryStats::default(),
+                    unlocked_waypoints: Vec::new(),
+                    gear_modifiers: Vec::new(),
+                }),
+                lobby_config: Some(solo.clone()),
+            },
+            &secret,
+        )
+        .unwrap()
+    };
+
+    let mut joined = Vec::new();
+    let mut sockets = Vec::new();
+    for name in ["Solo", "Crasher"] {
+        let (mut ws, _) = connect_async(&url).await.unwrap();
+        send_json(
+            &mut ws,
+            &ClientMessage::Hello {
+                display_name: name.into(),
+                class_id: ClassId::from("cleric"),
+                level: Some(1),
+                room_id: None,
+                join_token: Some(token(name)),
+            },
+        )
+        .await;
+        joined.push(recv_json(&mut ws).await);
+        sockets.push(ws);
+    }
+    assert!(matches!(joined[0], ServerMessage::Welcome { .. }), "{:?}", joined[0]);
+    match &joined[1] {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "room_full"),
+        other => panic!("a 1-player lobby must refuse a second hero, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn travelling_by_waypoint_resends_welcome_for_the_new_zone() {
+    let addr = spawn_test_server().await;
+    let (mut ws, _) = connect_async(format!("ws://{addr}/ws")).await.expect("ws connect");
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Wanderer".into(),
+            class_id: ClassId::from("assassin"),
+            level: Some(5),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+    let hero_id = match recv_json(&mut ws).await {
+        ServerMessage::Welcome { your_entity_id, zone_id, waypoint, .. } => {
+            assert_eq!(zone_id.as_str(), "ashen_road");
+            let stone = waypoint.expect("the Ashen Road has a waypoint stone");
+            let destinations: Vec<&str> = stone.destinations.iter().map(|d| d.zone_id.as_str()).collect();
+            assert_eq!(destinations, ["sanctuary_town", "sunken_temple"]);
+            your_entity_id
+        }
+        other => panic!("expected Welcome, got {other:?}"),
+    };
+
+    let travel = |zone: &str| ClientMessage::Intent {
+        intent: ClientIntent::TravelWaypoint { destination_zone: zone.into() },
+    };
+    send_json(&mut ws, &travel("titan_sanctum")).await;
+    let mut refused = false;
+    for _ in 0..40 {
+        if let ServerMessage::Error { code, .. } = recv_json(&mut ws).await {
+            assert_eq!(code, "waypoint_not_reachable");
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused, "undiscovered waypoints are refused");
+
+    send_json(&mut ws, &travel("sanctuary_town")).await;
+    let mut welcomed = false;
+    let mut announced = false;
+    for _ in 0..60 {
+        match recv_json(&mut ws).await {
+            ServerMessage::Welcome { your_entity_id, zone_id, entities, waypoint, .. } => {
+                assert_eq!(your_entity_id, hero_id);
+                assert_eq!(zone_id.as_str(), "sanctuary_town");
+                assert!(!entities.iter().any(|e| matches!(e.kind, EntityKind::Enemy { .. })));
+                assert!(waypoint.is_some());
+                welcomed = true;
+            }
+            ServerMessage::Snapshot(snap)
+                if welcomed
+                    && snap.events.iter().any(|e| matches!(e, CombatEvent::ZoneTravelled { .. })) =>
+            {
+                announced = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(welcomed && announced, "the party reloads the town and hears about the trip");
 }

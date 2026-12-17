@@ -226,7 +226,8 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     };
 
     // 2. Join room actor
-    let room = match rooms.get_or_create_room(requested_room).await {
+    let lobby_config = verified_claims.as_ref().and_then(|c| c.lobby_config.clone());
+    let room = match rooms.get_or_create_room(requested_room, lobby_config).await {
         Ok(r) => r,
         Err(err) => {
             let _ = send_direct(
@@ -252,6 +253,7 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                 class_id: loadout.class_id.clone(),
                 level: loadout.level,
                 xp: Some(loadout.xp),
+                waypoints: loadout.unlocked_waypoints.clone(),
                 character_id: Some(claims.character_id),
                 allocated: loadout.allocated,
                 gear_modifiers: loadout.gear_modifiers.clone(),
@@ -283,14 +285,7 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     let entity_id = ack.entity_id;
 
     // 3. Send Welcome as the guaranteed first server message.
-    let welcome = ServerMessage::Welcome {
-        your_entity_id: ack.entity_id,
-        tick_rate_hz: ack.tick_rate_hz,
-        zone_id: ack.zone_id,
-        room_id: ack.room_id,
-        entities: ack.entities,
-    };
-    if send_direct(&mut ws_tx, &welcome, wire_format).await.is_err() {
+    if send_direct(&mut ws_tx, &ack.welcome, wire_format).await.is_err() {
         room.leave(entity_id).await;
         return;
     }

@@ -18,7 +18,7 @@ use hyper_util::rt::TokioExecutor;
 use rpg_core::ids::{CharacterId, LobbyId};
 use rpg_core::protocol::{
     CheckpointReason, GoldAward, LOOT_CHECKPOINT_MAX_DROPS, LOOT_CHECKPOINT_SIGNATURE_HEADER,
-    LootCheckpoint, LootDrop, XpAward, sign_loot_checkpoint,
+    LootCheckpoint, LootDrop, WaypointUnlock, XpAward, sign_loot_checkpoint,
 };
 use rpg_core::progression::XP_MAX_PER_AWARD;
 use tokio::sync::mpsc;
@@ -96,7 +96,17 @@ pub fn build_checkpoints(
     let mut drops = Vec::new();
     let mut gold: BTreeMap<CharacterId, u64> = BTreeMap::new();
     let mut xp: BTreeMap<CharacterId, u64> = BTreeMap::new();
+    let mut waypoints: Vec<WaypointUnlock> = Vec::new();
     for earned in loot {
+        if let Some(zone_id) = earned.waypoint {
+            let unlock = WaypointUnlock {
+                character_id: earned.character_id,
+                zone_id,
+            };
+            if !waypoints.contains(&unlock) {
+                waypoints.push(unlock);
+            }
+        }
         if earned.gold > 0 {
             *gold.entry(earned.character_id).or_default() += earned.gold;
         }
@@ -108,7 +118,7 @@ pub fn build_checkpoints(
                 recipient: earned.character_id,
                 item_template_id: item.item_template_id,
                 quantity: item.quantity,
-                source_monster_id: Some(earned.source_monster_id.clone()),
+                source_monster_id: earned.source_monster_id.clone(),
                 participants: earned.participants.clone(),
             });
         }
@@ -130,11 +140,11 @@ pub fn build_checkpoints(
 
     let mut checkpoints = Vec::new();
     let mut chunks = drops.chunks(LOOT_CHECKPOINT_MAX_DROPS).peekable();
-    let mut totals = Some((gold, xp));
+    let mut totals = Some((gold, xp, waypoints));
     loop {
         let chunk = chunks.next().map(<[LootDrop]>::to_vec).unwrap_or_default();
-        let (gold_awards, xp_awards) = totals.take().unwrap_or_default();
-        if chunk.is_empty() && gold_awards.is_empty() && xp_awards.is_empty() {
+        let (gold_awards, xp_awards, unlocks) = totals.take().unwrap_or_default();
+        if chunk.is_empty() && gold_awards.is_empty() && xp_awards.is_empty() && unlocks.is_empty() {
             break;
         }
         checkpoints.push(LootCheckpoint {
@@ -145,6 +155,7 @@ pub fn build_checkpoints(
             drops: chunk,
             gold: gold_awards,
             xp: xp_awards,
+            waypoints: unlocks,
         });
         if chunks.peek().is_none() {
             break;
@@ -180,9 +191,12 @@ impl Flusher {
                         break;
                     };
                     let boss_kill = batch.loot.iter().any(|l| l.boss_kill);
+                    let waypoint = batch.loot.iter().any(|l| l.waypoint.is_some());
                     self.pending.entry(batch.room_id).or_default().extend(batch.loot);
                     if boss_kill {
                         self.flush_room(batch.room_id, CheckpointReason::BossKill).await;
+                    } else if waypoint {
+                        self.flush_room(batch.room_id, CheckpointReason::Waypoint).await;
                     }
                 }
                 _ = ticker.tick() => {
@@ -305,7 +319,7 @@ mod tests {
     fn earned(character: CharacterId, items: usize, gold: u64) -> PersonalLoot {
         PersonalLoot {
             character_id: character,
-            source_monster_id: MonsterId::from("grovekin"),
+            source_monster_id: Some(MonsterId::from("grovekin")),
             items: (0..items)
                 .map(|_| LootItem {
                     item_template_id: ItemTemplateId::from("mat_living_bark"),
@@ -318,6 +332,7 @@ mod tests {
             xp: gold * 10,
             participants: vec![character],
             boss_kill: false,
+            waypoint: None,
         }
     }
 

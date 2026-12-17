@@ -2,10 +2,10 @@ use app::config::rpg::Rpg;
 use app::models::{Account, BindState, Character, Item, Lobby, LobbyMember, LobbyStatus};
 use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
-use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId};
+use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId, ZoneId};
 use rpg_core::protocol::{
-    CheckpointReason, GoldAward, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, XpAward,
-    sign_loot_checkpoint,
+    CheckpointReason, GoldAward, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, WaypointUnlock,
+    XpAward, sign_loot_checkpoint,
 };
 use rpg_core::progression::total_xp_for_level;
 
@@ -60,7 +60,36 @@ fn boss_kill(raid: &Raid) -> LootCheckpoint {
             character_id: CharacterId(raid.tank.id),
             amount: total_xp_for_level(3) + 10,
         }],
+        waypoints: Vec::new(),
     }
+}
+
+fn waypoint(raid: &Raid, zones: &[&str]) -> LootCheckpoint {
+    LootCheckpoint {
+        checkpoint_id: laravel::str::uuid7(),
+        lobby_id: LobbyId(raid.lobby.id),
+        reason: CheckpointReason::Waypoint,
+        issued_at: laravel::now().timestamp().as_second(),
+        drops: Vec::new(),
+        gold: Vec::new(),
+        xp: Vec::new(),
+        waypoints: zones
+            .iter()
+            .map(|zone| WaypointUnlock {
+                character_id: CharacterId(raid.tank.id),
+                zone_id: ZoneId::from(*zone),
+            })
+            .collect(),
+    }
+}
+
+async fn post(app: &Application, checkpoint: &LootCheckpoint) -> laravel::testing::TestResponse {
+    let (body, signature) = signed(checkpoint);
+    app.post("/api/game-server/checkpoints")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &signature)
+        .body(body)
+        .await
 }
 
 fn signed(checkpoint: &LootCheckpoint) -> (String, String) {
@@ -206,6 +235,28 @@ async fn final_checkpoints_are_accepted_shortly_after_the_lobby_closes(app: Appl
         .await
         .assert_status(409);
     app.assert_database_count("loot_checkpoints", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn waypoint_checkpoints_unlock_zones_once(app: Application) -> laravel::Result<()> {
+    let raid = raid().await?;
+
+    post(&app, &waypoint(&raid, &["sunken_temple", "sanctuary_town"]))
+        .await
+        .assert_ok()
+        .assert_json_path("waypoints_unlocked", 1);
+    post(&app, &waypoint(&raid, &["sunken_temple"]))
+        .await
+        .assert_ok()
+        .assert_json_path("waypoints_unlocked", 0);
+
+    let tank = Character::find_or_fail(raid.tank.id).await?;
+    assert_eq!(tank.unlocked_waypoints.0, vec!["sanctuary_town", "sunken_temple"]);
+
+    post(&app, &waypoint(&raid, &["nowhere"])).await.assert_unprocessable();
+    assert_eq!(Character::find_or_fail(raid.tank.id).await?.unlocked_waypoints.0.len(), 2);
 
     Ok(())
 }

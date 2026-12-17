@@ -9,8 +9,12 @@ extends Node3D
 ##   `Pong`, `Error`) to interpolated `WorldEntity` visuals, VFX, and HUD.
 
 const ENTITY_SCENE: PackedScene = preload("res://scenes/entities/world_entity.tscn")
-## Short player-facing text for `rpg_core::casting::CastError` codes.
+## Short player-facing text for `rpg_core::casting::CastError` and `rpg_core::world::TravelError` codes.
 const CAST_ERROR_TEXT := {
+	"too_far_from_waypoint": "Stand at the waypoint stone",
+	"in_combat": "Can't travel during a fight",
+	"waypoint_not_reachable": "Waypoint not discovered yet",
+	"already_there": "You are already here",
 	"on_cooldown": "Not ready yet",
 	"not_enough_resource": "Not enough resource",
 	"no_valid_target": "No valid target",
@@ -44,6 +48,11 @@ var _cast_vfx: Dictionary = {} # caster id -> AbilityVfx wind-up shown during a 
 var control_plane: ControlPlaneApi = null
 var online_panel: OnlinePanel = null
 var character_window: CharacterWindow = null
+var travel_menu: TravelMenu = null
+## `Welcome.waypoint` of the current zone (`{}` = no stone) and its dais.
+var _waypoint: Dictionary = {}
+var _waypoint_stone: WaypointStone = null
+var _walking_to_waypoint: bool = false
 ## Join token payload of the online match we are in (empty while in sandbox / mock).
 var _online_join: Dictionary = {}
 var _online_character: Dictionary = {}
@@ -96,14 +105,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_L:
 			_toggle_online_panel()
 			get_viewport().set_input_as_handled()
+		KEY_T:
+			use_waypoint()
+			get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
-			if character_window.visible or online_panel.visible:
+			if character_window.visible or online_panel.visible or travel_menu.visible:
 				character_window.visible = false
 				online_panel.visible = false
+				travel_menu.visible = false
 				get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
+	_update_waypoint_proximity()
 	_telemetry_timer += delta
 	if _telemetry_timer >= 0.2:
 		_telemetry_timer = 0.0
@@ -170,6 +184,12 @@ func _setup_online() -> void:
 	character_window.visible = false
 	character_window.setup(control_plane)
 	hud.add_child(character_window)
+
+	travel_menu = TravelMenu.new()
+	travel_menu.name = "TravelMenu"
+	travel_menu.visible = false
+	hud.add_child(travel_menu)
+	travel_menu.travel_requested.connect(_on_travel_requested)
 
 	online_panel.character_changed.connect(func(c: Dictionary) -> void:
 		_online_character = c
@@ -328,6 +348,8 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 	if local_ent != null:
 		iso_camera.set_follow_target(local_ent)
 		hud.update_player_vitals(local_ent)
+
+	_set_waypoint(welcome.get("waypoint", {}))
 
 	var hz := int(welcome.get("tick_rate_hz", 30))
 	hud.push_combat_log("[color=#9ec5fe]Joined %s as entity #%d (%d Hz)[/color]" % [zone_id, _local_entity_id, hz])
@@ -569,6 +591,20 @@ func _handle_combat_event(ev: Dictionary) -> void:
 		"level_up":
 			_on_level_up(ev)
 
+		"zone_travelled":
+			var zone_name := str(ev.get("display_name", ev.get("zone_id", "")))
+			hud.show_announcement(zone_name, "The party arrives by waypoint", Color(0.5, 0.86, 1.0))
+			hud.push_combat_log("[color=#7fd4ff]The party travelled to %s[/color]" % zone_name)
+
+		"waypoint_discovered":
+			if int(ev.get("entity", 0)) != _local_entity_id:
+				return
+			var zone_name := str(ev.get("display_name", ev.get("zone_id", "")))
+			var saved := bool(ev.get("saved", false))
+			var footnote := "Saved to your hero: travel here from any waypoint" if saved else "Sandbox hero: discoveries are not saved"
+			hud.show_loot_toast("Waypoint discovered", [[zone_name, Color(0.5, 0.86, 1.0)]], footnote)
+			hud.push_combat_log("[color=#7fd4ff]Waypoint discovered: %s[/color]" % zone_name)
+
 
 ## The server owns the level curve: the bar just mirrors the `XpProgress` it sends.
 func _on_xp_gained(ev: Dictionary) -> void:
@@ -651,12 +687,92 @@ static func loot_lines(ev: Dictionary) -> Array:
 
 
 # ---------------------------------------------------------------------------
+# Waypoints (the server validates distance, discoveries and combat)
+# ---------------------------------------------------------------------------
+
+func _set_waypoint(waypoint: Variant) -> void:
+	_waypoint = waypoint if typeof(waypoint) == TYPE_DICTIONARY else {}
+	_walking_to_waypoint = false
+	if travel_menu != null:
+		travel_menu.visible = false
+	if is_instance_valid(_waypoint_stone):
+		_waypoint_stone.queue_free()
+	_waypoint_stone = null
+	if _waypoint.is_empty():
+		return
+	_waypoint_stone = WaypointStone.new()
+	_waypoint_stone.name = "WaypointStone"
+	vfx_root.add_child(_waypoint_stone)
+	_waypoint_stone.position = _waypoint.get("pos", Vector3.ZERO)
+
+
+func _hero_at_waypoint() -> bool:
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	if hero == null or _waypoint.is_empty():
+		return false
+	var stone: Vector3 = _waypoint.get("pos", Vector3.ZERO)
+	var flat := Vector3(hero.global_position.x, 0.0, hero.global_position.z)
+	# A small margin so interpolation lag never opens a menu the server would refuse.
+	return flat.distance_to(stone) <= float(_waypoint.get("use_radius", 4.5)) - 0.25
+
+
+## T: opens the travel menu at the stone, or walks the hero there first.
+func use_waypoint() -> void:
+	if _waypoint.is_empty():
+		hud.push_combat_log("[color=#a0a0b0]There is no waypoint in this zone.[/color]")
+		return
+	if travel_menu.visible:
+		travel_menu.visible = false
+		return
+	if _hero_at_waypoint():
+		_open_travel_menu()
+		return
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	if hero == null or _active_transport == null or not _active_transport.is_transport_connected():
+		return
+	var stone: Vector3 = _waypoint.get("pos", Vector3.ZERO)
+	var from_stone := Vector3(hero.global_position.x - stone.x, 0.0, hero.global_position.z - stone.z)
+	var stand := stone + (from_stone.normalized() * 2.0 if from_stone.length() > 0.1 else Vector3(0.0, 0.0, 2.0))
+	_active_transport.send_intent(Protocol.intent_move_to(stand))
+	_spawn_click_indicator(stand, Color(0.4, 0.85, 1.0, 0.9))
+	_walking_to_waypoint = true
+
+
+func _open_travel_menu() -> void:
+	_walking_to_waypoint = false
+	character_window.visible = false
+	online_panel.visible = false
+	var desc: Dictionary = _descriptors.get(_local_entity_id, {})
+	var level := int(desc.get("xp", {}).get("level", desc.get("level", 1)))
+	travel_menu.open(_waypoint.get("destinations", []), level)
+
+
+func _update_waypoint_proximity() -> void:
+	if _waypoint_stone == null:
+		return
+	var near := _hero_at_waypoint()
+	_waypoint_stone.set_in_range(near)
+	if _walking_to_waypoint and near:
+		_open_travel_menu()
+	elif travel_menu.visible and not near:
+		travel_menu.visible = false
+
+
+func _on_travel_requested(zone_id: String) -> void:
+	if _active_transport == null or not _active_transport.is_transport_connected():
+		return
+	_active_transport.send_intent(Protocol.intent_travel_waypoint(zone_id))
+	hud.push_combat_log("[color=#7fd4ff]Travelling...[/color]")
+
+
+# ---------------------------------------------------------------------------
 # Input -> ClientIntent emission (strictly thin Layer 3)
 # ---------------------------------------------------------------------------
 
 func _on_move_to_requested(world_pos: Vector3) -> void:
 	if _active_transport == null or not _active_transport.is_transport_connected():
 		return
+	_walking_to_waypoint = false
 	_active_transport.send_intent(Protocol.intent_move_to(world_pos))
 	_spawn_click_indicator(world_pos, Color(0.28, 0.90, 0.85, 0.92))
 
@@ -764,6 +880,7 @@ func _clear_world_entities() -> void:
 	_last_tick = 0
 	_last_rtt_ms = -1
 	_snapshot_times.clear()
+	_set_waypoint({})
 	hud.update_player_vitals(null)
 	hud.update_target_vitals(null)
 

@@ -4,6 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::abilities::AbilityDef;
 use crate::ids::{AbilityId, CharacterId, ItemInstanceId, ItemTemplateId, SetId};
 use crate::stats::{PrimaryStats, StatModifier};
 
@@ -294,10 +295,13 @@ pub struct EquipmentBonuses {
     pub granted_passives: Vec<AbilityId>,
 }
 
-/// Sums item modifiers plus every set tier unlocked by the equipped templates.
+/// Sums item modifiers plus every set tier unlocked by the equipped templates. A tier's
+/// `granted_passive` contributes its ability's `passive_modifiers` to `modifiers`, so the passive
+/// reaches combat through the same gear loadout.
 pub fn equipment_bonuses<'a>(
     equipped: impl IntoIterator<Item = &'a ItemTemplate>,
     sets: &HashMap<SetId, SetDef>,
+    abilities: &HashMap<AbilityId, AbilityDef>,
 ) -> EquipmentBonuses {
     let mut bonuses = EquipmentBonuses::default();
     let mut set_counts: BTreeMap<&SetId, u8> = BTreeMap::new();
@@ -321,9 +325,14 @@ pub fn equipment_bonuses<'a>(
                 bonuses
                     .modifiers
                     .extend(tier.stat_modifiers.iter().copied());
-                bonuses
-                    .granted_passives
-                    .extend(tier.granted_passive.iter().cloned());
+                if let Some(passive) = &tier.granted_passive {
+                    if let Some(ability) = abilities.get(passive) {
+                        bonuses
+                            .modifiers
+                            .extend(ability.passive_modifiers.iter().copied());
+                    }
+                    bonuses.granted_passives.push(passive.clone());
+                }
             } else {
                 next_tier =
                     Some(next_tier.map_or(tier.pieces_required, |n| n.min(tier.pieces_required)));

@@ -9,7 +9,7 @@ use rpg_core::items::{
     BACKPACK_SLOTS, BANK_SLOTS, ContainerKind, EquipSlot, EquipmentBonuses, InitialBinding, ItemTemplate,
     equipment_bonuses,
 };
-use rpg_core::ids::ClassId;
+use rpg_core::ids::{ClassId, ZoneId};
 use rpg_core::progression::XpProgress;
 use rpg_core::protocol::CharacterLoadout;
 use rpg_core::registry::GameRegistry;
@@ -92,6 +92,7 @@ pub async fn load(character: &Character, registry: &GameRegistry) -> laravel::Re
             .iter()
             .filter_map(|item| registry.items.get(&item.template_key())),
         &registry.sets,
+        &registry.abilities,
     );
 
     let equipment = EquipSlot::ALL
@@ -145,6 +146,7 @@ pub async fn loadout(
             .iter()
             .filter_map(|item| registry.items.get(&item.template_key())),
         &registry.sets,
+        &registry.abilities,
     );
 
     Ok(CharacterLoadout {
@@ -154,6 +156,7 @@ pub async fn loadout(
         xp: character.xp.max(0) as u64,
         allocated: character.allocated_stats(),
         gear_modifiers: bonuses.modifiers,
+        unlocked_waypoints: character.unlocked_waypoints.0.iter().map(ZoneId::new).collect(),
     })
 }
 

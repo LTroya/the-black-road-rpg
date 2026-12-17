@@ -33,6 +33,7 @@ func _process(_delta: float) -> bool:
 	if not live_url.is_empty():
 		_test_live_game_server_roundtrip(live_url, GameTransport.WireFormat.JSON)
 		_test_live_game_server_roundtrip(live_url, GameTransport.WireFormat.MSGPACK)
+		_test_live_waypoint_travel(live_url)
 
 	print("=== Summary: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -157,6 +158,16 @@ func _test_protocol_server_messages() -> void:
 	_assert(w_parsed.data["entities"].size() == 2, "Normalizes EntityDescriptor list")
 	_assert(str(w_parsed.data["entities"][0]["kind"]) == "training_dummy", "Extracts EntityKind::TrainingDummy")
 	_assert(str(w_parsed.data["entities"][1]["class_id"]) == "spartan_warlord", "Extracts EntityKind::Player metadata")
+	_assert(w_parsed.data["waypoint"].is_empty(), "A Welcome without a waypoint stone normalizes to {}")
+	raw_welcome["waypoint"] = {
+		"pos": {"x": -8.5, "z": -1.0},
+		"use_radius": 4.5,
+		"destinations": [{"zone_id": "ashen_road", "display_name": "The Ashen Road", "route": "road", "recommended_level_min": 1, "recommended_level_max": 25}],
+	}
+	var wp: Dictionary = Protocol.parse_server_payload(raw_welcome).data["waypoint"]
+	_assert(wp["pos"] == Vector3(-8.5, 0.0, -1.0) and is_equal_approx(wp["use_radius"], 4.5), "Parses Welcome.waypoint position and use radius")
+	_assert(wp["destinations"].size() == 1 and wp["destinations"][0]["zone_id"] == "ashen_road" and wp["destinations"][0]["route"] == "road", "Parses waypoint destinations")
+	_assert(Protocol.intent_travel_waypoint("ashen_road") == {"type": "travel_waypoint", "destination_zone": "ashen_road"}, "Builds ClientIntent::TravelWaypoint")
 
 	var raw_snap := {
 		"msg": "snapshot",
@@ -473,6 +484,24 @@ func _test_main_scene_instantiation() -> void:
 	var xp := Protocol.normalize_xp({"level": 100, "total_xp": 5.0, "into_level": 0, "to_next": 0})
 	hud.set_xp_progress(xp)
 	_assert(hud.get_xp_text() == "Level 100  ·  MAX", "The XP bar shows MAX at the level cap")
+
+	var stone := main.vfx_root.get_node_or_null("WaypointStone") as WaypointStone
+	_assert(stone != null and stone.position == MockServerTransport.MOCK_WAYPOINT_POS, "The Welcome's waypoint stone is placed at the server position")
+	main.use_waypoint()
+	_assert(main._walking_to_waypoint and not main.travel_menu.visible, "T away from the stone walks the hero to it first")
+	main._open_travel_menu()
+	_assert(main.travel_menu.visible and main.travel_menu.get_destination_ids() == ["ashen_road"], "The travel menu lists the server's destinations")
+	main._handle_combat_event({"type": "zone_travelled", "traveller": main._local_entity_id, "zone_id": "ashen_road", "display_name": "The Ashen Road"})
+	_assert(hud.get_announcement_text().begins_with("The Ashen Road"), "zone_travelled announces the new zone")
+	var toasts := hud.get_toast_count()
+	main._handle_combat_event({"type": "waypoint_discovered", "entity": main._local_entity_id + 999, "zone_id": "ashen_road", "display_name": "The Ashen Road", "saved": false})
+	main._handle_combat_event({"type": "waypoint_discovered", "entity": main._local_entity_id, "zone_id": "ashen_road", "display_name": "The Ashen Road", "saved": true})
+	_assert(hud.get_toast_count() == toasts + 1, "Only the local hero's waypoint discovery shows a toast")
+	main._set_waypoint({})
+	_assert(main._waypoint_stone == null and not main.travel_menu.visible, "Zones without a waypoint remove the stone and close the menu")
+	for zone in ["sunken_temple", "titan_sanctum"]:
+		main.zone_manager.ensure_zone_loaded(zone)
+		_assert(main.zone_manager.current_zone_id == zone and ResourceLoader.exists("res://scenes/zones/%s.tscn" % zone), "%s has its own zone scene" % zone)
 	instance.free()
 
 
@@ -648,5 +677,58 @@ func _test_live_game_server_roundtrip(url: String, fmt: GameTransport.WireFormat
 				ranks[str(ent.get("rank", ""))] = true
 		_assert(ranks.has("normal") and ranks.has("elite") and ranks.has("boss"), "Live %s WS Ashen Road sends normal, elite and boss monsters with client rigs" % label)
 
+	ws.disconnect_transport()
+	ws.free()
+
+
+## Walks to the Ashen Road stone, travels to town, then walks to the town stone and travels back
+## (so the shared sandbox room ends where it started).
+func _test_live_waypoint_travel(url: String) -> void:
+	var ws := WebSocketTransport.new()
+	root.add_child(ws)
+	var state := {"welcomes": [], "travelled": [], "error": "", "me": 0}
+	ws.welcome_received.connect(func(w: Dictionary) -> void:
+		state["welcomes"].append(w)
+		state["me"] = int(w.get("your_entity_id", 0))
+		var stone: Dictionary = w.get("waypoint", {})
+		if not stone.is_empty():
+			ws.send_intent(Protocol.intent_move_to(stone["pos"]))
+	)
+	ws.snapshot_received.connect(func(s: Dictionary) -> void:
+		for ev in s.get("events", []):
+			if str(ev.get("type", "")) == "zone_travelled":
+				state["travelled"].append(str(ev.get("zone_id", "")))
+	)
+	ws.server_error_received.connect(func(code: String, msg: String) -> void:
+		state["error"] = "%s: %s" % [code, msg]
+	)
+	ws.connect_to_endpoint(url, GameTransport.WireFormat.JSON, {"display_name": "GodotTraveller", "class_id": "assassin", "level": 5})
+
+	var plan := ["sanctuary_town", "ashen_road"]
+	var welcome_at := -1
+	var start_ms := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start_ms < 14000 and str(state["error"]).is_empty():
+		ws._process(0.016)
+		var seen: int = state["welcomes"].size()
+		if seen > plan.size():
+			break
+		if seen > 0 and welcome_at != seen:
+			welcome_at = seen
+			start_ms = Time.get_ticks_msec() if seen > 1 else start_ms
+			var walk_ms := Time.get_ticks_msec()
+			# Give the hero time to walk to the stone, then ask the server to travel.
+			while Time.get_ticks_msec() - walk_ms < 2600:
+				ws._process(0.016)
+				OS.delay_msec(16)
+			ws.send_intent(Protocol.intent_travel_waypoint(plan[seen - 1]))
+		OS.delay_msec(16)
+
+	var zones: Array = []
+	for w in state["welcomes"]:
+		zones.append(str(w.get("zone_id", "")))
+	_assert(str(state["error"]).is_empty(), "Live waypoint travel had no errors (%s)" % str(state["error"]))
+	_assert(zones == ["ashen_road", "sanctuary_town", "ashen_road"], "Live waypoint travel re-sends Welcome per zone (got %s)" % str(zones))
+	_assert(not state["welcomes"].is_empty() and not state["welcomes"][0].get("waypoint", {}).is_empty(), "Live Welcome carries the waypoint stone")
+	_assert(state["travelled"].has("sanctuary_town"), "Live snapshots announce zone_travelled")
 	ws.disconnect_transport()
 	ws.free()

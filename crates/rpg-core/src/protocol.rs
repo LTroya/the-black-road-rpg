@@ -14,6 +14,7 @@ use crate::items::ItemRarity;
 use crate::monsters::MonsterRank;
 use crate::progression::{XpProgress, XP_MAX_PER_AWARD};
 use crate::stats::{PrimaryStats, StatModifier};
+use crate::world::{LobbyConfig, TravelOption};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -30,6 +31,9 @@ pub struct JoinTokenClaims {
     /// token so the client cannot inflate its own stats.
     #[serde(default)]
     pub loadout: Option<CharacterLoadout>,
+    /// Host-chosen lobby rules (player cap, classic raid mode, scaling) the room must enforce.
+    #[serde(default)]
+    pub lobby_config: Option<LobbyConfig>,
 }
 
 /// Durable character build snapshotted by Layer 1 at join time.
@@ -46,6 +50,9 @@ pub struct CharacterLoadout {
     /// Item + active set-tier modifiers from the Paper-Doll (`items::equipment_bonuses`).
     #[serde(default)]
     pub gear_modifiers: Vec<StatModifier>,
+    /// Waypoints this hero has discovered (`characters.unlocked_waypoints`).
+    #[serde(default)]
+    pub unlocked_waypoints: Vec<ZoneId>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -155,6 +162,13 @@ pub struct GoldAward {
     pub amount: u64,
 }
 
+/// A waypoint a character discovered by reaching its zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaypointUnlock {
+    pub character_id: CharacterId,
+    pub zone_id: ZoneId,
+}
+
 /// Experience earned by one character since the previous checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XpAward {
@@ -175,6 +189,8 @@ pub struct LootCheckpoint {
     pub gold: Vec<GoldAward>,
     #[serde(default)]
     pub xp: Vec<XpAward>,
+    #[serde(default)]
+    pub waypoints: Vec<WaypointUnlock>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -201,12 +217,13 @@ pub enum LootCheckpointError {
 
 impl LootCheckpoint {
     pub fn validate(&self) -> Result<(), LootCheckpointError> {
-        if self.drops.is_empty() && self.gold.is_empty() && self.xp.is_empty() {
+        if self.drops.is_empty() && self.gold.is_empty() && self.xp.is_empty() && self.waypoints.is_empty() {
             return Err(LootCheckpointError::Empty);
         }
         if self.drops.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.gold.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.xp.len() > LOOT_CHECKPOINT_MAX_DROPS
+            || self.waypoints.len() > LOOT_CHECKPOINT_MAX_DROPS
         {
             return Err(LootCheckpointError::TooManyDrops);
         }
@@ -243,6 +260,7 @@ impl LootCheckpoint {
             .flat_map(|d| std::iter::once(d.recipient).chain(d.participants.iter().copied()))
             .chain(self.gold.iter().map(|g| g.character_id))
             .chain(self.xp.iter().map(|x| x.character_id))
+            .chain(self.waypoints.iter().map(|w| w.character_id))
             .collect();
         ids.sort();
         ids.dedup();
@@ -607,6 +625,19 @@ pub enum CombatEvent {
         progress: XpProgress,
         saved: bool,
     },
+    /// The party travelled: every client also receives a fresh `Welcome` for the new zone.
+    ZoneTravelled {
+        traveller: EntityId,
+        zone_id: ZoneId,
+        display_name: String,
+    },
+    /// A hero discovered this zone's waypoint (`saved` when it is persisted to Layer 1).
+    WaypointDiscovered {
+        entity: EntityId,
+        zone_id: ZoneId,
+        display_name: String,
+        saved: bool,
+    },
     /// A player reached a new level mid-fight: stats re-derived, HP and resource refilled.
     LevelUp {
         entity: EntityId,
@@ -616,6 +647,15 @@ pub enum CombatEvent {
         /// Unspent stat points after this level-up (spent from the Hero window between runs).
         stat_points: u32,
     },
+}
+
+/// A zone's waypoint stone as one hero sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WaypointView {
+    pub pos: Vec2,
+    /// `rpg_core::world::WAYPOINT_USE_RADIUS`, so clients know when the hero can travel.
+    pub use_radius: f32,
+    pub destinations: Vec<TravelOption>,
 }
 
 /// Compact 20–30 Hz state snapshot broadcast by Layer 2 to all clients in a zone.
@@ -659,6 +699,9 @@ pub enum ServerMessage {
         zone_id: ZoneId,
         room_id: LobbyId,
         entities: Vec<EntityDescriptor>,
+        /// The zone's waypoint stone and where this hero can travel from it (`None` = no stone).
+        #[serde(default)]
+        waypoint: Option<WaypointView>,
     },
     EntitySpawned {
         entity: EntityDescriptor,

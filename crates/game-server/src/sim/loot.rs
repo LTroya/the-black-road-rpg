@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use rpg_core::ids::{CharacterId, EntityId, ItemTemplateId, MonsterId};
+use rpg_core::ids::{CharacterId, EntityId, ItemTemplateId, MonsterId, ZoneId};
 use rpg_core::monsters::MonsterRank;
 use rpg_core::progression::kill_xp;
 use rpg_core::protocol::{CombatEvent, LootItem};
@@ -13,13 +13,30 @@ use super::RoomSim;
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersonalLoot {
     pub character_id: CharacterId,
-    pub source_monster_id: MonsterId,
+    pub source_monster_id: Option<MonsterId>,
     pub items: Vec<LootItem>,
     pub gold: u64,
     pub xp: u64,
     /// Persisted characters present for the kill (seeds party trade windows).
     pub participants: Vec<CharacterId>,
     pub boss_kill: bool,
+    /// A waypoint this character discovered (saved right away).
+    pub waypoint: Option<ZoneId>,
+}
+
+impl PersonalLoot {
+    pub fn waypoint(character_id: CharacterId, zone_id: ZoneId) -> Self {
+        Self {
+            character_id,
+            source_monster_id: None,
+            items: Vec::new(),
+            gold: 0,
+            xp: 0,
+            participants: Vec::new(),
+            boss_kill: false,
+            waypoint: Some(zone_id),
+        }
+    }
 }
 
 impl RoomSim {
@@ -74,12 +91,13 @@ impl RoomSim {
             {
                 self.pending_loot.push(PersonalLoot {
                     character_id,
-                    source_monster_id: monster_id.clone(),
+                    source_monster_id: Some(monster_id.clone()),
                     items,
                     gold,
                     xp,
                     participants: party.clone(),
                     boss_kill,
+                    waypoint: None,
                 });
             }
         }
@@ -219,6 +237,7 @@ mod tests {
             })
             .unwrap()
             .id;
+        sim.take_loot(); // the entrance waypoint discovery
         let guest = sim
             .spawn_player("Guest".into(), &ClassId::from("assassin"), 1)
             .unwrap()
@@ -292,6 +311,7 @@ mod tests {
             })
             .unwrap()
             .id;
+        sim.take_loot(); // the entrance waypoint discovery
         let boss = sim
             .entities
             .values()
@@ -358,6 +378,7 @@ mod tests {
             })
             .unwrap()
             .id;
+        sim.take_loot(); // the entrance waypoint discovery
         let target = grovekin(&sim);
         let boss = sim
             .entities

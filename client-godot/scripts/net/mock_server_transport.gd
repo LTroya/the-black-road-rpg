@@ -10,6 +10,8 @@ const TICK_RATE_HZ := 30.0
 const TICK_DT := 1.0 / TICK_RATE_HZ
 const ARENA_HALF_EXTENT := 18.0
 const HERO_ID := 2
+## Matches `sanctuary_town.waypoint_pos` in `data/zones.toml`.
+const MOCK_WAYPOINT_POS := Vector3(-8.5, 0.0, -1.0)
 const DUMMY_STANDARD_ID := 1
 const DUMMY_ARMORED_ID := 3
 
@@ -121,6 +123,11 @@ func connect_to_endpoint(
 		"zone_id": "sanctuary_town",
 		"room_id": "00000000-0000-0000-0000-000000000001",
 		"entities": descriptors,
+		"waypoint": {
+			"pos": MOCK_WAYPOINT_POS,
+			"use_radius": 4.5,
+			"destinations": [{"zone_id": "ashen_road", "display_name": "The Ashen Road", "route": "road", "recommended_level_min": 1, "recommended_level_max": 25}],
+		},
 	})
 	_emit_snapshot()
 
@@ -170,6 +177,9 @@ func send_intent(intent: Dictionary) -> bool:
 			_hero_has_move_target = false
 			_hero_attack_target_id = 0
 			return true
+		"travel_waypoint":
+			server_error_received.emit("sandbox_only", "The offline sandbox has a single zone: connect to a game server to travel.")
+			return false
 		"cast_ability":
 			_handle_mock_ability(
 				str(intent.get("slot", "")).to_lower(),

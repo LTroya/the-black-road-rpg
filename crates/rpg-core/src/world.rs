@@ -217,4 +217,125 @@ pub struct ZoneDef {
     /// Ambient monster groups (never in safe towns; see `GameRegistry::validate`).
     #[serde(default)]
     pub spawns: Vec<MonsterSpawnDef>,
+    /// Where the waypoint stone stands; travel starts within `WAYPOINT_USE_RADIUS` of it.
+    #[serde(default = "default_waypoint_pos")]
+    pub waypoint_pos: Vec2,
+}
+
+fn default_waypoint_pos() -> Vec2 {
+    Vec2::new(-3.0, -2.0)
+}
+
+/// How close (m) a hero must stand to the waypoint stone to travel.
+pub const WAYPOINT_USE_RADIUS: f32 = 4.5;
+/// Every hero knows the way home: the first safe town is always unlocked.
+pub const STARTING_WAYPOINT: &str = "sanctuary_town";
+
+/// How a destination is reached from the current zone's waypoint stone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TravelRoute {
+    /// The road onward / back to a connected zone (always open).
+    Road,
+    /// A waypoint the traveller has already discovered.
+    Waypoint,
+}
+
+/// One destination offered by a waypoint stone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TravelOption {
+    pub zone_id: ZoneId,
+    pub display_name: String,
+    pub route: TravelRoute,
+    pub recommended_level_min: u8,
+    pub recommended_level_max: u8,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TravelError {
+    #[error("unknown zone '{0}'")]
+    UnknownZone(ZoneId),
+    #[error("already in '{0}'")]
+    AlreadyThere(ZoneId),
+    #[error("'{0}' is neither a connected road nor a discovered waypoint")]
+    NotReachable(ZoneId),
+    #[error("stand next to the waypoint stone to travel")]
+    TooFarFromWaypoint,
+    #[error("cannot travel while monsters are fighting the party")]
+    InCombat,
+}
+
+impl TravelError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownZone(_) => "unknown_zone",
+            Self::AlreadyThere(_) => "already_there",
+            Self::NotReachable(_) => "waypoint_not_reachable",
+            Self::TooFarFromWaypoint => "too_far_from_waypoint",
+            Self::InCombat => "in_combat",
+        }
+    }
+}
+
+/// Destinations from `current`: connected roads first, then other discovered waypoints.
+pub fn travel_options(
+    zones: &std::collections::HashMap<ZoneId, ZoneDef>,
+    current: &ZoneId,
+    unlocked: &[ZoneId],
+) -> Vec<TravelOption> {
+    let Some(here) = zones.get(current) else {
+        return Vec::new();
+    };
+    let option = |zone: &ZoneDef, route| TravelOption {
+        zone_id: zone.id.clone(),
+        display_name: zone.display_name.clone(),
+        route,
+        recommended_level_min: zone.recommended_level_min,
+        recommended_level_max: zone.recommended_level_max,
+    };
+    let mut out: Vec<TravelOption> = here
+        .connected_zones
+        .iter()
+        .filter_map(|id| zones.get(id))
+        .map(|zone| option(zone, TravelRoute::Road))
+        .collect();
+    let mut waypoints: Vec<&ZoneDef> = unlocked
+        .iter()
+        .filter(|id| *id != current && !here.connected_zones.contains(id))
+        .filter_map(|id| zones.get(id))
+        .filter(|zone| zone.has_waypoint)
+        .collect();
+    waypoints.sort_by_key(|zone| (zone.recommended_level_min, zone.id.as_str().to_owned()));
+    waypoints.dedup_by(|a, b| a.id == b.id);
+    out.extend(waypoints.into_iter().map(|zone| option(zone, TravelRoute::Waypoint)));
+    out
+}
+
+/// Server-side travel check: a reachable destination, at the stone, with no fight going on.
+pub fn validate_travel(
+    zones: &std::collections::HashMap<ZoneId, ZoneDef>,
+    current: &ZoneId,
+    destination: &ZoneId,
+    unlocked: &[ZoneId],
+    distance_to_waypoint: f32,
+    in_combat: bool,
+) -> Result<TravelRoute, TravelError> {
+    if !zones.contains_key(destination) {
+        return Err(TravelError::UnknownZone(destination.clone()));
+    }
+    if destination == current {
+        return Err(TravelError::AlreadyThere(destination.clone()));
+    }
+    let route = travel_options(zones, current, unlocked)
+        .into_iter()
+        .find(|o| &o.zone_id == destination)
+        .map(|o| o.route)
+        .ok_or_else(|| TravelError::NotReachable(destination.clone()))?;
+    if distance_to_waypoint > WAYPOINT_USE_RADIUS {
+        return Err(TravelError::TooFarFromWaypoint);
+    }
+    if in_combat {
+        return Err(TravelError::InCombat);
+    }
+    Ok(route)
 }

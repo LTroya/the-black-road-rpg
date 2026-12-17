@@ -67,6 +67,12 @@ func _run() -> void:
 		var progress: Dictionary = inv.get("xp_progress", {})
 		print("  xp saved: level %d, %d total" % [int(progress.get("level", 1)), int(progress.get("total_xp", 0))])
 		_check(int(progress.get("total_xp", 0)) >= int(fight.loot.xp), "Earned XP was persisted to the character")
+	var roster := await host.characters()
+	var waypoints: Array = []
+	for c in (roster.data if roster.ok and roster.data is Array else []):
+		if str(c.get("id", "")) == str(hero.id):
+			waypoints = c.get("unlocked_waypoints", [])
+	_check(waypoints.has("ashen_road"), "Discovering the Ashen Road waypoint was saved to the hero (%s)" % str(waypoints))
 	if not inv.is_empty():
 		print("  inventory: %d gold, backpack %s" % [int(inv.gold), ", ".join(inv.backpack.map(func(i: Dictionary) -> String: return "%s x%d" % [i.template_id, int(i.quantity)]))])
 

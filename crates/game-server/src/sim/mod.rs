@@ -3,6 +3,7 @@ mod ai;
 pub mod entity;
 mod loot;
 pub mod prng;
+mod travel;
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
@@ -17,7 +18,7 @@ use rpg_core::protocol::{
 };
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{PrimaryStats, StatModifier};
-use rpg_core::world::LobbyConfig;
+use rpg_core::world::{LobbyConfig, TravelError};
 use thiserror::Error;
 
 use self::ai::SpawnSlot;
@@ -52,6 +53,8 @@ pub enum SimError {
     IntentNotImplemented(&'static str),
     #[error(transparent)]
     Cast(#[from] CastError),
+    #[error(transparent)]
+    Travel(#[from] TravelError),
 }
 
 /// Who joins the room: a sandbox hero (client-chosen class/level) or a Layer 1 character whose
@@ -66,6 +69,8 @@ pub struct PlayerJoin {
     pub character_id: Option<CharacterId>,
     pub allocated: PrimaryStats,
     pub gear_modifiers: Vec<StatModifier>,
+    /// Waypoints already discovered (persisted heroes); the starting town is always known.
+    pub waypoints: Vec<ZoneId>,
 }
 
 impl PlayerJoin {
@@ -78,6 +83,7 @@ impl PlayerJoin {
             character_id: None,
             allocated: PrimaryStats::default(),
             gear_modifiers: Vec::new(),
+            waypoints: Vec::new(),
         }
     }
 }
@@ -103,6 +109,9 @@ pub struct RoomSim {
     /// Players backed by a persisted Layer 1 character (personal loot is saved for them).
     characters: BTreeMap<EntityId, CharacterId>,
     pending_loot: Vec<PersonalLoot>,
+    /// Discovered waypoints per player (`sim::travel`).
+    waypoints: BTreeMap<EntityId, Vec<ZoneId>>,
+    zone_changed: bool,
 }
 
 impl RoomSim {
@@ -133,6 +142,8 @@ impl RoomSim {
             pending_despawned: Vec::new(),
             characters: BTreeMap::new(),
             pending_loot: Vec::new(),
+            waypoints: BTreeMap::new(),
+            zone_changed: false,
         };
 
         // Spawn a training dummy for Milestone 1 ("Walking & Hitting a Dummy").
@@ -187,6 +198,7 @@ impl RoomSim {
             character_id,
             allocated,
             gear_modifiers,
+            waypoints,
         } = join;
         let class_id = &class_id;
         let current_players = self.player_count();
@@ -229,6 +241,7 @@ impl RoomSim {
         }
 
         self.entities.insert(id, player);
+        self.register_waypoints(id, waypoints);
         self.rescale_idle_bosses();
         Ok(self.entities[&id].to_descriptor())
     }
@@ -250,6 +263,7 @@ impl RoomSim {
 
     pub fn despawn_entity(&mut self, id: EntityId) -> bool {
         self.characters.remove(&id);
+        self.waypoints.remove(&id);
         let removed = self.entities.remove(&id);
         let Some(removed) = removed else {
             return false;
@@ -328,9 +342,7 @@ impl RoomSim {
             ClientIntent::UseConsumable { .. } => {
                 Err(SimError::IntentNotImplemented("use_consumable"))
             }
-            ClientIntent::TravelWaypoint { .. } => {
-                Err(SimError::IntentNotImplemented("travel_waypoint"))
-            }
+            ClientIntent::TravelWaypoint { destination_zone } => self.travel(actor_id, destination_zone),
             ClientIntent::RequestDirectTrade { .. } => {
                 Err(SimError::IntentNotImplemented("request_direct_trade"))
             }

@@ -430,6 +430,7 @@ async fn build_join_token(
 ) -> laravel::Result<JoinTokenPayload> {
     let character = Character::find_or_fail(character_id).await?;
     let loadout = inventory::loadout(&character, registry).await?;
+    let lobby_config = Lobby::find_or_fail(lobby_id).await?.config();
     let issued_at = laravel::now().timestamp().as_second();
     let expires_at = issued_at + rpg_config.resolved_join_token_ttl_secs();
     let claims = JoinTokenClaims {
@@ -440,6 +441,7 @@ async fn build_join_token(
         issued_at,
         expires_at,
         loadout: Some(loadout),
+        lobby_config: Some(lobby_config),
     };
 
     let token = sign_join_token(&claims, &rpg_config.resolved_join_token_secret())?;

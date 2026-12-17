@@ -195,6 +195,30 @@ static func normalize_welcome(dict: Dictionary) -> Dictionary:
 		"zone_id": str(dict.get("zone_id", "sanctuary_town")),
 		"room_id": str(dict.get("room_id", "")),
 		"entities": descriptors,
+		"waypoint": normalize_waypoint(dict.get("waypoint", null)),
+	}
+
+
+## `WaypointView` (`{}` when the zone has no stone): position, use radius and destinations.
+static func normalize_waypoint(raw: Variant) -> Dictionary:
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	var d: Dictionary = raw
+	var destinations: Array = []
+	for opt in d.get("destinations", []):
+		if typeof(opt) != TYPE_DICTIONARY:
+			continue
+		destinations.append({
+			"zone_id": str(opt.get("zone_id", "")),
+			"display_name": str(opt.get("display_name", opt.get("zone_id", ""))),
+			"route": str(opt.get("route", "road")),
+			"recommended_level_min": int(opt.get("recommended_level_min", 1)),
+			"recommended_level_max": int(opt.get("recommended_level_max", 1)),
+		})
+	return {
+		"pos": vec2_from_dict(d.get("pos", {})),
+		"use_radius": float(d.get("use_radius", 4.5)),
+		"destinations": destinations,
 	}
 
 

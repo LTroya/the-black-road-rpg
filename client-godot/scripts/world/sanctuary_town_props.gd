@@ -8,7 +8,6 @@ const PROP_ROOT_NAME := "GeneratedProps"
 
 var _flame_lights: Array[OmniLight3D] = []
 var _flame_meshes: Array[MeshInstance3D] = []
-var _waypoint_crystal: MeshInstance3D = null
 var _time: float = 0.0
 
 
@@ -27,9 +26,6 @@ func _process(delta: float) -> void:
 		if is_instance_valid(flame):
 			var s := 1.0 + sin(_time * 9.5 + float(i) * 2.1) * 0.1
 			flame.scale = Vector3(1.0, s, 1.0)
-	if is_instance_valid(_waypoint_crystal):
-		_waypoint_crystal.rotation.y += delta * 0.85
-		_waypoint_crystal.position.y = 1.65 + sin(_time * 2.2) * 0.14
 
 
 func _build_courtyard() -> void:
@@ -39,7 +35,6 @@ func _build_courtyard() -> void:
 
 	_flame_lights.clear()
 	_flame_meshes.clear()
-	_waypoint_crystal = null
 
 	var root := Node3D.new()
 	root.name = PROP_ROOT_NAME
@@ -88,8 +83,7 @@ func _build_courtyard() -> void:
 	for b in brazier_coords:
 		_add_brazier(root, b, mat_iron, mat_stone_dark)
 
-	# Sanctuary Waypoint Dais (west side of the courtyard).
-	_add_waypoint(root, Vector3(-8.5, 0.0, -1.0), mat_stone_mid, mat_trim_gold)
+	# The waypoint dais (west side) is a `WaypointStone` placed from the server's `waypoint_pos`.
 
 	# Weapon rack & crate cluster on east side for classic WC3 town training camp flavor.
 	_add_box(root, Vector3(9.2, 0.55, -2.5), Vector3(1.1, 1.1, 1.1), mat_wood)
@@ -134,34 +128,6 @@ func _add_brazier(parent: Node3D, pos: Vector3, mat_iron: Material, mat_base: Ma
 	light.omni_attenuation = 1.4
 	parent.add_child(light)
 	_flame_lights.append(light)
-
-
-func _add_waypoint(parent: Node3D, pos: Vector3, mat_stone: Material, mat_gold: Material) -> void:
-	_add_cylinder(parent, pos + Vector3(0.0, 0.18, 0.0), 1.65, 1.9, 0.36, 8, mat_stone)
-	_add_cylinder(parent, pos + Vector3(0.0, 0.38, 0.0), 1.25, 1.35, 0.08, 8, mat_gold)
-
-	var crystal_mat := StandardMaterial3D.new()
-	crystal_mat.albedo_color = Color(0.28, 0.84, 1.0)
-	crystal_mat.emission_enabled = true
-	crystal_mat.emission = Color(0.22, 0.76, 1.0)
-	crystal_mat.emission_energy_multiplier = 2.4
-	crystal_mat.roughness = 0.2
-
-	var crystal := MeshInstance3D.new()
-	var prism := PrismMesh.new()
-	prism.size = Vector3(0.65, 1.25, 0.65)
-	crystal.mesh = prism
-	crystal.material_override = crystal_mat
-	crystal.position = pos + Vector3(0.0, 1.65, 0.0)
-	parent.add_child(crystal)
-	_waypoint_crystal = crystal
-
-	var wp_light := OmniLight3D.new()
-	wp_light.position = pos + Vector3(0.0, 2.0, 0.0)
-	wp_light.light_color = Color(0.32, 0.82, 1.0)
-	wp_light.light_energy = 2.0
-	wp_light.omni_range = 8.0
-	parent.add_child(wp_light)
 
 
 func _add_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> void:

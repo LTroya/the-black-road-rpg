@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rpg_core::ids::{EntityId, LobbyId, ZoneId};
-use rpg_core::protocol::{ClientIntent, EntityDescriptor, ServerMessage};
+use rpg_core::protocol::{ClientIntent, ServerMessage};
 use rpg_core::registry::GameRegistry;
 use rpg_core::world::LobbyConfig;
 use serde::Serialize;
@@ -43,6 +43,7 @@ impl RoomError {
             Self::Sim(SimError::InvalidAttackTarget(_)) => "invalid_attack_target",
             Self::Sim(SimError::IntentNotImplemented(_)) => "not_implemented",
             Self::Sim(SimError::Cast(err)) => err.code(),
+            Self::Sim(SimError::Travel(err)) => err.code(),
             Self::TooManyRooms { .. } => "too_many_rooms",
             Self::RoomClosed => "room_closed",
         }
@@ -62,10 +63,8 @@ pub struct RoomSummary {
 #[derive(Debug)]
 pub struct JoinAck {
     pub entity_id: EntityId,
-    pub room_id: LobbyId,
-    pub zone_id: ZoneId,
-    pub tick_rate_hz: u16,
-    pub entities: Vec<EntityDescriptor>,
+    /// The guaranteed first message for this client.
+    pub welcome: ServerMessage,
 }
 
 enum RoomCommand {
@@ -185,8 +184,13 @@ impl RoomManager {
         &self.config
     }
 
-    /// Returns an existing room handle or spawns a new room on-demand for Milestone 1 testing.
-    pub async fn get_or_create_room(&self, room_id: LobbyId) -> Result<RoomHandle, RoomError> {
+    /// Returns an existing room handle or spawns a new one. A lobby room adopts the signed
+    /// `LobbyConfig` of the first join token that opens it (sandbox rooms use the defaults).
+    pub async fn get_or_create_room(
+        &self,
+        room_id: LobbyId,
+        lobby_config: Option<LobbyConfig>,
+    ) -> Result<RoomHandle, RoomError> {
         {
             let rooms = self.rooms.read().await;
             if let Some(handle) = rooms.get(&room_id) {
@@ -207,7 +211,7 @@ impl RoomManager {
         let handle = spawn_room_actor(
             room_id,
             self.config.default_zone.clone(),
-            LobbyConfig::default(),
+            lobby_config.unwrap_or_default(),
             Arc::clone(&self.registry),
             self.config.tick_rate_hz,
             self.loot_sink.clone(),
@@ -349,10 +353,7 @@ fn handle_room_command(
 
                     let ack = JoinAck {
                         entity_id,
-                        room_id: sim.room_id,
-                        zone_id: sim.zone_id.clone(),
-                        tick_rate_hz,
-                        entities: sim.descriptors(),
+                        welcome: sim.welcome_for(entity_id, tick_rate_hz),
                     };
                     if reply_tx.send(Ok(ack)).is_err() {
                         // Caller dropped before receiving Welcome; clean up immediately.
@@ -368,7 +369,11 @@ fn handle_room_command(
             remove_client(sim, clients, entity_id);
         }
         RoomCommand::Intent { entity_id, intent } => {
-            if let Err(err) = sim.apply_intent(entity_id, intent) {
+            let result = sim.apply_intent(entity_id, intent);
+            if sim.take_zone_change() {
+                resend_welcomes(sim, tick_rate_hz, clients);
+            }
+            if let Err(err) = result {
                 let room_err = RoomError::Sim(err);
                 if let Some(tx) = clients.get(&entity_id) {
                     let err_msg = Arc::new(ServerMessage::Error {
@@ -401,6 +406,25 @@ fn handle_room_command(
                 tick_rate_hz,
             });
         }
+    }
+}
+
+/// After the party changed zone every client reloads from a fresh `Welcome` (new zone, entities
+/// and waypoint stone); the lifecycle queues were already reset by the travel.
+fn resend_welcomes(
+    sim: &mut RoomSim,
+    tick_rate_hz: u16,
+    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
+) {
+    let mut dead = Vec::new();
+    for (&entity_id, tx) in clients.iter() {
+        let welcome = Arc::new(sim.welcome_for(entity_id, tick_rate_hz));
+        if let Err(mpsc::error::TrySendError::Closed(_)) = tx.try_send(welcome) {
+            dead.push(entity_id);
+        }
+    }
+    for entity_id in dead {
+        remove_client(sim, clients, entity_id);
     }
 }
 

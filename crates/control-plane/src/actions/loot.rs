@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use chrono::DateTime;
-use laravel::db::{self, col, values};
+use laravel::db::{self, Json, col, values};
 use laravel::model::update;
 use laravel::str::Uuid;
 use laravel::validation::invalid;
@@ -22,6 +22,7 @@ pub struct CheckpointReceipt {
     pub gold_granted: u64,
     pub xp_granted: u64,
     pub levels_gained: u32,
+    pub waypoints_unlocked: usize,
 }
 
 impl CheckpointReceipt {
@@ -33,6 +34,7 @@ impl CheckpointReceipt {
             gold_granted: 0,
             xp_granted: 0,
             levels_gained: 0,
+            waypoints_unlocked: 0,
         }
     }
 }
@@ -70,6 +72,13 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
         .find(|drop| !registry.items.contains_key(&drop.item_template_id))
     {
         invalid!(drops => format!("Unknown item template {}.", drop.item_template_id));
+    }
+    if let Some(unlock) = checkpoint
+        .waypoints
+        .iter()
+        .find(|unlock| !registry.zones.get(&unlock.zone_id).is_some_and(|zone| zone.has_waypoint))
+    {
+        invalid!(waypoints => format!("Zone {} has no waypoint.", unlock.zone_id));
     }
 
     let already_recorded = db::table("loot_checkpoints")
@@ -173,9 +182,28 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
             .await?;
         }
 
+        let mut waypoints_unlocked = 0;
+        for unlock in &checkpoint.waypoints {
+            let Some(character) = locked.iter_mut().find(|c| c.id == unlock.character_id.0) else {
+                continue;
+            };
+            let zone = unlock.zone_id.as_str().to_owned();
+            if character.unlocked_waypoints.0.contains(&zone) {
+                continue;
+            }
+            let mut unlocked = character.unlocked_waypoints.0.clone();
+            unlocked.push(zone);
+            waypoints_unlocked += 1;
+            update!(character {
+                unlocked_waypoints: Json(unlocked),
+            })
+            .await?;
+        }
+
         Ok(CheckpointReceipt {
             checkpoint_id: checkpoint.checkpoint_id,
             duplicate: false,
+            waypoints_unlocked,
             items_granted,
             gold_granted: gold_total,
             xp_granted: checkpoint.xp.iter().map(|award| award.amount).sum(),

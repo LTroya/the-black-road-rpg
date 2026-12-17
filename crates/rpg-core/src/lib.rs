@@ -331,6 +331,7 @@ mod tests {
             issued_at: 1_700_000_000,
             expires_at: 1_700_000_300,
             loadout: None,
+            lobby_config: None,
         };
 
         let token = sign_join_token(&claims, secret).unwrap();
@@ -375,18 +376,26 @@ mod tests {
             .collect();
         assert!(pieces.len() >= 2, "sample data ships at least 2 set pieces");
 
-        let one = equipment_bonuses(pieces.iter().take(1).copied(), &registry.sets);
+        let one = equipment_bonuses(pieces.iter().take(1).copied(), &registry.sets, &registry.abilities);
         assert_eq!(one.sets[0].pieces_equipped, 1);
         assert!(one.sets[0].active_tiers.is_empty());
         assert_eq!(one.sets[0].next_tier, Some(2));
 
-        let two = equipment_bonuses(pieces.iter().take(2).copied(), &registry.sets);
+        let two = equipment_bonuses(pieces.iter().take(2).copied(), &registry.sets, &registry.abilities);
         assert_eq!(two.sets[0].active_tiers, vec![2]);
         assert_eq!(two.sets[0].next_tier, Some(4));
         let item_mods: usize = pieces.iter().take(2).map(|t| t.stat_modifiers.len()).sum();
         let tier_mods = registry.sets[&set_id].tiers[0].stat_modifiers.len();
         assert_eq!(two.modifiers.len(), item_mods + tier_mods);
         assert!(two.granted_passives.is_empty());
+
+        if pieces.len() >= 4 {
+            let four = equipment_bonuses(pieces.iter().take(4).copied(), &registry.sets, &registry.abilities);
+            let passive = crate::ids::AbilityId::from("adamantium_unyielding");
+            assert_eq!(four.granted_passives, vec![passive.clone()]);
+            let passive_mods = &registry.abilities[&passive].passive_modifiers;
+            assert!(passive_mods.iter().all(|m| four.modifiers.contains(m)), "4pc passive reaches the gear modifiers");
+        }
     }
 
     #[test]
@@ -494,6 +503,7 @@ mod tests {
             }],
             gold: vec![GoldAward { character_id: b, amount: 250 }],
             xp: Vec::new(),
+            waypoints: Vec::new(),
         };
         let (body, signature) = sign_loot_checkpoint(&checkpoint, secret).unwrap();
         assert_eq!(
@@ -528,5 +538,47 @@ mod tests {
         empty.drops.clear();
         empty.gold.clear();
         assert_eq!(empty.validate(), Err(LootCheckpointError::Empty));
+    }
+
+    #[test]
+    fn travel_follows_roads_and_discovered_waypoints() {
+        use crate::ids::ZoneId;
+        use crate::world::{travel_options, validate_travel, TravelError, TravelRoute, WAYPOINT_USE_RADIUS};
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let zones = GameRegistry::load_from_dir(&data_dir).unwrap().zones;
+        let (town, road, temple, sanctum) = (
+            ZoneId::from("sanctuary_town"),
+            ZoneId::from("ashen_road"),
+            ZoneId::from("sunken_temple"),
+            ZoneId::from("titan_sanctum"),
+        );
+        let unlocked = vec![town.clone(), sanctum.clone()];
+
+        let options: Vec<(ZoneId, TravelRoute)> = travel_options(&zones, &town, &unlocked)
+            .into_iter()
+            .map(|o| (o.zone_id, o.route))
+            .collect();
+        assert_eq!(options, [(road.clone(), TravelRoute::Road), (sanctum.clone(), TravelRoute::Waypoint)]);
+
+        let near = WAYPOINT_USE_RADIUS - 0.1;
+        assert_eq!(validate_travel(&zones, &town, &sanctum, &unlocked, near, false), Ok(TravelRoute::Waypoint));
+        assert_eq!(validate_travel(&zones, &town, &road, &unlocked, near, false), Ok(TravelRoute::Road));
+        assert_eq!(
+            validate_travel(&zones, &town, &temple, &unlocked, near, false),
+            Err(TravelError::NotReachable(temple.clone()))
+        );
+        assert_eq!(
+            validate_travel(&zones, &town, &town, &unlocked, near, false),
+            Err(TravelError::AlreadyThere(town.clone()))
+        );
+        assert!(matches!(
+            validate_travel(&zones, &town, &ZoneId::from("nowhere"), &unlocked, near, false),
+            Err(TravelError::UnknownZone(_))
+        ));
+        assert_eq!(
+            validate_travel(&zones, &town, &road, &unlocked, WAYPOINT_USE_RADIUS + 1.0, false),
+            Err(TravelError::TooFarFromWaypoint)
+        );
+        assert_eq!(validate_travel(&zones, &town, &road, &unlocked, near, true), Err(TravelError::InCombat));
     }
 }
