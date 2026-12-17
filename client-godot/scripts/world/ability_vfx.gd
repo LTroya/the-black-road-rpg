@@ -24,6 +24,16 @@ const STYLES := {
 	"vfx_ground_slam": {"style": "nova", "color": Color(0.42, 0.95, 0.22), "accent": Color(0.55, 0.42, 0.26)},
 	"vfx_boulder_toss": {"style": "meteor", "color": Color(0.5, 0.4, 0.3), "accent": Color(0.45, 0.95, 0.25)},
 	"vfx_rootquake": {"style": "nova", "color": Color(0.3, 0.75, 0.15), "accent": Color(0.35, 0.22, 0.12)},
+	"vfx_toll_strike": {"style": "nova", "color": Color(0.85, 0.6, 0.25), "accent": Color(0.3, 1.0, 0.85)},
+	"vfx_resounding_toll": {"style": "shout", "color": Color(0.3, 1.0, 0.85), "accent": Color(0.9, 0.7, 0.35)},
+	"vfx_echo_wave": {"style": "nova", "color": Color(0.35, 0.95, 1.0), "accent": Color(0.85, 1.0, 1.0)},
+	"vfx_undertow": {"style": "nova", "color": Color(0.12, 0.45, 0.5), "accent": Color(0.75, 0.3, 0.9)},
+	"vfx_titan_stomp": {"style": "nova", "color": Color(1.0, 0.6, 0.2), "accent": Color(0.85, 0.8, 0.7)},
+	"vfx_shard_volley": {"style": "meteor", "color": Color(0.9, 0.85, 0.75), "accent": Color(1.0, 0.6, 0.2)},
+	"vfx_core_pulse": {"style": "shout", "color": Color(1.0, 0.55, 0.15), "accent": Color(1.0, 0.85, 0.5)},
+	"vfx_shard_rain": {"style": "meteor", "color": Color(1.0, 0.7, 0.3), "accent": Color(0.9, 0.85, 0.75)},
+	"vfx_gravity_collapse": {"style": "nova", "color": Color(0.85, 0.35, 0.1), "accent": Color(1.0, 0.75, 0.35)},
+	"vfx_worldbreaker": {"style": "nova", "color": Color(1.0, 0.5, 0.15), "accent": Color(0.8, 0.75, 0.65)},
 }
 const FALLBACK_STYLE := {"style": "impact", "color": Color(0.9, 0.9, 0.95), "accent": Color(1, 1, 1)}
 

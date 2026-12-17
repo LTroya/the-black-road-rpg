@@ -1647,4 +1647,176 @@ mod tests {
             "summon corpses vanish for good"
         );
     }
+
+    // --- Sunken Temple of Echoes ---------------------------------------------------------------
+
+    fn temple_room() -> RoomSim {
+        let registry = Arc::new(GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap());
+        RoomSim::new(
+            LobbyId::new_v4(),
+            ZoneId::from("sunken_temple"),
+            LobbyConfig::default(),
+            registry,
+            11,
+        )
+        .unwrap()
+    }
+
+    fn hero_at(sim: &mut RoomSim, class: &str, level: u8) -> EntityId {
+        sim.spawn_player("Hero".into(), &ClassId::from(class), level)
+            .unwrap()
+            .id
+    }
+
+    fn monster_ids(sim: &RoomSim, monster_id: &str) -> Vec<(EntityId, Vec2)> {
+        sim.entities
+            .values()
+            .filter(|e| {
+                e.is_alive()
+                    && e.enemy()
+                        .is_some_and(|s| s.monster_id.as_str() == monster_id)
+            })
+            .map(|e| (e.id, e.pos))
+            .collect()
+    }
+
+    #[test]
+    fn the_sunken_temple_holds_votaries_their_elites_and_the_echo_warden() {
+        let sim = temple_room();
+        assert_eq!(monster_ids(&sim, "drowned_votary").len(), 11);
+        assert_eq!(monster_ids(&sim, "abyssal_votary").len(), 2);
+        let (warden, home) = monsters(&sim, MonsterRank::Boss)[0];
+        assert!(
+            home.z < -20.0,
+            "the boss waits up the nave, ahead of the entrance"
+        );
+        assert_eq!(
+            sim.entity(warden)
+                .unwrap()
+                .enemy()
+                .unwrap()
+                .monster_id
+                .as_str(),
+            "echo_warden"
+        );
+        assert!((sim.entity(warden).unwrap().stats.max_hp - 18_000.0).abs() < 1.0);
+        let entrance = Vec2::new(0.0, 0.0);
+        let registry = sim.registry();
+        assert!(
+            sim.entities
+                .values()
+                .filter_map(|e| e.enemy().map(|s| (e, s)))
+                .all(|(e, s)| {
+                    e.pos.distance_to(entrance)
+                        > registry.monsters[&s.monster_id].aggro_radius + 2.0
+                }),
+            "nothing aggroes a hero standing at the entrance"
+        );
+    }
+
+    #[test]
+    fn abyssal_votaries_telegraph_an_undertow_sweep_in_front_of_them() {
+        let mut sim = temple_room();
+        let tank = hero_at(&mut sim, "spartan_warlord", 34);
+        let (elite, pos) = monster_ids(&sim, "abyssal_votary")[0];
+        teleport(&mut sim, tank, Vec2::new(pos.x, pos.z + 1.8));
+        let events = run_immortal(&mut sim, 8.0, &[tank]);
+        assert!(
+            events.iter().any(|ev| matches!(ev,
+                CombatEvent::BossTelegraph { boss, skill_id, .. }
+                    if *boss == elite && skill_id == "abyssal_undertow_sweep")),
+            "elites use their telegraphed skill"
+        );
+    }
+
+    #[test]
+    fn the_echo_warden_rings_in_new_phases_and_calls_its_choir() {
+        let mut sim = temple_room();
+        let tank = hero_at(&mut sim, "spartan_warlord", 40);
+        let (warden, home) = monsters(&sim, MonsterRank::Boss)[0];
+        teleport(&mut sim, tank, Vec2::new(home.x, home.z + 2.5));
+
+        let events = run_immortal(&mut sim, 0.5, &[tank]);
+        assert_eq!(phase_events(&events, warden), vec![(1, "Vigil".to_owned())]);
+
+        set_hp_fraction(&mut sim, warden, 0.59);
+        let events = run_immortal(&mut sim, 0.2, &[tank]);
+        assert_eq!(
+            phase_events(&events, warden),
+            vec![(2, "Tolling".to_owned())]
+        );
+        let adds = summons_of(&sim, warden);
+        assert_eq!(adds.len(), 2);
+        assert!(adds.iter().all(|(_, m)| m == "drowned_votary"));
+
+        // Hold it inside phase 2 (the tank's own hits would otherwise push it into phase 3).
+        let mut events = Vec::new();
+        for _ in 0..30 {
+            set_hp_fraction(&mut sim, warden, 0.55);
+            events.extend(run_immortal(&mut sim, 1.0, &[tank]));
+        }
+        assert!(phase_events(&events, warden).is_empty());
+        let tells: Vec<String> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                CombatEvent::BossTelegraph { boss, skill_id, .. } if *boss == warden => {
+                    Some(skill_id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            tells
+                .iter()
+                .any(|id| id == "warden_resounding_toll" || id == "warden_echo_wave"),
+            "phase 2 rings the bell: {tells:?}"
+        );
+
+        // A skill already winding up finishes first, then the phase turns.
+        set_hp_fraction(&mut sim, warden, 0.29);
+        let events = run_immortal(&mut sim, 4.0, &[tank]);
+        assert_eq!(
+            phase_events(&events, warden),
+            vec![(3, "Drowned Choir".to_owned())]
+        );
+        assert!(
+            summons_of(&sim, warden)
+                .iter()
+                .any(|(_, m)| m == "abyssal_votary"),
+            "an Abyssal Votary joins the choir"
+        );
+    }
+
+    /// Level-band sanity check: a hero at the bottom of the band beats a votary in a few hits
+    /// and survives it; a level-30 hero alone does not out-trade an elite for free.
+    #[test]
+    fn votaries_are_tuned_for_the_temple_level_band() {
+        for class in ["spartan_warlord", "assassin", "magician", "cleric"] {
+            let mut sim = temple_room();
+            let p = hero_at(&mut sim, class, 30);
+            let (votary, pos) = monster_ids(&sim, "drowned_votary")[0];
+            teleport(&mut sim, p, Vec2::new(pos.x + 1.5, pos.z));
+            sim.apply_intent(p, ClientIntent::AttackEntity { target: votary })
+                .unwrap();
+            let mut secs = 0.0;
+            while sim.entity(votary).is_some_and(|e| e.is_alive()) && secs < 90.0 {
+                sim.step(DT);
+                secs += DT;
+                // The rest of its pack is not part of this duel.
+                for (id, _) in monster_ids(&sim, "drowned_votary") {
+                    if id != votary {
+                        sim.entities.get_mut(&id).unwrap().hp = 0.0;
+                    }
+                }
+            }
+            let hero = sim.entity(p).unwrap();
+            assert!(hero.is_alive(), "{class} survives a single votary");
+            assert!(
+                (6.0..60.0).contains(&secs),
+                "{class} kills a votary in {secs:.1}s"
+            );
+            let left = hero.hp / hero.stats.max_hp;
+            assert!(left < 0.98, "{class} takes real damage ({left:.2} hp left)");
+        }
+    }
 }

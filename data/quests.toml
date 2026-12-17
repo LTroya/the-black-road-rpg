@@ -48,3 +48,32 @@ prerequisites = ["q_heart_of_the_road"]
 objectives = [{ kind = "reach_zone", zone_id = "sunken_temple" }]
 # The temple's keeper hands over the stone that wakes the First Titan.
 rewards = { xp = 400, gold = 80, items = [{ item_template_id = "stone_kronos_echo", quantity = 1 }] }
+
+# --- Sunken Temple of Echoes -------------------------------------------------------------------
+
+[[quests]]
+id = "q_the_drowned_choir"
+display_name = "The Drowned Choir"
+summary = "The temple's votaries still ring for a god that drowned. Silence eight of them."
+min_level = 25
+prerequisites = ["q_echoes_below"]
+objectives = [{ kind = "kill", monster_id = "drowned_votary", count = 8 }]
+rewards = { xp = 3000, gold = 200, items = [{ item_template_id = "mat_quicksilver_vial", quantity = 2 }] }
+
+[[quests]]
+id = "q_abyssal_rites"
+display_name = "Abyssal Rites"
+summary = "The high votaries lead the choir from the deep aisles. Bring down three Abyssal Votaries."
+min_level = 28
+prerequisites = ["q_the_drowned_choir"]
+objectives = [{ kind = "kill", monster_id = "abyssal_votary", count = 3 }]
+rewards = { xp = 5000, gold = 320, items = [{ item_template_id = "tideworn_sandals" }] }
+
+[[quests]]
+id = "q_silence_the_bell"
+display_name = "Silence the Bell"
+summary = "At the end of the flooded nave the great bell walks. Still the Echo Warden for good."
+min_level = 32
+prerequisites = ["q_abyssal_rites"]
+objectives = [{ kind = "kill", monster_id = "echo_warden", count = 1 }]
+rewards = { xp = 9000, gold = 600, items = [{ item_template_id = "echoing_chime" }] }

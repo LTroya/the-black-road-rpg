@@ -271,6 +271,23 @@ func _test_character_rigs() -> void:
 		_assert(shardling.bounds.size.y < 1.8, "Shardlings are small (%.1f m)" % shardling.bounds.size.y)
 		shardling.free()
 
+	var votary := CharacterRig.create("rig_drowned_votary")
+	var abyssal := CharacterRig.create("rig_abyssal_votary")
+	_assert(votary != null and abyssal != null, "CharacterRig loads the Drowned and Abyssal Votaries")
+	if votary != null and abyssal != null:
+		_assert(abyssal.cast_clip_for("abyssal_undertow_sweep") == "Undertow_Sweep", "The Abyssal Votary sweeps with its signature clip")
+		_assert(abyssal.bounds.size.y > votary.bounds.size.y * 1.1, "The elite Votary stands taller (%.2f vs %.2f m)" % [abyssal.bounds.size.y, votary.bounds.size.y])
+	for rig in [votary, abyssal]:
+		if rig != null:
+			rig.free()
+	var warden := CharacterRig.create("rig_echo_warden")
+	_assert(warden != null, "CharacterRig loads the Echo Warden")
+	if warden != null:
+		_assert(warden.cast_clip_for("warden_echo_wave") == "Echo_Wave" and warden.cast_clip_for("warden_resounding_toll") == "Resounding_Toll", "Echo Warden skills map to their signature clips")
+		_assert(warden.cast_clip_for("warden_toll_strike") == "Toll_Strike" and warden.cast_clip_for("warden_undertow") == "Undertow", "The Warden strikes its bell and drags with the undertow")
+		_assert(warden.bounds.size.y > 2.8, "The Echo Warden towers over heroes (%.1f m)" % warden.bounds.size.y)
+		warden.free()
+
 	var nova := CharacterRig.create("rig_magician")
 	root.add_child(nova)
 	nova.play_cast("magician_frost_nova")

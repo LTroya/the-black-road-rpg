@@ -41,6 +41,8 @@ stone_color = Color(0.17, 0.22, 0.22, 1)
 accent_color = Color(0.2, 0.95, 0.85, 1)
 pools = 16
 layout_seed = 4127
+rune_circle = true
+rune_circle_z = -30.0
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_1")

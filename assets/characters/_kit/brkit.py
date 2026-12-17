@@ -436,6 +436,35 @@ def add_glow_line(bm, pts, normal, width=0.026, depth=0.05, mat=0):
             f.material_index = mat
 
 
+
+def add_orb(bm, center, radius, mat=0, seed=1):
+    """Smooth sphere (glowing cores, gems, sparks)."""
+    add_rock(bm, center, (radius, radius, radius), seed, mat=mat, jitter=0.02, box=0.0, subdiv=2)
+
+
+def add_spike(bm, base, height, radius, tilt_deg, mat=0, segments=4):
+    """Crystal / stone / metal spike from `base` along local +Z, tilted by `tilt_deg` (XYZ degrees)."""
+    mtx = (Matrix.Translation(base) @ Euler([math.radians(a) for a in tilt_deg], 'XYZ').to_matrix().to_4x4()
+           @ Matrix.Translation((0.0, 0.0, height * 0.5)))
+    res = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=segments, radius1=radius,
+                                radius2=0.0, depth=height, matrix=mtx)
+    for f in faces_of(res["verts"]):
+        f.material_index = mat
+
+
+def add_column(bm, x, y, levels, mat=0, segs=10):
+    """Lofted column through horizontal rings: levels = [(z, rx, ry, dx, dy), ...] (limbs, bodies, bells)."""
+    add_loft(bm, [ellipse_ring(x + dx, y + dy, z, rx, ry, segs=segs) for z, rx, ry, dx, dy in levels], mat_idx=mat)
+
+
+def add_ring_trim(bm, cx, cy, z, rx, ry, width=0.035, thick=0.03, mat=0, segs=16, arc=(0.0, 360.0)):
+    """Horizontal band (or arc of one) around an ellipse: bracers, belts, rims, halos."""
+    a0, a1 = arc
+    n = max(2, int(segs * (a1 - a0) / 360.0) + 1)
+    pts = [(cx + math.cos(math.radians(a0 + (a1 - a0) * i / (n - 1))) * rx,
+            cy + math.sin(math.radians(a0 + (a1 - a0) * i / (n - 1))) * ry, z) for i in range(n)]
+    add_polyline_trim(bm, pts, width, thick, mat)
+
 # ---------------------------------------------------------------------------
 # Shared humanoid rig (~26 bones). Same bone names for every character so Godot
 # can share/retarget animations and attach equipment to Socket_* bones.

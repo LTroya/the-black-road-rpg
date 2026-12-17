@@ -184,4 +184,5 @@ Pure Rust library imported by **both** `control-plane` and `game-server` so ther
   - [x] Async Crafting Board Work Orders: post without a crafter, browse the board with per-crafter eligibility, first qualified crafter claims + fulfills atomically; client Crafting tab (board + my orders).
   - [x] Synced vitals: `EntityKind::Player.resource_type` reaches the client; overhead bars are left-anchored, camera-facing, ease toward server values with a damage trail and use the class resource color (rage / energy / mana); HUD player, target (with resource) and party frames ease the same way.
   - [x] Gold sink: paid stat respecs priced in `data/economy.toml` (free through level 5, then rising with level and each paid respec); the Hero window asks to confirm the price.
+  - [x] Sunken Temple (levels 25–40): Drowned Votaries, Abyssal Votary elites (Undertow Sweep) and the three-phase Echo Warden (Vigil → Tolling → Drowned Choir: tolls, an `each_player` Echo Wave, the Undertow and votary summons); Tideworn Vestments set, temple loot (Adamantium sources) and three temple quests; Titan and temple skills get their own client VFX.
   - [ ] Additional TBR classes via TOML.

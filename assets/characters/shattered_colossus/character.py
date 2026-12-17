@@ -17,10 +17,10 @@ import random
 from functools import partial
 
 import bmesh
-from mathutils import Euler, Matrix, Vector
+from mathutils import Vector
 
-from brkit import (add_glow_line, add_loft, add_polyline_trim, add_rock, build_mesh_obj, cloth_panel,
-                   ellipse_ring, faces_of, make_material, mirror_sides)
+from brkit import (add_column, add_glow_line, add_orb, add_polyline_trim, add_ring_trim, add_rock, add_spike,
+                   build_mesh_obj, cloth_panel, make_material, mirror_sides)
 
 NAME = "shattered_colossus"
 LOG_TAG = "ShatteredColossus"
@@ -93,32 +93,10 @@ def _obj(name, bm, mats, smooth=26.0):
     return build_mesh_obj(name, bm, [mats[k] for k in SLOTS], smooth_angle=smooth)
 
 
-def orb(bm, center, radius, mat=CORE, seed=1):
-    """Smooth glowing sphere (the core and its sparks)."""
-    rock(bm, center, (radius, radius, radius), seed, mat=mat, jitter=0.02, box=0.0, subdiv=2)
-
-
-def shard(bm, base, height, radius, tilt_deg, mat=MARBLE, segments=4):
-    """Crystal / stone spike from `base` along local +Z tilted by `tilt_deg` (XYZ degrees)."""
-    mtx = (Matrix.Translation(base) @ Euler([math.radians(a) for a in tilt_deg], 'XYZ').to_matrix().to_4x4()
-           @ Matrix.Translation((0.0, 0.0, height * 0.5)))
-    res = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=segments, radius1=radius,
-                                radius2=0.0, depth=height, matrix=mtx)
-    for f in faces_of(res["verts"]):
-        f.material_index = mat
-
-
-def column(bm, x, y, levels, mat=MARBLE, segs=10):
-    """Lofted column through horizontal rings: levels = [(z, rx, ry, dx, dy), ...]."""
-    add_loft(bm, [ellipse_ring(x + dx, y + dy, z, rx, ry, segs=segs) for z, rx, ry, dx, dy in levels], mat_idx=mat)
-
-
-def ring_trim(bm, cx, cy, z, rx, ry, width=0.035, thick=0.03, mat=GOLD, segs=16, arc=(0.0, 360.0)):
-    a0, a1 = arc
-    n = max(2, int(segs * (a1 - a0) / 360.0) + 1)
-    pts = [(cx + math.cos(math.radians(a0 + (a1 - a0) * i / (n - 1))) * rx,
-            cy + math.sin(math.radians(a0 + (a1 - a0) * i / (n - 1))) * ry, z) for i in range(n)]
-    add_polyline_trim(bm, pts, width, thick, mat)
+orb = partial(add_orb, mat=CORE)
+shard = partial(add_spike, mat=MARBLE)
+column = partial(add_column, mat=MARBLE)
+ring_trim = partial(add_ring_trim, mat=GOLD)
 
 
 # ---------------------------------------------------------------------------

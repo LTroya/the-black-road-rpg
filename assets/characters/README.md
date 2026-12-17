@@ -50,6 +50,9 @@ Kit building blocks: `add_loft`, `ellipse_ring`, `add_strap_segment`, `add_polyl
 Creatures / organic: `add_rock` (faceted boulder, or smooth pebble with `box=0, subdiv=2`), `rock_face_distance`
 (where to put decals on a rock), `add_leaf` (leaves / petals, `face_normal` lays them flat), `scatter_moss`,
 `scatter_leaves`, `add_glow_line` (runes, glowing cracks, seams that never twist), `faces_of`.
+Constructs / ruins: `add_orb` (glowing cores), `add_spike` (shards, horns, coral), `add_column`
+(stacked lofted pillars and limbs), `add_ring_trim` (bands and partial arcs around a lofted body).
+Bind a material once with `functools.partial(add_orb, mat=CORE)` instead of re-passing it.
 Animation: `P.keyframes(name, [(frame, {bone: (rx, ry, rz)}, {bone: (x, y, z)}), ...])`
 or the imperative `P.set_rot / P.set_loc / P.key_all / P.push_action`.
 
@@ -73,6 +76,8 @@ another palette. Keep palettes as data (`PALETTES` dict) in the base character s
 ## Reference
 
 Monsters: `grovekin` (+ `grovekin_elite`) is the chibi common mob of the first biome, `mossback_golem` its boss.
+Sunken Temple: `drowned_votary` (+ `abyssal_votary`, a 1.2x variant with its own palette) and its boss
+`echo_warden` (a bell-bodied construct with a custom `RIG`). Titan: `shattered_colossus` and `colossus_shardling`.
 All four heroes (`spartan_warlord`, `assassin`, `cleric`, `magician`) are built only through the
 kit. The Spartan and Assassin were ported from their original standalone scripts (since removed)
 with identical geometry; use any of them as a reference `character.py`.

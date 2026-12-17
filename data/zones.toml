@@ -79,6 +79,50 @@ client_scene_id = "res://scenes/zones/sunken_temple.tscn"
 connected_zones = ["ashen_road", "titan_sanctum"]
 waypoint_pos = { x = -3.0, z = -2.0 }
 
+# Entrance at (0, 0); the Warden's flooded nave lies ahead (negative z, up the screen). Packs sit
+# beside the colonnades, outside aggro range of the entrance.
+[[zones.spawns]]
+monster_id = "drowned_votary"
+pos = { x = -14.0, z = -8.0 }
+count = 3
+spread = 2.4
+
+[[zones.spawns]]
+monster_id = "drowned_votary"
+pos = { x = 14.0, z = -12.0 }
+count = 3
+spread = 2.4
+
+[[zones.spawns]]
+monster_id = "drowned_votary"
+pos = { x = -13.0, z = 13.0 }
+count = 2
+spread = 2.2
+
+[[zones.spawns]]
+monster_id = "drowned_votary"
+pos = { x = 14.0, z = 14.0 }
+count = 3
+spread = 2.4
+
+[[zones.spawns]]
+monster_id = "abyssal_votary"
+pos = { x = -16.0, z = -20.0 }
+
+[[zones.spawns]]
+monster_id = "abyssal_votary"
+pos = { x = 17.0, z = 21.0 }
+
+[[zones.bosses]]
+id = "boss_echo_warden"
+display_name = "The Echo Warden"
+is_titan = false
+level = 40
+base_hp = 40000.0         # 4-player baseline; solo = 0.45x (18000)
+base_damage = 160.0
+monster_id = "echo_warden"
+spawn_pos = { x = 0.0, z = -30.0 }
+
 [[zones]]
 id = "titan_sanctum"
 display_name = "Sanctum of the First Titan"

@@ -366,3 +366,157 @@ value = 80.0
 stat = "healing_power"
 op = "flat"
 value = 10.0
+
+# --- Sunken Temple of Echoes (levels 25-45) --------------------------------------------------
+
+[[items]]
+id = "tidecaller_hook"
+display_name = "Tidecaller Hook"
+description = "A votary's temple hook. Its bronze crescent still drips, whatever the weather."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "weapon"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 28
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 62.0
+
+[[items.stat_modifiers]]
+stat = "strength"
+op = "flat"
+value = 12.0
+
+[[items]]
+id = "tideworn_vestment"
+display_name = "Tideworn Vestment"
+description = "Layered temple robes, heavy with seawater and barnacle-shell plates."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "chest"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 28
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 70.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 260.0
+
+[[items]]
+id = "tideworn_sandals"
+display_name = "Tideworn Sandals"
+description = "Cork-soled sandals that walk on flooded stone as if it were dry."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "boots"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 28
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 12.0
+
+[[items.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = 0.06
+
+[[items]]
+id = "bellhelm_of_the_deep"
+display_name = "Bellhelm of the Deep"
+description = "A votary's bronze bell-helm. You hear the temple ringing inside it. Dropped by the Echo Warden."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "helm"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 30
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 45.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 14.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 40.0
+
+[[items]]
+id = "echoing_chime"
+display_name = "Echoing Chime"
+description = "A sliver of the Warden's bell on a cord. Every strike you land rings twice."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "amulet"
+
+[items.requirements]
+min_level = 30
+
+[[items.stat_modifiers]]
+stat = "crit_chance"
+op = "flat"
+value = 0.03
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 30.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 30.0
+
+[[items]]
+id = "drowned_signet"
+display_name = "Drowned Signet"
+description = "A verdigris ring pried from a votary's finger. Fits either hand."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "unbound" }
+equip_slot = "ring1"
+
+[items.requirements]
+min_level = 26
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 120.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 6.0

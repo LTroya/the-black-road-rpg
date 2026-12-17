@@ -279,6 +279,313 @@ chance = 0.25
 min_quantity = 1
 max_quantity = 1
 
+# --- Sunken Temple of Echoes (levels 25-45) -------------------------------------------------
+
+# Acolytes of the flooded temple who never stopped ringing its bells.
+[[monsters]]
+id = "drowned_votary"
+display_name = "Drowned Votary"
+visual_rig_id = "rig_drowned_votary"
+rank = "normal"
+level = 30
+max_hp = 1500.0
+damage = 58.0
+armor = 85.0
+magic_resist = 60.0
+attack_range = 2.2
+attack_interval_secs = 1.9
+move_speed = 4.4
+aggro_radius = 9.0
+leash_radius = 22.0
+respawn_secs = 30.0
+
+[monsters.loot]
+gold_min = 8
+gold_max = 18
+
+[[monsters.loot.drops]]
+item_template_id = "mat_runed_whetstone"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "mat_quicksilver_vial"
+chance = 0.2
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "tideworn_sandals"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "drowned_signet"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
+# The temple's high votaries: bigger, ink-violet, and they rake the whole front with their hook.
+[[monsters]]
+id = "abyssal_votary"
+display_name = "Abyssal Votary"
+visual_rig_id = "rig_abyssal_votary"
+rank = "elite"
+level = 34
+max_hp = 5200.0
+damage = 92.0
+armor = 120.0
+magic_resist = 90.0
+attack_range = 2.6
+attack_interval_secs = 2.0
+move_speed = 4.5
+aggro_radius = 10.0
+leash_radius = 24.0
+respawn_secs = 60.0
+
+# `*_undertow_sweep` -> the votary rig's Undertow_Sweep clip.
+[[monsters.skills]]
+id = "abyssal_undertow_sweep"
+display_name = "Undertow Sweep"
+cooldown_secs = 9.0
+windup_secs = 1.4
+radius = 3.0
+forward_offset = 1.8
+trigger_range = 3.5
+damage_multiplier = 1.8
+vfx_id = "vfx_undertow"
+
+[monsters.loot]
+gold_min = 30
+gold_max = 60
+
+[[monsters.loot.drops]]
+item_template_id = "mat_runed_whetstone"
+chance = 0.8
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_quicksilver_vial"
+chance = 0.7
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_obsidian_hilt"
+chance = 0.12
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "tidecaller_hook"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "tideworn_vestment"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "tideworn_sandals"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "drowned_signet"
+chance = 0.15
+min_quantity = 1
+max_quantity = 1
+
+# The temple's great bell given a body to guard it. Level, HP (by party size) and damage come from
+# zones.toml ([[zones.bosses]] boss_echo_warden); the numbers below are its solo fallback.
+[[monsters]]
+id = "echo_warden"
+display_name = "The Echo Warden"
+visual_rig_id = "rig_echo_warden"
+rank = "boss"
+level = 40
+max_hp = 18000.0
+damage = 160.0
+armor = 180.0
+magic_resist = 120.0
+attack_range = 3.6
+attack_interval_secs = 2.8
+move_speed = 3.4
+aggro_radius = 14.0
+leash_radius = 22.0
+respawn_secs = 120.0
+corpse_secs = 8.0
+xp_reward = 6000
+
+# Skill ids share words with the rig's clips (`*_toll_strike` -> Toll_Strike,
+# `*_resounding_toll` -> Resounding_Toll, `*_echo_wave` -> Echo_Wave, `*_undertow` -> Undertow).
+
+# The striker comes down in front of it: tanks sidestep, everyone else keeps out of the front.
+[[monsters.skills]]
+id = "warden_toll_strike"
+display_name = "Toll Strike"
+cooldown_secs = 9.0
+windup_secs = 1.6
+radius = 3.4
+forward_offset = 2.6
+trigger_range = 5.5
+damage_multiplier = 2.2
+vfx_id = "vfx_toll_strike"
+
+# It rings its own bell: the shockwave hits everyone close. Melee must step out.
+[[monsters.skills]]
+id = "warden_resounding_toll"
+display_name = "Resounding Toll"
+cooldown_secs = 14.0
+windup_secs = 2.0
+radius = 6.5
+aim = "caster"
+trigger_range = 5.0
+damage_multiplier = 1.8
+school = "magical"
+vfx_id = "vfx_resounding_toll"
+
+# The toll echoes back under every hero, twice: the whole party keeps moving.
+[[monsters.skills]]
+id = "warden_echo_wave"
+display_name = "Echo Wave"
+cooldown_secs = 15.0
+windup_secs = 2.0
+radius = 2.8
+aim = "each_player"
+trigger_range = 30.0
+damage_multiplier = 1.6
+school = "magical"
+repeats = 1
+repeat_windup_secs = 1.1
+vfx_id = "vfx_echo_wave"
+
+# Phase 3: the chained claw rakes the target three times, each with its own short tell.
+[[monsters.skills]]
+id = "warden_undertow"
+display_name = "Undertow"
+cooldown_secs = 11.0
+windup_secs = 1.2
+radius = 2.6
+aim = "target"
+trigger_range = 10.0
+damage_multiplier = 1.4
+repeats = 2
+repeat_windup_secs = 0.8
+vfx_id = "vfx_undertow"
+
+# 1 Vigil        (100-60%): one readable attack, long tells and a long punish window after it.
+# 2 Tolling      ( 60-30%): it rings its bell and the echoes chase the party; votaries answer.
+# 3 Drowned Choir( 30- 0%): combos, short tells, an Abyssal Votary joins the choir.
+[[monsters.phases]]
+name = "Vigil"
+hp_below = 1.0
+skills = ["warden_toll_strike"]
+recovery_secs = 2.6
+recovery_status = "staggered"
+
+[[monsters.phases]]
+name = "Tolling"
+hp_below = 0.6
+skills = ["warden_toll_strike", "warden_resounding_toll", "warden_echo_wave"]
+windup_scale = 0.8
+cooldown_scale = 0.85
+attack_speed_bonus = 0.15
+recovery_secs = 1.5
+recovery_status = "staggered"
+transition_secs = 2.2
+
+[[monsters.phases.summons]]
+monster_id = "drowned_votary"
+count = 2
+every_secs = 22.0
+on_enter = true
+max_alive = 4
+
+[[monsters.phases]]
+name = "Drowned Choir"
+hp_below = 0.3
+skills = ["warden_undertow", "warden_resounding_toll", "warden_echo_wave"]
+windup_scale = 0.6
+cooldown_scale = 0.65
+attack_speed_bonus = 0.3
+move_speed_bonus = 0.2
+recovery_secs = 0.7
+recovery_status = "staggered"
+transition_secs = 2.2
+
+[[monsters.phases.summons]]
+monster_id = "abyssal_votary"
+count = 1
+on_enter = true
+max_alive = 1
+
+[[monsters.phases.summons]]
+monster_id = "drowned_votary"
+count = 2
+every_secs = 18.0
+max_alive = 4
+
+[monsters.loot]
+gold_min = 140
+gold_max = 260
+
+[[monsters.loot.drops]]
+item_template_id = "mat_runed_whetstone"
+chance = 1.0
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_quicksilver_vial"
+chance = 0.8
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_adamantium_ingot"
+chance = 0.5
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_obsidian_hilt"
+chance = 0.35
+min_quantity = 1
+max_quantity = 1
+
+# The bell's last toll wakes something far below.
+[[monsters.loot.drops]]
+item_template_id = "stone_kronos_echo"
+chance = 0.2
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "bellhelm_of_the_deep"
+chance = 0.4
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "echoing_chime"
+chance = 0.35
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "tideworn_vestment"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
 # --- Sanctum of the First Titan ----------------------------------------------------------------
 
 # Splinters of the Colossus: called in from phase 2 on, they rush the healer/caster line.
@@ -335,7 +642,7 @@ radius = 5.0
 forward_offset = 3.5
 trigger_range = 8.0
 damage_multiplier = 2.0
-vfx_id = "vfx_ground_slam"
+vfx_id = "vfx_titan_stomp"
 
 # Rips plates off its own body and hurls them at the target: three impacts that chase them.
 [[monsters.skills]]
@@ -349,7 +656,7 @@ trigger_range = 28.0
 damage_multiplier = 1.4
 repeats = 2
 repeat_windup_secs = 0.9
-vfx_id = "vfx_boulder_toss"
+vfx_id = "vfx_shard_volley"
 
 # The core flares: a burst around its feet. Melee must step out.
 [[monsters.skills]]
@@ -362,7 +669,7 @@ aim = "caster"
 trigger_range = 6.5
 damage_multiplier = 1.8
 school = "magical"
-vfx_id = "vfx_rootquake"
+vfx_id = "vfx_core_pulse"
 
 # Shards fall on every hero at once, twice: the whole party has to keep moving.
 [[monsters.skills]]
@@ -377,7 +684,7 @@ damage_multiplier = 1.5
 school = "magical"
 repeats = 1
 repeat_windup_secs = 1.3
-vfx_id = "vfx_boulder_toss"
+vfx_id = "vfx_shard_rain"
 
 # Inverted circle: the Titan drags the sky down on the sanctum. Only the ground right under it is
 # safe; everyone outside the circle takes a crushing hit. Usually followed by a Core Pulse.
@@ -392,7 +699,7 @@ trigger_range = 45.0
 damage_multiplier = 3.2
 school = "magical"
 safe_inside = true
-vfx_id = "vfx_rootquake"
+vfx_id = "vfx_gravity_collapse"
 
 # Final phase combo: four fists that chase the target, each with its own short tell.
 [[monsters.skills]]
@@ -406,7 +713,7 @@ trigger_range = 14.0
 damage_multiplier = 1.6
 repeats = 3
 repeat_windup_secs = 0.8
-vfx_id = "vfx_ground_slam"
+vfx_id = "vfx_worldbreaker"
 
 # Phases:
 # 1 Awakening    (100-70%): two attacks, long tells, long staggers to punish.
