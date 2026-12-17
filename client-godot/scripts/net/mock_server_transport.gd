@@ -12,6 +12,8 @@ const ARENA_HALF_EXTENT := 18.0
 const HERO_ID := 2
 ## Matches `sanctuary_town.waypoint_pos` in `data/zones.toml`.
 const MOCK_WAYPOINT_POS := Vector3(-8.5, 0.0, -1.0)
+## Baked server obstacles per zone (`scripts/bake-client-data.py`).
+const BAKED_OBSTACLES_PATH := "res://data/obstacles.json"
 const DUMMY_STANDARD_ID := 1
 const DUMMY_ARMORED_ID := 3
 
@@ -135,8 +137,22 @@ func connect_to_endpoint(
 			"use_radius": 4.5,
 			"destinations": [{"zone_id": "ashen_road", "display_name": "The Ashen Road", "route": "road", "recommended_level_min": 1, "recommended_level_max": 25}],
 		},
+		"obstacles": baked_zone_obstacles("sanctuary_town"),
 	})
 	_emit_snapshot()
+
+
+## The zone's server obstacles as baked by `scripts/bake-client-data.py` (raw `ObstacleDef`s, the
+## shape the server sends), so the offline town looks like the real one; `[]` when not baked.
+## The sandbox itself does not collide against them.
+static func baked_zone_obstacles(zone_id: String) -> Array:
+	if not FileAccess.file_exists(BAKED_OBSTACLES_PATH):
+		return []
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(BAKED_OBSTACLES_PATH))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return []
+	var list: Variant = (parsed as Dictionary).get(zone_id, [])
+	return Protocol.normalize_obstacles(list)
 
 
 func disconnect_transport(reason: String = "Stopped local sandbox") -> void:

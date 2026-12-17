@@ -4,6 +4,7 @@ use rpg_core::casting::{class_hotbar, status_stat_modifiers, ActiveStatus};
 use rpg_core::classes::{AutoAttackResourceGain, ClassDef, ResourceType};
 use rpg_core::ids::{AbilityId, BossId, ClassId, EntityId, MonsterId};
 use rpg_core::monsters::{MonsterDef, MonsterRank, MONSTER_BASE_STATS};
+use rpg_core::navigation::PathFollower;
 use rpg_core::protocol::{
     AbilityCooldownSnapshot, AbilitySlotInfo, CastTarget, CastingSnapshot, EntityDescriptor,
     EntityKind, EntitySnapshot, Vec2,
@@ -164,6 +165,8 @@ pub struct SimEntity {
     pub resource: f32,
     pub attack_range: f32,
     pub move_target: Option<Vec2>,
+    /// Remembered route around scenery (chase, click-to-move, leash, cast approach).
+    pub path: PathFollower,
     pub attack_target: Option<EntityId>,
     pub attack_cooldown_secs: f32,
     pub stat_profile: StatProfile,
@@ -222,6 +225,7 @@ impl SimEntity {
             stats,
             attack_range: class_def.attack_range.max(1.0),
             move_target: None,
+            path: PathFollower::default(),
             attack_target: None,
             attack_cooldown_secs: 0.0,
             stat_profile,
@@ -280,6 +284,7 @@ impl SimEntity {
             stats,
             attack_range: 0.0,
             move_target: None,
+            path: PathFollower::default(),
             attack_target: None,
             attack_cooldown_secs: 0.0,
             stat_profile,
@@ -347,6 +352,7 @@ impl SimEntity {
             stats,
             attack_range: def.attack_range,
             move_target: None,
+            path: PathFollower::default(),
             attack_target: None,
             attack_cooldown_secs: 0.0,
             stat_profile,

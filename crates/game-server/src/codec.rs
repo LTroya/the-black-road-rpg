@@ -92,6 +92,16 @@ mod tests {
             waypoint: None,
             quests: vec![],
             altars: vec![],
+            obstacles: vec![
+                rpg_core::navigation::ObstacleDef::circle("boulder", Vec2::new(4.0, -2.5), 1.25),
+                rpg_core::navigation::ObstacleDef::rect(
+                    "wall",
+                    Vec2::new(-12.0, 0.0),
+                    0.45,
+                    11.0,
+                    30.0,
+                ),
+            ],
         };
         let encoded_json = encode_server_message(&welcome, WireFormat::Json).unwrap();
         let Message::Text(s) = encoded_json else {

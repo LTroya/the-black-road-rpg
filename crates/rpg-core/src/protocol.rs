@@ -809,6 +809,10 @@ pub enum ServerMessage {
         /// Titan altars in the zone.
         #[serde(default)]
         altars: Vec<AltarView>,
+        /// The zone's solid scenery, exactly as the server collides against it; clients draw
+        /// one prop per obstacle (by `kind`).
+        #[serde(default)]
+        obstacles: Vec<crate::navigation::ObstacleDef>,
     },
     EntitySpawned {
         entity: EntityDescriptor,

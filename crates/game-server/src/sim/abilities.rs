@@ -151,12 +151,24 @@ impl RoomSim {
         let caster = &self.entities[&caster_id];
         let (from, speed) = (caster.pos, caster.stats.move_speed);
         let to = self.target_pos(caster_id, queued.target);
-        let needed = (from.distance_to(to) - (ability.range - APPROACH_MARGIN).max(0.0)).max(0.0);
-        let step = (speed * dt).min(needed);
-        let next = self.clamp_walkable_pos(from + (to - from).normalized().scale(step));
+        // Straight approaches stop just inside range; around scenery (or without line of sight)
+        // walk the path at full speed until the target is in range and in sight.
+        let step = if self.nav.segment_clear(from, to) {
+            let needed =
+                (from.distance_to(to) - (ability.range - APPROACH_MARGIN).max(0.0)).max(0.0);
+            (speed * dt).min(needed)
+        } else {
+            speed * dt
+        };
+        let nav = &self.nav;
         if let Some(caster) = self.entities.get_mut(&caster_id) {
+            let next = caster.path.advance(nav, from, to, step);
+            caster.facing_radians = if next.distance_to(from) > 1e-4 {
+                from.facing_angle_to(next)
+            } else {
+                from.facing_angle_to(to)
+            };
             caster.pos = next;
-            caster.facing_radians = from.facing_angle_to(to);
         }
         true
     }
@@ -689,10 +701,11 @@ impl RoomSim {
         let Some(caster) = self.entities.get(&caster_id) else {
             return false;
         };
-        is_in_cast_range(
-            ability,
-            caster.pos.distance_to(self.target_pos(caster_id, target)),
-        )
+        let target_pos = self.target_pos(caster_id, target);
+        // Spells aimed at another entity also need a clear line of sight past scenery.
+        let in_sight = !matches!(target, ResolvedTarget::Entity(id) if id != caster_id)
+            || self.nav.line_of_sight(caster.pos, target_pos);
+        in_sight && is_in_cast_range(ability, caster.pos.distance_to(target_pos))
     }
 
     fn target_still_valid(&self, ability: &AbilityDef, target: ResolvedTarget) -> bool {

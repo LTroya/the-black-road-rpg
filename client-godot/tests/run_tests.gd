@@ -608,7 +608,59 @@ func _test_main_scene_instantiation() -> void:
 	for zone in ["cinderwood", "sunken_temple", "titan_sanctum"]:
 		main.zone_manager.ensure_zone_loaded(zone)
 		_assert(main.zone_manager.current_zone_id == zone and ResourceLoader.exists("res://scenes/zones/%s.tscn" % zone), "%s has its own zone scene" % zone)
+	_test_zone_obstacles(main)
 	instance.free()
+
+
+## Server obstacles (`Welcome.obstacles`) become exactly one prop each, where the server collides.
+func _test_zone_obstacles(main: MainClient) -> void:
+	var welcome := Protocol.normalize_welcome({"your_entity_id": 2, "zone_id": "ashen_road", "entities": [], "obstacles": [
+		{"kind": "boulder", "shape": "circle", "pos": {"x": 12.0, "z": -6.0}, "radius": 0.9},
+		{"kind": "wall", "shape": "rect", "pos": {"x": -12.0, "z": 0.0}, "half_x": 0.45, "half_z": 11.0, "rotation_deg": 90.0},
+		{"kind": "lava_lake", "shape": "hexagon", "pos": {"x": 0.0, "z": 0.0}},
+	]})
+	var parsed: Array = welcome["obstacles"]
+	_assert(parsed.size() == 2, "Welcome keeps circle/rect obstacles and drops unknown shapes")
+	_assert(parsed[0]["pos"] == Vector3(12.0, 0.0, -6.0) and is_equal_approx(parsed[0]["radius"], 0.9), "Circle obstacles keep position and radius")
+	_assert(is_equal_approx(parsed[1]["rotation"], PI * 0.5) and is_equal_approx(parsed[1]["half_z"], 11.0), "Rect obstacles turn in radians like Node3D.rotation.y")
+
+	var kinds := {
+		"sanctuary_town": ["pillar", "wall", "brazier", "crate"],
+		"ashen_road": ["boulder", "dead_tree", "standing_stone", "waystone"],
+		"cinderwood": ["charred_trunk", "stump"],
+		"sunken_temple": ["column", "rune_pillar", "rubble"],
+		"titan_sanctum": ["column", "rune_pillar", "rubble"],
+	}
+	var circles := ["boulder", "dead_tree", "brazier", "charred_trunk", "stump", "rubble"]
+	for zone in kinds:
+		main.zone_manager.ensure_zone_loaded(zone)
+		var list: Array = []
+		var i := 0
+		for kind in kinds[zone] + ["unknown_monolith"]:
+			var pos := {"x": -8.0 + 4.0 * i, "z": 15.0}
+			if kind in circles:
+				list.append({"kind": kind, "shape": "circle", "pos": pos, "radius": 0.7})
+			else:
+				list.append({"kind": kind, "shape": "rect", "pos": pos, "half_x": 0.8, "half_z": 0.5, "rotation_deg": 30.0})
+			i += 1
+		var obstacles := Protocol.normalize_obstacles(list)
+		main.zone_manager.set_obstacles(obstacles)
+		var props := main.zone_manager.obstacle_root()
+		_assert(props != null and props.get_child_count() == obstacles.size(), "%s draws one prop per obstacle (unknown kinds fall back to a block)" % zone)
+		if props == null:
+			continue
+		var placed := true
+		for k in obstacles.size():
+			var at := (props.get_child(k) as Node3D).position
+			var want: Vector3 = obstacles[k]["pos"]
+			placed = placed and Vector2(at.x - want.x, at.z - want.z).length() < 0.01
+		_assert(placed, "%s props stand exactly on the server obstacles" % zone)
+		main.zone_manager.set_obstacles([])
+		_assert(main.zone_manager.obstacle_root().get_child_count() == 0, "%s clears its obstacle props for an empty list" % zone)
+
+	if FileAccess.file_exists(MockServerTransport.BAKED_OBSTACLES_PATH):
+		var town := MockServerTransport.baked_zone_obstacles("sanctuary_town")
+		_assert(town.size() >= 10 and town.any(func(o): return o["kind"] == "wall"), "Offline sandbox gets the town's baked server obstacles")
 
 
 func _test_periodic_ticks(main: MainClient) -> void:
@@ -926,6 +978,8 @@ func _test_live_game_server_roundtrip(url: String, fmt: GameTransport.WireFormat
 			if str(ent.get("kind", "")) == "enemy" and CharacterRig.has_rig(str(ent.get("visual_rig_id", ""))):
 				ranks[str(ent.get("rank", ""))] = true
 		_assert(ranks.has("normal") and ranks.has("elite") and ranks.has("boss"), "Live %s WS Ashen Road sends normal, elite and boss monsters with client rigs" % label)
+		var obstacles: Array = state["welcome"].get("obstacles", [])
+		_assert(obstacles.size() >= 20 and obstacles.any(func(o): return o["kind"] == "standing_stone"), "Live %s WS Ashen Road Welcome carries the server's obstacles (%d)" % [label, obstacles.size()])
 
 	ws.disconnect_transport()
 	ws.free()

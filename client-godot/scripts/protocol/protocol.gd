@@ -206,7 +206,34 @@ static func normalize_welcome(dict: Dictionary) -> Dictionary:
 		"waypoint": normalize_waypoint(dict.get("waypoint", null)),
 		"quests": dict.get("quests", []) if typeof(dict.get("quests")) == TYPE_ARRAY else [],
 		"altars": normalize_altars(dict.get("altars", [])),
+		"obstacles": normalize_obstacles(dict.get("obstacles", [])),
 	}
+
+
+## The zone's solid scenery (`ObstacleDef`s) exactly as the server collides against it:
+## `shape` "circle" uses `radius`; "rect" uses `half_x` / `half_z` turned by `rotation`
+## (radians, the same as a Node3D's `rotation.y`).
+static func normalize_obstacles(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		var shape := str(d.get("shape", "circle"))
+		if shape != "circle" and shape != "rect":
+			continue
+		out.append({
+			"kind": str(d.get("kind", "")),
+			"shape": shape,
+			"pos": vec2_from_dict(d.get("pos", {})),
+			"radius": float(d.get("radius", 0.0)),
+			"half_x": float(d.get("half_x", 0.0)),
+			"half_z": float(d.get("half_z", 0.0)),
+			"rotation": deg_to_rad(float(d.get("rotation_deg", 0.0))),
+		})
+	return out
 
 
 ## `AltarView`s of the zone's Titans. `stones_carried` is -1 for sandbox heroes (free awakening).

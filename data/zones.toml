@@ -12,6 +12,131 @@ client_scene_id = "res://scenes/zones/sanctuary_town.tscn"
 connected_zones = ["ashen_road"]
 waypoint_pos = { x = -8.5, z = -1.0 }
 
+# Solid scenery (rpg_core::navigation; clients draw one prop per obstacle): the courtyard
+# pillars, walls, braziers and crates.
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = -12.0, z = -11.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = 12.0, z = -11.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = -12.0, z = 11.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = 12.0, z = 11.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = -12.0, z = 0.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = 12.0, z = 0.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = -5.0, z = -11.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "pillar"
+shape = "rect"
+pos = { x = 5.0, z = -11.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "wall"
+shape = "rect"
+pos = { x = -12.0, z = 0.0 }
+half_x = 0.45
+half_z = 11.0
+
+[[zones.obstacles]]
+kind = "wall"
+shape = "rect"
+pos = { x = 12.0, z = 0.0 }
+half_x = 0.45
+half_z = 11.0
+
+[[zones.obstacles]]
+kind = "wall"
+shape = "rect"
+pos = { x = -8.5, z = -11.0 }
+half_x = 3.5
+half_z = 0.45
+
+[[zones.obstacles]]
+kind = "wall"
+shape = "rect"
+pos = { x = 8.5, z = -11.0 }
+half_x = 3.5
+half_z = 0.45
+
+[[zones.obstacles]]
+kind = "brazier"
+shape = "circle"
+pos = { x = -7.6, z = -7.2 }
+radius = 0.85
+
+[[zones.obstacles]]
+kind = "brazier"
+shape = "circle"
+pos = { x = 7.6, z = -7.2 }
+radius = 0.85
+
+[[zones.obstacles]]
+kind = "brazier"
+shape = "circle"
+pos = { x = -7.6, z = 5.2 }
+radius = 0.85
+
+[[zones.obstacles]]
+kind = "brazier"
+shape = "circle"
+pos = { x = 7.6, z = 5.2 }
+radius = 0.85
+
+[[zones.obstacles]]
+kind = "crate"
+shape = "rect"
+pos = { x = 9.2, z = -2.5 }
+half_x = 0.55
+half_z = 0.55
+
+[[zones.obstacles]]
+kind = "crate"
+shape = "rect"
+pos = { x = 9.6, z = -1.1 }
+half_x = 0.4
+half_z = 0.4
+
 [[zones]]
 id = "ashen_road"
 display_name = "The Ashen Road"
@@ -66,6 +191,124 @@ base_hp = 4000.0          # 4-player baseline; solo = 0.45x (1800)
 base_damage = 50.0
 monster_id = "mossback_golem"
 spawn_pos = { x = 0.0, z = 30.0 }
+
+# Solid scenery: the golem circle's standing stones (open toward the road), ruined waystones,
+# and boulders / dead trees scattered off the road and the camps.
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = 5.99, z = 22.76 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = 50.4
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = 9.07, z = 27.52 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = 15.3
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = 8.84, z = 33.18 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = -19.8
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = 5.41, z = 37.69 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = -54.9
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = -5.41, z = 37.69 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = -125.1
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = -8.84, z = 33.18 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = -160.2
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = -9.07, z = 27.52 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = 164.7
+
+[[zones.obstacles]]
+kind = "standing_stone"
+shape = "rect"
+pos = { x = -5.99, z = 22.76 }
+half_x = 0.45
+half_z = 0.35
+rotation_deg = 129.6
+
+[[zones.obstacles]]
+kind = "waystone"
+shape = "rect"
+pos = { x = -3.9, z = -30.0 }
+half_x = 0.3
+half_z = 0.22
+rotation_deg = 12.0
+
+[[zones.obstacles]]
+kind = "waystone"
+shape = "rect"
+pos = { x = -3.9, z = -18.0 }
+half_x = 0.3
+half_z = 0.22
+rotation_deg = -18.0
+
+[[zones.obstacles]]
+kind = "waystone"
+shape = "rect"
+pos = { x = 3.9, z = 8.0 }
+half_x = 0.3
+half_z = 0.22
+rotation_deg = 9.0
+
+[[zones.obstacles]]
+kind = "waystone"
+shape = "rect"
+pos = { x = -3.9, z = 18.0 }
+half_x = 0.3
+half_z = 0.22
+rotation_deg = -6.0
+
+[[zones.clear_lanes]]
+from = { x = 0.0, z = -40.0 }
+to = { x = 0.0, z = 21.0 }
+half_width = 4.0
+
+[[zones.obstacle_scatter]]
+kind = "boulder"
+count = 34
+radius_min = 0.5
+radius_max = 1.1
+seed = 7120051
+
+[[zones.obstacle_scatter]]
+kind = "dead_tree"
+count = 18
+radius_min = 0.35
+radius_max = 0.45
+seed = 7120052
 
 [[zones]]
 id = "cinderwood"
@@ -135,6 +378,88 @@ base_damage = 95.0
 monster_id = "cinder_phoenix"
 spawn_pos = { x = 0.0, z = -30.0 }
 
+# Solid scenery: the ring of burnt trunks round the pyre (open toward the trail), charred
+# trunks and smouldering stumps scattered off the trail and the camps.
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = -5.76, z = -22.07 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = -8.87, z = -25.83 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = -9.78, z = -30.62 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = -8.27, z = -35.25 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = -4.72, z = -38.59 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = 4.72, z = -38.59 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = 8.27, z = -35.25 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = 9.78, z = -30.62 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = 8.87, z = -25.83 }
+radius = 0.5
+
+[[zones.obstacles]]
+kind = "charred_trunk"
+shape = "circle"
+pos = { x = 5.76, z = -22.07 }
+radius = 0.5
+
+[[zones.clear_lanes]]
+from = { x = 0.0, z = 12.0 }
+to = { x = 0.0, z = -21.0 }
+half_width = 3.6
+
+[[zones.obstacle_scatter]]
+kind = "charred_trunk"
+count = 46
+radius_min = 0.4
+radius_max = 0.55
+seed = 9317204
+
+[[zones.obstacle_scatter]]
+kind = "stump"
+count = 14
+radius_min = 0.35
+radius_max = 0.6
+seed = 9317205
+
 [[zones]]
 id = "sunken_temple"
 display_name = "Sunken Temple of Echoes"
@@ -191,6 +516,168 @@ base_damage = 160.0
 monster_id = "echo_warden"
 spawn_pos = { x = 0.0, z = -30.0 }
 
+# Solid scenery: the avenue colonnade, the rune circle's pillars (gate toward the entrance)
+# and fallen masonry scattered off the avenue and the camps.
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = -14.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = -6.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 2.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 10.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 18.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 26.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = -14.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = -6.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 2.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 10.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 18.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 26.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 10.5, z = -30.0 }
+half_x = 0.6
+half_z = 0.4
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 9.09, z = -24.75 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -30.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 5.25, z = -20.91 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -60.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -5.25, z = -20.91 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -120.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -9.09, z = -24.75 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -150.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -10.5, z = -30.0 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -180.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -9.09, z = -35.25 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = 150.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 9.09, z = -35.25 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = 30.0
+
+[[zones.clear_lanes]]
+from = { x = 0.0, z = -40.0 }
+to = { x = 0.0, z = 40.0 }
+half_width = 4.0
+
+[[zones.obstacle_scatter]]
+kind = "rubble"
+count = 30
+radius_min = 0.5
+radius_max = 1.0
+seed = 4127
+
 [[zones]]
 id = "titan_sanctum"
 display_name = "Sanctum of the First Titan"
@@ -214,3 +701,189 @@ monster_id = "shattered_colossus"
 summoning_item_id = "stone_kronos_echo"
 altar_pos = { x = 0.0, z = -14.0 }
 spawn_pos = { x = 0.0, z = -24.0 }
+
+# Solid scenery: the avenue colonnade, the rune circle's pillars (gate toward the entrance)
+# and fallen masonry scattered off the avenue and the camps.
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = -14.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = -6.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 2.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 10.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 18.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = -6.5, z = 26.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = -14.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = -6.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 2.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 10.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 18.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "column"
+shape = "rect"
+pos = { x = 6.5, z = 26.0 }
+half_x = 0.8
+half_z = 0.8
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 10.5, z = -26.0 }
+half_x = 0.6
+half_z = 0.4
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 9.09, z = -20.75 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -30.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 5.25, z = -16.91 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -60.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -5.25, z = -16.91 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -120.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -9.09, z = -20.75 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -150.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -10.5, z = -26.0 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = -180.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -9.09, z = -31.25 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = 150.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = -5.25, z = -35.09 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = 120.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 0.0, z = -36.5 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = 90.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 5.25, z = -35.09 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = 60.0
+
+[[zones.obstacles]]
+kind = "rune_pillar"
+shape = "rect"
+pos = { x = 9.09, z = -31.25 }
+half_x = 0.6
+half_z = 0.4
+rotation_deg = 30.0
+
+[[zones.clear_lanes]]
+from = { x = 0.0, z = -40.0 }
+to = { x = 0.0, z = 40.0 }
+half_width = 4.0
+
+[[zones.obstacle_scatter]]
+kind = "rubble"
+count = 30
+radius_min = 0.5
+radius_max = 1.0
+seed = 9001

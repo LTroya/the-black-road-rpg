@@ -4,6 +4,7 @@ use thiserror::Error;
 use crate::ids::{
     AccountId, BossId, CharacterId, ClassId, ItemTemplateId, LobbyId, MonsterId, ZoneId,
 };
+use crate::navigation::{ClearLaneDef, ObstacleDef, ObstacleScatterDef};
 use crate::protocol::Vec2;
 
 pub const DEFAULT_MAX_LOBBY_PLAYERS: u8 = 8;
@@ -244,6 +245,15 @@ pub struct ZoneDef {
     /// Where the waypoint stone stands; travel starts within `WAYPOINT_USE_RADIUS` of it.
     #[serde(default = "default_waypoint_pos")]
     pub waypoint_pos: Vec2,
+    /// Hand-placed solid scenery (walls, pillars, standing stones); see `navigation`.
+    #[serde(default)]
+    pub obstacles: Vec<ObstacleDef>,
+    /// Seeded solid scenery scattered over the free ground (boulders, dead trees).
+    #[serde(default)]
+    pub obstacle_scatter: Vec<ObstacleScatterDef>,
+    /// Roads and trails the scatter never blocks.
+    #[serde(default)]
+    pub clear_lanes: Vec<ClearLaneDef>,
 }
 
 fn default_waypoint_pos() -> Vec2 {

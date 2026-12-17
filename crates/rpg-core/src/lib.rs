@@ -7,6 +7,7 @@ pub mod economy;
 pub mod ids;
 pub mod items;
 pub mod monsters;
+pub mod navigation;
 pub mod progression;
 pub mod protocol;
 pub mod quests;

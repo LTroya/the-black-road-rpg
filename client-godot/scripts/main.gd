@@ -355,6 +355,7 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 	_local_entity_id = int(welcome.get("your_entity_id", 0))
 	var zone_id := str(welcome.get("zone_id", ZoneManager.DEFAULT_ZONE_ID))
 	zone_manager.ensure_zone_loaded(zone_id)
+	zone_manager.set_obstacles(welcome.get("obstacles", []))
 	hud.set_zone_name(zone_id)
 
 	var entities_list: Array = welcome.get("entities", [])

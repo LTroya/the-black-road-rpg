@@ -14,6 +14,8 @@ use crate::ids::{
 };
 use crate::items::{ItemTemplate, SetDef};
 use crate::monsters::{MonsterDef, MonsterRank};
+use crate::navigation::{zone_key_points, NavMap, ARENA_HALF_EXTENT};
+use crate::protocol::Vec2;
 use crate::quests::{QuestDef, QuestObjective};
 use crate::world::ZoneDef;
 
@@ -302,6 +304,7 @@ impl GameRegistry {
                     Some(_) => {}
                 }
             }
+            self.validate_zone_navigation(zone)?;
         }
 
         for m in self.monsters.values() {
@@ -334,6 +337,59 @@ impl GameRegistry {
             self.validate_quest(quest)?;
         }
 
+        Ok(())
+    }
+
+    /// Scenery must be well-formed and inside the arena, and every place the game sends a hero
+    /// (waypoint, camps, bosses, altars) must stay walkable and reachable from the entrance.
+    fn validate_zone_navigation(&self, zone: &ZoneDef) -> Result<(), RegistryError> {
+        let bad = |why: String| {
+            Err(RegistryError::InvalidData(format!(
+                "zone '{}' navigation: {why}",
+                zone.id
+            )))
+        };
+        for o in &zone.obstacles {
+            let inside = o.pos.x.abs() + o.bounding_radius() <= ARENA_HALF_EXTENT
+                && o.pos.z.abs() + o.bounding_radius() <= ARENA_HALF_EXTENT;
+            if !o.is_valid() || !inside || o.kind.trim().is_empty() {
+                return bad(format!(
+                    "obstacle '{}' at {:?} needs a kind, a positive size and to fit the arena",
+                    o.kind, o.pos
+                ));
+            }
+        }
+        for s in &zone.obstacle_scatter {
+            if s.kind.trim().is_empty()
+                || !(s.radius_min > 0.0 && s.radius_min <= s.radius_max && s.radius_max <= 4.0)
+            {
+                return bad(format!(
+                    "scatter '{}' needs a kind and 0 < radius_min <= radius_max <= 4",
+                    s.kind
+                ));
+            }
+        }
+        if zone
+            .clear_lanes
+            .iter()
+            .any(|l| !(l.half_width > 0.0 && l.from.is_finite() && l.to.is_finite()))
+        {
+            return bad("clear lanes need a positive half_width".to_owned());
+        }
+        if zone.obstacles.is_empty() && zone.obstacle_scatter.is_empty() {
+            return Ok(());
+        }
+        let nav = NavMap::for_zone(zone);
+        for (what, p) in zone_key_points(zone) {
+            if !nav.is_walkable(p) {
+                return bad(format!("{what} at {p:?} is inside scenery"));
+            }
+            if !nav.is_reachable(Vec2::ZERO, p) {
+                return bad(format!(
+                    "{what} at {p:?} cannot be reached from the entrance"
+                ));
+            }
+        }
         Ok(())
     }
 

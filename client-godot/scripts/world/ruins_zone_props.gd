@@ -3,8 +3,9 @@ extends Node3D
 ## Placeholder ruins for zones that have no hand-built biome yet (Sunken Temple, Titan Sanctum):
 ## broken colonnades, rubble, glowing pools and an optional rune circle, tinted per zone.
 ##
-## Presentation only and walkable everywhere: the server has no obstacles here, so props stay low
-## or sit outside the play area.
+## Solid scenery (the colonnade, the rune circle's pillars, fallen masonry) is drawn from the
+## server's `Welcome.obstacles` in `build_obstacles`, exactly where the server collides; everything
+## built here is flat or past the ±40 m edge.
 
 const PROP_ROOT_NAME := "GeneratedProps"
 const ARENA_HALF_EXTENT := 40.0
@@ -51,25 +52,7 @@ func _build() -> void:
 	# Flagstone avenue north from the entrance.
 	_box(root, Vector3(0.0, 0.01, 4.0), Vector3(6.0, 0.02, 70.0), mat_dark)
 
-	# Colonnades on both sides: some pillars intact, most broken.
-	for side in [-1.0, 1.0]:
-		var z := -30.0
-		while z < 34.0:
-			var h := 4.2 if rng.randf() < 0.3 else rng.randf_range(0.6, 2.4)
-			var x: float = side * 6.5
-			_box(root, Vector3(x, 0.2, z), Vector3(1.6, 0.4, 1.6), mat_dark)
-			_box(root, Vector3(x, 0.4 + h * 0.5, z), Vector3(1.0, h, 1.0), mat_stone)
-			if h < 2.5 and rng.randf() < 0.6:
-				var fallen := _box(root, Vector3(x + side * rng.randf_range(1.6, 2.6), 0.4, z + rng.randf_range(-1.0, 1.0)), Vector3(0.9, 0.9, 2.6), mat_stone)
-				fallen.rotation.y = rng.randf_range(-0.6, 0.6)
-			z += 8.0
-
-	# Rubble and glowing pools (flat, so they never suggest an obstacle).
-	for i in range(40):
-		var p := _free_spot(rng)
-		var s := rng.randf_range(0.4, 1.4)
-		var rock := _box(root, p + Vector3(0.0, s * 0.25, 0.0), Vector3(s, s * 0.5, s * rng.randf_range(0.7, 1.3)), mat_dark if rng.randf() < 0.5 else mat_stone)
-		rock.rotation = Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0, TAU), rng.randf_range(-0.2, 0.2))
+	# Glowing pools (flat, walkable).
 	for i in range(pools):
 		var p := _free_spot(rng)
 		var r := rng.randf_range(1.2, 3.2)
@@ -77,15 +60,8 @@ func _build() -> void:
 
 	if rune_circle:
 		var c := Vector3(0.0, 0.0, rune_circle_z)
-		var gate_dir := -signf(rune_circle_z)
 		_cylinder(root, c + Vector3(0.0, 0.02, 0.0), 9.0, 9.0, 0.04, 32, mat_dark)
-		for i in range(12):
-			var a := TAU * float(i) / 12.0
-			if sin(a) * gate_dir > 0.9:
-				continue  # gate facing the entrance (the Titan altar stands there)
-			var at := c + Vector3(cos(a), 0.0, sin(a)) * 10.5
-			_box(root, at + Vector3(0.0, 2.2, 0.0), Vector3(1.2, 4.4, 0.8), mat_stone).rotation.y = -a
-			_box(root, at + Vector3(0.0, 2.6, 0.0) - Vector3(cos(a), 0.0, sin(a)) * 0.42, Vector3(0.18, 1.4, 0.04), mat_glow).rotation.y = -a + PI * 0.5
+		# Its pillars (with a gate toward the entrance) are server obstacles.
 		_cylinder(root, c + Vector3(0.0, 0.05, 0.0), 7.6, 7.6, 0.02, 32, mat_glow)
 		var light := OmniLight3D.new()
 		light.position = c + Vector3(0.0, 3.0, 0.0)
@@ -102,6 +78,36 @@ func _build() -> void:
 			var h := rng.randf_range(2.0, 5.0)
 			_box(root, p + Vector3(0.0, h * 0.5, 0.0), Vector3(3.2, h, 3.2), mat_stone if rng.randf() < 0.5 else mat_dark).rotation.y = rng.randf_range(-0.3, 0.3)
 		t += 3.4
+
+
+## One prop per server obstacle: colonnade columns (some broken, some intact), the rune circle's
+## glowing pillars and heaps of fallen masonry.
+func build_obstacles(obstacles: Array) -> void:
+	var root := ObstacleProps.reset_root(self)
+	var mat_stone := _mat(stone_color, 0.9)
+	var mat_dark := _mat(stone_color * 0.55, 0.95)
+	var mat_glow := _glow(accent_color)
+	for o in obstacles:
+		var rng := ObstacleProps.rng_for(o)
+		var size := ObstacleProps.footprint(o)
+		var pivot := ObstacleProps.pivot(root, o)
+		match str(o.get("kind", "")):
+			"column":
+				var h := 4.2 if rng.randf() < 0.3 else rng.randf_range(0.6, 2.4)
+				_box(pivot, Vector3(0.0, 0.2, 0.0), Vector3(size.x, 0.4, size.y), mat_dark)
+				_box(pivot, Vector3(0.0, 0.4 + h * 0.5, 0.0), Vector3(size.x * 0.62, h, size.y * 0.62), mat_stone)
+			"rune_pillar":
+				_box(pivot, Vector3(0.0, 2.2, 0.0), Vector3(size.x, 4.4, size.y), mat_stone)
+				# The glyph faces the circle's centre (the pillar's local -X).
+				_box(pivot, Vector3(-size.x * 0.5 - 0.01, 2.6, 0.0), Vector3(0.04, 1.4, 0.18), mat_glow)
+			"rubble":
+				for k in range(rng.randi_range(2, 3)):
+					var s := size.x * rng.randf_range(0.45, 0.7)
+					var off := Vector3(rng.randf_range(-0.25, 0.25), 0.0, rng.randf_range(-0.25, 0.25)) * size.x
+					var rock := _box(pivot, off + Vector3(0.0, s * 0.3, 0.0), Vector3(s, s * 0.6, s * rng.randf_range(0.7, 1.2)), mat_dark if rng.randf() < 0.5 else mat_stone)
+					rock.rotation = Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0, TAU), rng.randf_range(-0.2, 0.2))
+			_:
+				ObstacleProps.add_fallback_at(pivot, o, mat_stone)
 
 
 func _free_spot(rng: RandomNumberGenerator) -> Vector3:

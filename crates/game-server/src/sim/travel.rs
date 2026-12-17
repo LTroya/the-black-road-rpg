@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rpg_core::classes::ResourceType;
 use rpg_core::ids::{CharacterId, EntityId, ZoneId};
+use rpg_core::navigation::NavMap;
 use rpg_core::protocol::{CombatEvent, ServerMessage, WaypointView};
 use rpg_core::world::{STARTING_WAYPOINT, WAYPOINT_USE_RADIUS, travel_options, validate_travel};
 
@@ -38,6 +39,7 @@ impl RoomSim {
             waypoint: self.waypoint_view(entity),
             quests: self.quest_views(entity),
             altars: self.altar_views(entity),
+            obstacles: self.nav.obstacles().to_vec(),
         }
     }
 
@@ -152,6 +154,7 @@ impl RoomSim {
         self.spawn_slots.clear();
         self.zone_id = destination.clone();
         let destination_zone = &registry.zones[&destination];
+        self.nav = NavMap::for_zone(destination_zone);
         if destination_zone.is_safe_town {
             self.spawn_training_dummy("Training Dummy".into(), DUMMY_DEFAULT_POS);
         }
@@ -184,6 +187,7 @@ impl RoomSim {
             p.facing_radians =
                 spawn.facing_angle_to(destination_zone.waypoint_pos) + std::f32::consts::PI;
             p.move_target = None;
+            p.path.clear();
             p.attack_target = None;
             p.casting = None;
             p.queued_cast = None;

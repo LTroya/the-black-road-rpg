@@ -5,8 +5,9 @@ extends Node3D
 ## trail climbing north (up the screen, negative z) to the Cinder Phoenix's pyre: a nest of
 ## crossed logs on a bed of embers inside a ring of burnt trunks.
 ##
-## Presentation only. Camps, the boss position and the ±40 m arena edge come from the server
-## (`data/zones.toml`); props stay off the trail, the camps and the pyre.
+## Solid scenery (charred trunks, stumps, the pyre's ring of trunks) is drawn from the server's
+## `Welcome.obstacles` in `build_obstacles`, exactly where the server collides; everything built
+## here is flat, low or past the ±40 m edge.
 
 const PROP_ROOT_NAME := "GeneratedProps"
 const ARENA_HALF_EXTENT := 40.0
@@ -91,18 +92,6 @@ func _build() -> void:
 			a += rng.randf_range(-0.9, 0.9)
 			p += Vector3(sin(a), 0.0, cos(a)) * length * 0.5
 
-	# Charred trunks, some still burning inside.
-	for i in range(46):
-		_add_burnt_tree(root, _free_spot(rng, 2.0), mat_char, mat_char_light, mat_ember, rng)
-
-	# Smouldering stumps.
-	for i in range(14):
-		var p := _free_spot(rng, 1.2)
-		var r := rng.randf_range(0.3, 0.55)
-		var h := rng.randf_range(0.35, 0.8)
-		_cylinder(root, p + Vector3(0.0, h * 0.5, 0.0), r * 0.85, r, h, 7, mat_char)
-		_cylinder(root, p + Vector3(0.0, h + 0.01, 0.0), r * 0.7, r * 0.7, 0.03, 7, mat_coal)
-
 	# Embers drifting in the air.
 	for i in range(40):
 		var p := _free_spot(rng, 0.0)
@@ -110,6 +99,31 @@ func _build() -> void:
 
 	_build_pyre(root, rng, mat_char, mat_char_light, mat_ember, mat_coal)
 	_build_arena_edge(root, rng, mat_char, mat_char_light, mat_ember)
+
+
+## One prop per server obstacle: charred trunks (taller round the pyre), smouldering stumps.
+func build_obstacles(obstacles: Array) -> void:
+	var root := ObstacleProps.reset_root(self)
+	var mat_char := _mat(Color(0.035, 0.03, 0.028), 0.9)
+	var mat_char_light := _mat(Color(0.09, 0.075, 0.065), 0.9)
+	var mat_ember := _glow(Color(1.0, 0.32, 0.05))
+	var mat_coal := _glow(Color(1.0, 0.5, 0.12))
+	for o in obstacles:
+		var rng := ObstacleProps.rng_for(o)
+		var pos: Vector3 = o["pos"]
+		match str(o.get("kind", "")):
+			"charred_trunk":
+				var near_pyre := Vector2(pos.x - PYRE.x, pos.z - PYRE.z).length() < PYRE_RADIUS + 2.0
+				var h := rng.randf_range(4.5, 6.5) if near_pyre else 0.0
+				_add_burnt_tree(root, pos, mat_char, mat_char_light, mat_ember, rng, h, float(o["radius"]) * 0.7)
+			"stump":
+				var r := float(o["radius"])
+				var h := rng.randf_range(0.35, 0.8)
+				var stump := ObstacleProps.pivot(root, o)
+				_cylinder(stump, Vector3(0.0, h * 0.5, 0.0), r * 0.85, r, h, 7, mat_char)
+				_cylinder(stump, Vector3(0.0, h + 0.01, 0.0), r * 0.7, r * 0.7, 0.03, 7, mat_coal)
+			_:
+				ObstacleProps.add_fallback(root, o, mat_char)
 
 
 ## The phoenix's pyre at the top of the trail: an ember bed, a nest of crossed logs round its rim
@@ -133,11 +147,7 @@ func _build_pyre(root: Node3D, rng: RandomNumberGenerator, mat_char: Material, m
 		var a := rng.randf_range(0.0, TAU)
 		var d := rng.randf_range(0.5, 3.6)
 		_box(root, c + Vector3(cos(a) * d, 0.08, sin(a) * d), Vector3(0.25, 0.12, 0.25), mat_coal)
-	var count := 11
-	for i in range(count):
-		var a := lerpf(-PI * 0.8, PI * 0.8, float(i) / float(count - 1)) - PI * 0.5
-		var pos := c + Vector3(cos(a), 0.0, sin(a)) * (PYRE_RADIUS + 0.8)
-		_add_burnt_tree(root, pos, mat_char, mat_light, mat_ember, rng, rng.randf_range(4.5, 6.5))
+	# Its ring of burnt trunks is made of server obstacles (`build_obstacles`).
 	_pyre_light = OmniLight3D.new()
 	_pyre_light.light_color = Color(1.0, 0.5, 0.15)
 	_pyre_light.omni_range = 13.0
@@ -156,13 +166,13 @@ func _build_arena_edge(root: Node3D, rng: RandomNumberGenerator, mat_char: Mater
 		t += 2.6
 
 
-func _add_burnt_tree(parent: Node3D, pos: Vector3, mat: Material, mat_light: Material, mat_ember: Material, rng: RandomNumberGenerator, height: float = 0.0) -> void:
+func _add_burnt_tree(parent: Node3D, pos: Vector3, mat: Material, mat_light: Material, mat_ember: Material, rng: RandomNumberGenerator, height: float = 0.0, radius: float = 0.0) -> void:
 	var tree := Node3D.new()
 	tree.position = pos
 	tree.rotation = Vector3(rng.randf_range(-0.06, 0.06), rng.randf_range(0, TAU), rng.randf_range(-0.06, 0.06))
 	parent.add_child(tree)
 	var h := height if height > 0.0 else rng.randf_range(3.5, 6.5)
-	var r := rng.randf_range(0.22, 0.38)
+	var r := radius if radius > 0.0 else rng.randf_range(0.22, 0.38)
 	_cylinder(tree, Vector3(0.0, h * 0.5, 0.0), r * 0.45, r, h, 6, mat if rng.randf() < 0.7 else mat_light)
 	# Flared roots.
 	for k in range(3):

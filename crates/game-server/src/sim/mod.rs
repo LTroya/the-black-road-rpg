@@ -15,6 +15,7 @@ use rpg_core::abilities::DamageSchool;
 use rpg_core::casting::{advance_periodic, tick_statuses, CastError};
 use rpg_core::combat::{auto_attack_interval_secs, auto_attack_raw_damage, DamageRequest};
 use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
+use rpg_core::navigation::{ARENA_HALF_EXTENT, NavMap};
 use rpg_core::protocol::{
     ClientIntent, CombatEvent, EntityDescriptor, ItemCount, ServerSnapshot, Vec2,
 };
@@ -30,8 +31,8 @@ use self::prng::RoomRng;
 
 pub use self::loot::PersonalLoot;
 
-/// Temporary walkable square half-extent (`[-40, 40]` on X and Z) until exported `.nav` navmeshes land.
-pub const DEFAULT_ARENA_HALF_EXTENT: f32 = 40.0;
+/// Walkable square half-extent (`[-40, 40]` on X and Z); scenery inside it comes from the zone.
+pub const DEFAULT_ARENA_HALF_EXTENT: f32 = ARENA_HALF_EXTENT;
 const PLAYER_SPAWN_RING_RADIUS: f32 = 2.5;
 const DUMMY_DEFAULT_POS: Vec2 = Vec2::new(6.0, 0.0);
 const POSITION_EPSILON: f32 = 1e-4;
@@ -108,7 +109,8 @@ pub struct RoomSim {
     pub config: LobbyConfig,
     pub tick: u64,
     registry: Arc<GameRegistry>,
-    arena_half_extent: f32,
+    /// Walkable space of the current zone (arena bounds + scenery), rebuilt on travel.
+    nav: NavMap,
     next_entity_id: u32,
     entities: BTreeMap<EntityId, SimEntity>,
     pending_events: Vec<CombatEvent>,
@@ -137,9 +139,10 @@ impl RoomSim {
         registry: Arc<GameRegistry>,
         rng_seed: u64,
     ) -> Result<Self, SimError> {
-        if !registry.zones.contains_key(&zone_id) {
+        let Some(zone) = registry.zones.get(&zone_id) else {
             return Err(SimError::UnknownZone(zone_id));
-        }
+        };
+        let nav = NavMap::for_zone(zone);
 
         let mut sim = Self {
             room_id,
@@ -147,7 +150,7 @@ impl RoomSim {
             config,
             tick: 0,
             registry,
-            arena_half_extent: DEFAULT_ARENA_HALF_EXTENT,
+            nav,
             next_entity_id: 1,
             entities: BTreeMap::new(),
             pending_events: Vec::new(),
@@ -464,17 +467,27 @@ impl RoomSim {
                 } else {
                     self.entities[&actor_id].facing_radians
                 };
+                let in_sight = self.nav.line_of_sight(actor_pos, target_pos);
 
-                if dist > attack_range {
-                    // Chase toward target, clamping cleanly to attack_range to prevent overshoot jitter.
+                if dist > attack_range || !in_sight {
+                    // Chase around scenery until in range and in sight. A straight approach stops
+                    // exactly at attack_range to prevent overshoot jitter.
                     let max_step = attacker_stats.move_speed * dt;
-                    let needed = (dist - attack_range).max(0.0);
-                    let step_len = max_step.min(needed);
-                    let dir = (target_pos - actor_pos).normalized();
-                    let next_pos = self.clamp_walkable_pos(actor_pos + dir.scale(step_len));
+                    let step_len = if in_sight && self.nav.segment_clear(actor_pos, target_pos) {
+                        max_step.min((dist - attack_range).max(0.0))
+                    } else {
+                        max_step
+                    };
+                    let nav = &self.nav;
                     if let Some(actor) = self.entities.get_mut(&actor_id) {
+                        let next_pos = actor.path.advance(nav, actor_pos, target_pos, step_len);
+                        actor.facing_radians = if next_pos.distance_to(actor_pos) > POSITION_EPSILON
+                        {
+                            actor_pos.facing_angle_to(next_pos)
+                        } else {
+                            facing
+                        };
                         actor.pos = next_pos;
-                        actor.facing_radians = facing;
                     }
                 } else {
                     if let Some(actor) = self.entities.get_mut(&actor_id) {
@@ -515,29 +528,18 @@ impl RoomSim {
 
             // 2. Handle click-to-move
             if let Some(dest) = move_target {
-                let delta = dest - actor_pos;
-                let dist = delta.length();
                 let step_dist = attacker_stats.move_speed * dt;
-                let arrived = dist <= step_dist || dist <= POSITION_EPSILON;
-                let next_pos = if arrived {
-                    dest
-                } else {
-                    let dir = delta.normalized();
-                    self.clamp_walkable_pos(actor_pos + dir.scale(step_dist))
-                };
-                let next_facing = if dist > POSITION_EPSILON {
-                    Some(actor_pos.facing_angle_to(dest))
-                } else {
-                    None
-                };
-
+                let nav = &self.nav;
                 if let Some(actor) = self.entities.get_mut(&actor_id) {
-                    actor.pos = next_pos;
-                    if let Some(facing) = next_facing {
-                        actor.facing_radians = facing;
+                    let next_pos = actor.path.advance(nav, actor_pos, dest, step_dist);
+                    if next_pos.distance_to(actor_pos) > POSITION_EPSILON {
+                        actor.facing_radians = actor_pos.facing_angle_to(next_pos);
                     }
-                    if arrived {
+                    actor.pos = next_pos;
+                    // Arrived, or the rest of the way is blocked (nothing left to walk).
+                    if next_pos.distance_to(dest) <= POSITION_EPSILON || actor.path.is_stuck() {
                         actor.move_target = None;
+                        actor.path.clear();
                     }
                 }
             }
@@ -580,9 +582,13 @@ impl RoomSim {
         id
     }
 
+    /// The walkable point nearest to `pos` (inside the arena, outside every obstacle).
     fn clamp_walkable_pos(&self, pos: Vec2) -> Vec2 {
-        let limit = self.arena_half_extent;
-        Vec2::new(pos.x.clamp(-limit, limit), pos.z.clamp(-limit, limit))
+        self.nav.resolve(pos)
+    }
+
+    pub fn nav(&self) -> &NavMap {
+        &self.nav
     }
 
     fn next_player_spawn_pos(&self, player_index: usize) -> Vec2 {
@@ -801,5 +807,107 @@ mod tests {
             target,
             Vec2::new(DEFAULT_ARENA_HALF_EXTENT, -DEFAULT_ARENA_HALF_EXTENT)
         );
+    }
+
+    #[test]
+    fn heroes_walk_around_town_walls_without_ever_entering_scenery() {
+        let mut sim = new_test_room(LobbyConfig::default(), 3);
+        assert!(!sim.nav().obstacles().is_empty(), "the town has walls");
+        let hero = sim
+            .spawn_player("Leonidas".into(), &ClassId::from("spartan_warlord"), 1)
+            .unwrap();
+        // Straight west runs into the courtyard's west wall (x = -12, z -11..11).
+        let dest = Vec2::new(-16.0, 0.0);
+        assert!(!sim.nav().segment_clear(Vec2::ZERO, dest));
+        sim.apply_intent(hero.id, ClientIntent::MoveTo { pos: dest })
+            .unwrap();
+        let mut walked = 0.0;
+        let mut last = sim.entity(hero.id).unwrap().pos;
+        for _ in 0..30 * 20 {
+            sim.step(DT_30HZ);
+            let pos = sim.entity(hero.id).unwrap().pos;
+            assert!(sim.nav().is_walkable(pos), "{pos:?} is inside scenery");
+            assert!(
+                sim.nav().segment_clear(last, pos),
+                "{last:?} -> {pos:?} cut through scenery"
+            );
+            walked += last.distance_to(pos);
+            last = pos;
+        }
+        let hero = sim.entity(hero.id).unwrap();
+        assert_eq!(hero.pos, dest);
+        assert!(hero.move_target.is_none());
+        assert!(walked > 22.0, "took the long way round ({walked:.1} m)");
+    }
+
+    #[test]
+    fn clicks_on_scenery_resolve_to_the_nearest_walkable_spot() {
+        let mut sim = new_test_room(LobbyConfig::default(), 4);
+        let hero = sim
+            .spawn_player("Leonidas".into(), &ClassId::from("spartan_warlord"), 1)
+            .unwrap();
+        // A brazier stands at (7.6, 5.2).
+        sim.apply_intent(
+            hero.id,
+            ClientIntent::MoveTo {
+                pos: Vec2::new(7.6, 5.2),
+            },
+        )
+        .unwrap();
+        let dest = sim.entity(hero.id).unwrap().move_target.unwrap();
+        assert!(sim.nav().is_walkable(dest) && dest.distance_to(Vec2::new(7.6, 5.2)) < 1.4);
+    }
+
+    #[test]
+    fn ranged_attacks_need_line_of_sight_so_the_attacker_walks_around_the_wall() {
+        let mut sim = new_test_room(LobbyConfig::default(), 5);
+        let dummy = sim.spawn_training_dummy("Wall Dummy".into(), Vec2::new(-14.0, 0.0));
+        let ranger = sim
+            .spawn_player("Arwen".into(), &ClassId::from("ranger"), 10)
+            .unwrap();
+        let start = Vec2::new(-9.5, 0.0);
+        sim.entities.get_mut(&ranger.id).unwrap().pos = start;
+        let range = sim.entity(ranger.id).unwrap().attack_range;
+        assert!(start.distance_to(dummy.pos) < range, "in range...");
+        assert!(
+            !sim.nav().line_of_sight(start, dummy.pos),
+            "...but behind the wall"
+        );
+
+        sim.apply_intent(ranger.id, ClientIntent::AttackEntity { target: dummy.id })
+            .unwrap();
+        let mut first_hit = None;
+        for tick in 0..30 * 15 {
+            let snap = sim.step(DT_30HZ);
+            let hit = snap.events.iter().any(|e| {
+                matches!(e, CombatEvent::DamageDealt { source, target, .. } if *source == ranger.id && *target == dummy.id)
+            });
+            if hit {
+                first_hit = Some((tick, sim.entity(ranger.id).unwrap().pos));
+                break;
+            }
+        }
+        let (tick, pos) = first_hit.expect("the ranger should find a firing line");
+        assert!(tick > 30, "had to walk first (hit on tick {tick})");
+        assert!(
+            sim.nav().line_of_sight(pos, dummy.pos),
+            "fired from {pos:?} without sight"
+        );
+        assert!(pos.distance_to(dummy.pos) <= range + 1e-3);
+    }
+
+    #[test]
+    fn welcome_sends_the_zone_obstacles_the_server_collides_against() {
+        let mut sim = new_test_room(LobbyConfig::default(), 6);
+        let hero = sim
+            .spawn_player("Leonidas".into(), &ClassId::from("spartan_warlord"), 1)
+            .unwrap();
+        let rpg_core::protocol::ServerMessage::Welcome { obstacles, .. } =
+            sim.welcome_for(hero.id, 30)
+        else {
+            panic!("expected a welcome");
+        };
+        assert_eq!(obstacles, sim.nav().obstacles());
+        assert!(obstacles.iter().any(|o| o.kind == "wall"));
     }
 }

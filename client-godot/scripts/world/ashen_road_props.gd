@@ -3,9 +3,9 @@ extends Node3D
 ## Builds the stylized low-poly Ashen Road (first biome): the Black Road running north through
 ## ash fields, dead trees, mossy boulders, ruined waystones, and the Mossback Golem's rune circle.
 ##
-## Presentation only. Monster camps, the boss position and the ±40 m arena edge come from the
-## server (`data/zones.toml`, `DEFAULT_ARENA_HALF_EXTENT`); props stay off camps and the road so
-## nothing on screen suggests an obstacle the server does not have.
+## Solid scenery (standing stones, waystones, boulders, dead trees) is drawn from the server's
+## `Welcome.obstacles` in `build_obstacles`, exactly where the server collides; everything built
+## here is flat or out of reach (ground decor, embers, the cliffs past the ±40 m edge).
 
 const PROP_ROOT_NAME := "GeneratedProps"
 const ARENA_HALF_EXTENT := 40.0
@@ -24,6 +24,7 @@ const KEEP_OUT: Array[Vector3] = [
 const ROAD_HALF_WIDTH := 3.2
 
 var _runes: Array[MeshInstance3D] = []
+var _obstacle_runes: Array[MeshInstance3D] = []
 var _rune_light: OmniLight3D = null
 var _time: float = 0.0
 
@@ -35,7 +36,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	var pulse := 0.5 + 0.5 * sin(_time * 1.6)
-	for rune in _runes:
+	for rune in _runes + _obstacle_runes:
 		if is_instance_valid(rune):
 			var mat := rune.material_override as StandardMaterial3D
 			mat.emission_energy_multiplier = 0.9 + pulse * 0.9
@@ -60,7 +61,6 @@ func _build() -> void:
 	var mat_rock := _make_mat(Color(0.13, 0.12, 0.11), 0.93)
 	var mat_rock_dark := _make_mat(Color(0.06, 0.056, 0.052), 0.95)
 	var mat_moss := _make_mat(Color(0.05, 0.1, 0.03), 0.97)
-	var mat_wood := _make_mat(Color(0.14, 0.11, 0.09), 0.92)
 	var mat_rune := _make_glow_mat(Color(0.25, 1.0, 0.18))
 	var mat_ember := _make_glow_mat(Color(1.0, 0.42, 0.12))
 
@@ -83,26 +83,6 @@ func _build() -> void:
 		var r := rng.randf_range(1.4, 4.2)
 		_add_cylinder(root, Vector3(p.x, 0.006, p.z), r, r * 1.08, 0.012, 9, mat_ash)
 
-	# Boulders, some with moss caps.
-	for i in range(34):
-		var p := _free_spot(rng, 1.6)
-		var size := rng.randf_range(0.6, 1.9)
-		var rock := _add_rock(root, p, size, mat_rock if rng.randf() < 0.65 else mat_rock_dark, rng)
-		if rng.randf() < 0.55:
-			var cap := _add_rock(rock, Vector3(0.0, 0.42, 0.0), 0.62, mat_moss, rng)
-			cap.scale = Vector3(1.0, 0.32, 1.0)
-
-	# Dead trees.
-	for i in range(18):
-		_add_dead_tree(root, _free_spot(rng, 2.0), mat_wood, rng)
-
-	# Ruined waystones along the road, a few still smouldering.
-	for z in [-30.0, -18.0, 8.0, 18.0]:
-		var x := 3.9 if int(z) % 4 == 0 else -3.9
-		var stone := _add_box(root, Vector3(x, 0.7, z), Vector3(0.55, 1.4, 0.4), mat_rock_dark)
-		stone.rotation = Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(-0.4, 0.4), rng.randf_range(-0.12, 0.12))
-		_add_box(stone, Vector3(0.0, 0.25, 0.21), Vector3(0.12, 0.5, 0.02), mat_ember)
-
 	# Embers drifting in the ash.
 	for i in range(28):
 		var p := _free_spot(rng, 0.0)
@@ -112,8 +92,50 @@ func _build() -> void:
 	_build_arena_edge(root, rng, mat_rock, mat_rock_dark, mat_moss)
 
 
+## One prop per server obstacle: boulders (some moss-capped), dead trees, the golem circle's
+## rune stones and the smouldering waystones along the road.
+func build_obstacles(obstacles: Array) -> void:
+	var root := ObstacleProps.reset_root(self)
+	_obstacle_runes.clear()
+	var mat_rock := _make_mat(Color(0.13, 0.12, 0.11), 0.93)
+	var mat_rock_dark := _make_mat(Color(0.06, 0.056, 0.052), 0.95)
+	var mat_moss := _make_mat(Color(0.05, 0.1, 0.03), 0.97)
+	var mat_wood := _make_mat(Color(0.14, 0.11, 0.09), 0.92)
+	var mat_rune := _make_glow_mat(Color(0.25, 1.0, 0.18))
+	var mat_ember := _make_glow_mat(Color(1.0, 0.42, 0.12))
+	for o in obstacles:
+		var rng := ObstacleProps.rng_for(o)
+		match str(o.get("kind", "")):
+			"boulder":
+				var rock := _add_rock(root, o["pos"], float(o["radius"]) * 2.0, mat_rock if rng.randf() < 0.65 else mat_rock_dark, rng)
+				rock.scale = Vector3(rng.randf_range(0.88, 1.04), 1.0, rng.randf_range(0.88, 1.04))
+				if rng.randf() < 0.55:
+					var cap := _add_rock(rock, Vector3(0.0, 0.42, 0.0), 0.62, mat_moss, rng)
+					cap.scale = Vector3(1.0, 0.32, 1.0)
+			"dead_tree":
+				_add_dead_tree(root, o["pos"], mat_wood, rng)
+			"standing_stone":
+				var size := ObstacleProps.footprint(o)
+				var h := rng.randf_range(2.2, 3.6)
+				var stone := _add_box(ObstacleProps.pivot(root, o), Vector3(0.0, h * 0.5, 0.0), Vector3(size.x, h, size.y), mat_rock)
+				stone.rotation = Vector3(rng.randf_range(-0.1, 0.1), 0.0, rng.randf_range(-0.1, 0.1))
+				var rune_mat := mat_rune.duplicate() as StandardMaterial3D
+				var rune := _add_box(stone, Vector3(0.0, 0.1, size.y * 0.5 + 0.01), Vector3(0.22, h * 0.45, 0.04), rune_mat)
+				_obstacle_runes.append(rune)
+				if rng.randf() < 0.6:
+					var cap := _add_rock(stone, Vector3(0.0, h * 0.5, 0.0), 0.7, mat_moss, rng)
+					cap.scale = Vector3(1.1, 0.3, 1.0)
+			"waystone":
+				var size := ObstacleProps.footprint(o)
+				var stone := _add_box(ObstacleProps.pivot(root, o), Vector3(0.0, 0.7, 0.0), Vector3(size.x, 1.4, size.y), mat_rock_dark)
+				stone.rotation = Vector3(rng.randf_range(-0.12, 0.12), 0.0, rng.randf_range(-0.12, 0.12))
+				_add_box(stone, Vector3(0.0, 0.25, size.y * 0.5 + 0.01), Vector3(0.12, 0.5, 0.02), mat_ember)
+			_:
+				ObstacleProps.add_fallback(root, o, mat_rock)
+
+
 ## The golem's rune circle at the north end of the road.
-func _build_boss_clearing(root: Node3D, rng: RandomNumberGenerator, mat_rock: Material, mat_dark: Material, mat_moss: Material, mat_rune: Material) -> void:
+func _build_boss_clearing(root: Node3D, rng: RandomNumberGenerator, _mat_rock: Material, mat_dark: Material, mat_moss: Material, mat_rune: Material) -> void:
 	var c := BOSS_CLEARING
 	# Moss creeping out from the circle in patches rather than one flat lawn.
 	for i in range(16):
@@ -136,25 +158,7 @@ func _build_boss_clearing(root: Node3D, rng: RandomNumberGenerator, mat_rock: Ma
 	root.add_child(ring)
 	_runes.append(ring)
 
-	# Standing stones with glowing runes, leaving the road side (south) open.
-	var count := 9
-	for i in range(count):
-		var a := lerpf(-PI * 0.78, PI * 0.78, float(i) / float(count - 1)) + PI * 0.5
-		var pos := c + Vector3(cos(a), 0.0, sin(a)) * (BOSS_CLEARING_RADIUS + 0.4)
-		var h := rng.randf_range(2.2, 3.6)
-		var stone := _add_box(root, pos + Vector3(0.0, h * 0.5, 0.0), Vector3(0.9, h, 0.7), mat_rock)
-		stone.rotation = Vector3(rng.randf_range(-0.1, 0.1), -a, rng.randf_range(-0.1, 0.1))
-		var rune := MeshInstance3D.new()
-		var quad := BoxMesh.new()
-		quad.size = Vector3(0.22, h * 0.45, 0.04)
-		rune.mesh = quad
-		rune.material_override = (mat_rune as StandardMaterial3D).duplicate()
-		rune.position = Vector3(0.0, 0.1, 0.36)
-		stone.add_child(rune)
-		_runes.append(rune)
-		if rng.randf() < 0.6:
-			var cap := _add_rock(stone, Vector3(0.0, h * 0.5, 0.0), 0.7, mat_moss, rng)
-			cap.scale = Vector3(1.1, 0.3, 1.0)
+	# Its standing stones are server obstacles (`build_obstacles`).
 
 	_rune_light = OmniLight3D.new()
 	_rune_light.light_color = Color(0.4, 1.0, 0.3)
