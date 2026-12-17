@@ -11,8 +11,8 @@ use rpg_core::protocol::{LootCheckpoint, LootCheckpointError};
 use rpg_core::registry::GameRegistry;
 use serde::Serialize;
 
-use crate::actions::inventory::{NewItems, Storage, grant, lock_characters};
-use crate::models::{Lobby, LobbyStatus, from_chrono, rpg_now};
+use crate::actions::inventory::{NewItems, Storage, grant, lock_characters, lock_items};
+use crate::models::{Container, Item, Lobby, LobbyStatus, from_chrono, rpg_now};
 
 #[derive(Serialize)]
 pub struct CheckpointReceipt {
@@ -24,6 +24,7 @@ pub struct CheckpointReceipt {
     pub levels_gained: u32,
     pub waypoints_unlocked: usize,
     pub quests_completed: usize,
+    pub items_consumed: u32,
 }
 
 impl CheckpointReceipt {
@@ -37,6 +38,7 @@ impl CheckpointReceipt {
             levels_gained: 0,
             waypoints_unlocked: 0,
             quests_completed: 0,
+            items_consumed: 0,
         }
     }
 }
@@ -88,6 +90,13 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
         .find(|update| !registry.quests.contains_key(&update.progress.quest_id))
     {
         invalid!(quests => format!("Unknown quest {}.", update.progress.quest_id));
+    }
+    if let Some(spent) = checkpoint
+        .consumed
+        .iter()
+        .find(|spent| !registry.items.contains_key(&spent.item_template_id))
+    {
+        invalid!(consumed => format!("Unknown item template {}.", spent.item_template_id));
     }
 
     let already_recorded = db::table("loot_checkpoints")
@@ -211,11 +220,17 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
 
         let quests_completed = crate::actions::quests::apply_updates(&checkpoint.quests, registry).await?;
 
+        let mut items_consumed = 0;
+        for spent in &checkpoint.consumed {
+            items_consumed += consume(spent.character_id.0, spent.item_template_id.as_str(), spent.quantity).await?;
+        }
+
         Ok(CheckpointReceipt {
             checkpoint_id: checkpoint.checkpoint_id,
             duplicate: false,
             waypoints_unlocked,
             quests_completed,
+            items_consumed,
             items_granted,
             gold_granted: gold_total,
             xp_granted: checkpoint.xp.iter().map(|award| award.amount).sum(),
@@ -223,4 +238,34 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
         })
     })
     .await
+}
+
+/// Takes up to `quantity` of a template from the hero's bags (smallest stacks first). The game
+/// server already acted on the item, so a stack that went missing is not an error.
+async fn consume(character_id: Uuid, template_id: &str, quantity: u32) -> laravel::Result<u32> {
+    let stack_ids = Item::query()
+        .filter(
+            Item::owner_character_id.eq(character_id)
+                & Item::container.is_in([Container::Backpack, Container::Bank])
+                & Item::template_id.eq(template_id),
+        )
+        .pluck(Item::id)
+        .await?;
+    let mut stacks = lock_items(&stack_ids).await?;
+    stacks.sort_by_key(|item| (item.quantity, item.id));
+
+    let mut left = quantity as i32;
+    for mut stack in stacks {
+        if left == 0 {
+            break;
+        }
+        let take = stack.quantity.min(left);
+        left -= take;
+        if take == stack.quantity {
+            stack.delete().await?;
+        } else {
+            update!(stack { quantity -= take }).await?;
+        }
+    }
+    Ok(quantity - left as u32)
 }

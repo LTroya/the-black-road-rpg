@@ -46,4 +46,5 @@ summary = "With the golem gone, the road leads on. Find the Sunken Temple of Ech
 min_level = 5
 prerequisites = ["q_heart_of_the_road"]
 objectives = [{ kind = "reach_zone", zone_id = "sunken_temple" }]
-rewards = { xp = 400, gold = 80 }
+# The temple's keeper hands over the stone that wakes the First Titan.
+rewards = { xp = 400, gold = 80, items = [{ item_template_id = "stone_kronos_echo", quantity = 1 }] }

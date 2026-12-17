@@ -37,6 +37,7 @@ impl RoomSim {
             entities: self.descriptors(),
             waypoint: self.waypoint_view(entity),
             quests: self.quest_views(entity),
+            altars: self.altar_views(entity),
         }
     }
 
@@ -86,6 +87,23 @@ impl RoomSim {
             self.pending_loot
                 .push(PersonalLoot::waypoint(character_id, zone.id.clone()));
         }
+    }
+
+    /// Reopens an empty room in `zone` as if it were just created, so the shared sandbox never
+    /// hands the next visitor the last party's zone or an awakened Titan. No-op with players in it.
+    pub fn reset_empty_room(&mut self, zone: ZoneId) -> Result<(), SimError> {
+        if self.player_count() > 0 {
+            return Ok(());
+        }
+        let seed = self.rng.next_u64();
+        *self = RoomSim::new(
+            self.room_id,
+            zone,
+            self.config.clone(),
+            Arc::clone(&self.registry),
+            seed,
+        )?;
+        Ok(())
     }
 
     /// `ClientIntent::TravelWaypoint`: validates against the traveller's position and discoveries,
@@ -326,6 +344,32 @@ mod tests {
                 .any(|e| matches!(e.kind, EntityKind::TrainingDummy))
         );
         assert!(sim.take_loot().is_empty());
+    }
+
+    #[test]
+    fn an_empty_room_reopens_in_its_home_zone() {
+        let mut sim = room_in("ashen_road");
+        let hero = sim
+            .spawn_player("Scout".into(), &ClassId::from("assassin"), 30)
+            .unwrap()
+            .id;
+        sim.reset_empty_room(ZoneId::from("sanctuary_town"))
+            .unwrap();
+        assert_eq!(
+            sim.zone_id.as_str(),
+            "ashen_road",
+            "players keep the room where it is"
+        );
+
+        sim.despawn_entity(hero);
+        sim.reset_empty_room(ZoneId::from("sanctuary_town"))
+            .unwrap();
+        assert_eq!(sim.zone_id.as_str(), "sanctuary_town");
+        assert!(sim.entities.values().all(|e| !e.is_player()));
+        assert!(
+            sim.take_lifecycle().0.is_empty(),
+            "the reopened room starts with no pending spawns"
+        );
     }
 
     #[test]

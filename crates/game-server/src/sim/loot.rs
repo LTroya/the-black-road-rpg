@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rpg_core::ids::{CharacterId, EntityId, ItemTemplateId, MonsterId, ZoneId};
 use rpg_core::monsters::MonsterRank;
 use rpg_core::progression::kill_xp;
-use rpg_core::protocol::{CombatEvent, LootItem};
+use rpg_core::protocol::{CombatEvent, ItemCount, LootItem};
 use rpg_core::quests::QuestProgress;
 
 use super::RoomSim;
@@ -27,6 +27,8 @@ pub struct PersonalLoot {
     pub quest: Option<QuestProgress>,
     /// The quest update finished the quest (saved right away so it can be turned in).
     pub quest_completed: bool,
+    /// Items spent mid-match (a Titan's summoning stone; saved right away).
+    pub consumed: Vec<ItemCount>,
 }
 
 impl PersonalLoot {
@@ -42,6 +44,17 @@ impl PersonalLoot {
             waypoint: None,
             quest: None,
             quest_completed: false,
+            consumed: Vec::new(),
+        }
+    }
+
+    pub fn stone_spent(character_id: CharacterId, item_template_id: ItemTemplateId) -> Self {
+        Self {
+            consumed: vec![ItemCount {
+                item_template_id,
+                quantity: 1,
+            }],
+            ..Self::empty(character_id)
         }
     }
 

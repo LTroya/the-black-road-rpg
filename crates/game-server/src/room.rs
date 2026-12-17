@@ -44,6 +44,7 @@ impl RoomError {
             Self::Sim(SimError::IntentNotImplemented(_)) => "not_implemented",
             Self::Sim(SimError::Cast(err)) => err.code(),
             Self::Sim(SimError::Travel(err)) => err.code(),
+            Self::Sim(SimError::Awaken(err)) => err.code(),
             Self::TooManyRooms { .. } => "too_many_rooms",
             Self::RoomClosed => "room_closed",
         }
@@ -273,6 +274,9 @@ async fn run_room_loop(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     let mut clients: HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>> = HashMap::new();
+    let home_zone = sim.zone_id.clone();
+    // The shared sandbox reopens fresh (home zone, camps, dummy) whenever its last player leaves.
+    let mut sandbox_visited = false;
 
     tracing::info!(
         room_id = %sim.room_id,
@@ -303,8 +307,15 @@ async fn run_room_loop(
                 // Always drained (even with nobody connected) so the queues never grow.
                 let (spawned, despawned) = sim.take_lifecycle();
                 if clients.is_empty() {
+                    if sim.room_id == SANDBOX_ROOM_ID
+                        && std::mem::take(&mut sandbox_visited)
+                        && let Err(err) = sim.reset_empty_room(home_zone.clone())
+                    {
+                        tracing::warn!(%err, "Could not reopen the empty sandbox in its home zone");
+                    }
                     continue;
                 }
+                sandbox_visited = true;
                 // Lifecycle first: a snapshot must never mention an entity the client has no
                 // descriptor for (it would render as a placeholder).
                 let lifecycle = spawned

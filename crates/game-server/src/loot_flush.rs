@@ -15,10 +15,11 @@ use hyper::header::{ACCEPT, CONTENT_TYPE, HOST};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use rpg_core::ids::{CharacterId, LobbyId};
+use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId};
 use rpg_core::protocol::{
-    CheckpointReason, GoldAward, LOOT_CHECKPOINT_MAX_DROPS, LOOT_CHECKPOINT_SIGNATURE_HEADER,
-    LootCheckpoint, LootDrop, QuestUpdate, WaypointUnlock, XpAward, sign_loot_checkpoint,
+    CheckpointReason, GoldAward, ItemConsumption, LOOT_CHECKPOINT_MAX_DROPS,
+    LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, QuestUpdate, WaypointUnlock, XpAward,
+    sign_loot_checkpoint,
 };
 use rpg_core::progression::XP_MAX_PER_AWARD;
 use rpg_core::quests::QuestProgress;
@@ -100,7 +101,13 @@ pub fn build_checkpoints(
     let mut waypoints: Vec<WaypointUnlock> = Vec::new();
     // Counters only grow, so the latest update per (hero, quest) supersedes earlier ones.
     let mut quests: BTreeMap<(CharacterId, String), QuestProgress> = BTreeMap::new();
+    let mut consumed: BTreeMap<(CharacterId, String), u32> = BTreeMap::new();
     for earned in loot {
+        for item in &earned.consumed {
+            *consumed
+                .entry((earned.character_id, item.item_template_id.to_string()))
+                .or_default() += item.quantity;
+        }
         if let Some(progress) = earned.quest {
             let key = (earned.character_id, progress.quest_id.to_string());
             let entry = quests.entry(key).or_insert_with(|| progress.clone());
@@ -154,15 +161,25 @@ pub fn build_checkpoints(
         .into_iter()
         .map(|((character_id, _), progress)| QuestUpdate { character_id, progress })
         .collect();
-    let mut totals = Some((gold, xp, waypoints, quests));
+    let consumed: Vec<ItemConsumption> = consumed
+        .into_iter()
+        .map(|((character_id, item), quantity)| ItemConsumption {
+            character_id,
+            item_template_id: ItemTemplateId::new(&item),
+            quantity,
+        })
+        .collect();
+    let mut totals = Some((gold, xp, waypoints, quests, consumed));
     loop {
         let chunk = chunks.next().map(<[LootDrop]>::to_vec).unwrap_or_default();
-        let (gold_awards, xp_awards, unlocks, quest_updates) = totals.take().unwrap_or_default();
+        let (gold_awards, xp_awards, unlocks, quest_updates, spent) =
+            totals.take().unwrap_or_default();
         if chunk.is_empty()
             && gold_awards.is_empty()
             && xp_awards.is_empty()
             && unlocks.is_empty()
             && quest_updates.is_empty()
+            && spent.is_empty()
         {
             break;
         }
@@ -176,6 +193,7 @@ pub fn build_checkpoints(
             xp: xp_awards,
             waypoints: unlocks,
             quests: quest_updates,
+            consumed: spent,
         });
         if chunks.peek().is_none() {
             break;
@@ -213,8 +231,11 @@ impl Flusher {
                     let boss_kill = batch.loot.iter().any(|l| l.boss_kill);
                     let waypoint = batch.loot.iter().any(|l| l.waypoint.is_some());
                     let quest_done = batch.loot.iter().any(|l| l.quest_completed);
+                    let stone_spent = batch.loot.iter().any(|l| !l.consumed.is_empty());
                     self.pending.entry(batch.room_id).or_default().extend(batch.loot);
-                    if boss_kill {
+                    if stone_spent {
+                        self.flush_room(batch.room_id, CheckpointReason::TitanSummoned).await;
+                    } else if boss_kill {
                         self.flush_room(batch.room_id, CheckpointReason::BossKill).await;
                     } else if quest_done {
                         self.flush_room(batch.room_id, CheckpointReason::QuestCompleted).await;

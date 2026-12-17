@@ -77,10 +77,11 @@ pub struct EnemyState {
 }
 
 /// A telegraphed monster skill waiting to land.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PendingSkill {
     pub index: usize,
-    pub pos: Vec2,
+    /// One circle per centre (several for `SkillAim::EachPlayer`).
+    pub centers: Vec<Vec2>,
     pub remaining_secs: f32,
     /// Follow-up hits still to come after this one (combo skills).
     pub hits_left: u8,

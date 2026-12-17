@@ -527,6 +527,7 @@ mod tests {
             xp: Vec::new(),
             waypoints: Vec::new(),
             quests: Vec::new(),
+            consumed: Vec::new(),
         };
         let (body, signature) = sign_loot_checkpoint(&checkpoint, secret).unwrap();
         assert_eq!(

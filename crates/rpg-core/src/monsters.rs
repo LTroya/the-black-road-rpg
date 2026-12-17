@@ -52,6 +52,8 @@ pub enum SkillAim {
     Target,
     /// Centred on the monster itself (punishes melee stacking).
     Caster,
+    /// One circle under every living player at once (forces the whole party to move).
+    EachPlayer,
 }
 
 /// A telegraphed area attack: the monster stops, a warning circle appears for `windup_secs`,
@@ -83,6 +85,20 @@ pub struct MonsterSkillDef {
     /// Telegraph of each follow-up hit. Not shortened by phases: combos stay dodgeable.
     #[serde(default = "default_repeat_windup")]
     pub repeat_windup_secs: f32,
+    /// Inverted circle: it marks the only safe ground, and every player OUTSIDE it is hit.
+    #[serde(default)]
+    pub safe_inside: bool,
+}
+
+impl MonsterSkillDef {
+    /// Whether a player standing `distance` from the circle's centre is hit.
+    pub fn hits_at(&self, distance: f32) -> bool {
+        if self.safe_inside {
+            distance > self.radius
+        } else {
+            distance <= self.radius
+        }
+    }
 }
 
 fn default_repeat_windup() -> f32 {

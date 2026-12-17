@@ -6,12 +6,12 @@ use laravel::model::{create, update};
 use laravel::str::Uuid;
 use laravel::validation::invalid;
 use rpg_core::items::{
-    BACKPACK_SLOTS, BANK_SLOTS, ContainerKind, EquipSlot, EquipmentBonuses, InitialBinding, ItemTemplate,
+    BACKPACK_SLOTS, BANK_SLOTS, ContainerKind, EquipSlot, EquipmentBonuses, InitialBinding, ItemKind, ItemTemplate,
     equipment_bonuses,
 };
 use rpg_core::ids::{ClassId, ZoneId};
 use rpg_core::progression::XpProgress;
-use rpg_core::protocol::CharacterLoadout;
+use rpg_core::protocol::{CharacterLoadout, ItemCount};
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{DerivedStats, PrimaryStats};
 use serde::Serialize;
@@ -160,7 +160,38 @@ pub async fn loadout(
         gear_modifiers: bonuses.modifiers,
         unlocked_waypoints: character.unlocked_waypoints.0.iter().map(ZoneId::new).collect(),
         quests: crate::actions::quests::loadout(character.id).await?,
+        summoning_items: summoning_items(character.id, registry).await?,
     })
+}
+
+/// Summoning stones in the backpack and bank, so Titan altars can check them mid-match.
+async fn summoning_items(character_id: Uuid, registry: &GameRegistry) -> laravel::Result<Vec<ItemCount>> {
+    let stones: Vec<String> = registry
+        .items
+        .values()
+        .filter(|template| template.kind == ItemKind::SummoningStone)
+        .map(|template| template.id.to_string())
+        .collect();
+    let stacks = Item::query()
+        .filter(
+            Item::owner_character_id.eq(character_id)
+                & Item::container.is_in([Container::Backpack, Container::Bank])
+                & Item::template_id.is_in(&stones),
+        )
+        .get()
+        .await?;
+    let mut counts: Vec<ItemCount> = Vec::new();
+    for stack in stacks {
+        let template = stack.template_key();
+        match counts.iter_mut().find(|c| c.item_template_id == template) {
+            Some(count) => count.quantity += stack.quantity_u32(),
+            None => counts.push(ItemCount {
+                item_template_id: template,
+                quantity: stack.quantity_u32(),
+            }),
+        }
+    }
+    Ok(counts)
 }
 
 pub async fn equip(

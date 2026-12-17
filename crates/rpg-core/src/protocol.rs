@@ -58,6 +58,16 @@ pub struct CharacterLoadout {
     /// Accepted quests and their counters (`character_quests` with status `active`).
     #[serde(default)]
     pub quests: Vec<QuestProgress>,
+    /// Summoning stones in the hero's bags (`ItemKind::SummoningStone`), so altars can check
+    /// and consume them mid-match.
+    #[serde(default)]
+    pub summoning_items: Vec<ItemCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemCount {
+    pub item_template_id: ItemTemplateId,
+    pub quantity: u32,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -134,6 +144,7 @@ pub enum CheckpointReason {
     ZoneCleared,
     Waypoint,
     QuestCompleted,
+    TitanSummoned,
     LobbyClosed,
     Periodic,
 }
@@ -183,6 +194,14 @@ pub struct QuestUpdate {
     pub progress: QuestProgress,
 }
 
+/// Items a character spent mid-match (a summoning stone placed on an altar).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemConsumption {
+    pub character_id: CharacterId,
+    pub item_template_id: ItemTemplateId,
+    pub quantity: u32,
+}
+
 /// Experience earned by one character since the previous checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XpAward {
@@ -207,6 +226,8 @@ pub struct LootCheckpoint {
     pub waypoints: Vec<WaypointUnlock>,
     #[serde(default)]
     pub quests: Vec<QuestUpdate>,
+    #[serde(default)]
+    pub consumed: Vec<ItemConsumption>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -238,6 +259,7 @@ impl LootCheckpoint {
             && self.xp.is_empty()
             && self.waypoints.is_empty()
             && self.quests.is_empty()
+            && self.consumed.is_empty()
         {
             return Err(LootCheckpointError::Empty);
         }
@@ -246,8 +268,16 @@ impl LootCheckpoint {
             || self.xp.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.waypoints.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.quests.len() > LOOT_CHECKPOINT_MAX_DROPS
+            || self.consumed.len() > LOOT_CHECKPOINT_MAX_DROPS
         {
             return Err(LootCheckpointError::TooManyDrops);
+        }
+        if self
+            .consumed
+            .iter()
+            .any(|c| c.quantity == 0 || c.quantity > LOOT_DROP_MAX_QUANTITY)
+        {
+            return Err(LootCheckpointError::InvalidQuantity);
         }
         for drop in &self.drops {
             if drop.quantity == 0 || drop.quantity > LOOT_DROP_MAX_QUANTITY {
@@ -284,6 +314,7 @@ impl LootCheckpoint {
             .chain(self.xp.iter().map(|x| x.character_id))
             .chain(self.waypoints.iter().map(|w| w.character_id))
             .chain(self.quests.iter().map(|q| q.character_id))
+            .chain(self.consumed.iter().map(|c| c.character_id))
             .collect();
         ids.sort();
         ids.dedup();
@@ -441,6 +472,10 @@ pub enum ClientIntent {
     },
     TravelWaypoint {
         destination_zone: ZoneId,
+    },
+    /// Place a summoning stone on the zone's altar to awaken its Titan.
+    AwakenTitan {
+        boss_id: BossId,
     },
     RequestDirectTrade {
         target_character_id: CharacterId,
@@ -627,6 +662,9 @@ pub enum CombatEvent {
         detonate_in_secs: f32,
         #[serde(default)]
         skill_id: String,
+        /// Inverted circle: only inside it is safe (`MonsterSkillDef::safe_inside`).
+        #[serde(default)]
+        safe_inside: bool,
     },
     /// A multi-phase boss crossed an HP threshold. `phase` is 1-based for display.
     BossPhaseChanged {
@@ -670,6 +708,19 @@ pub enum CombatEvent {
         quest: QuestView,
         saved: bool,
     },
+    /// A hero placed a summoning stone on the altar and the Titan rose (`boss` is its entity).
+    TitanAwakened {
+        boss: EntityId,
+        boss_id: BossId,
+        display_name: String,
+        awakened_by: EntityId,
+        /// The stone came out of a persisted hero's bags.
+        stone_consumed: bool,
+    },
+    /// The altar can awaken its Titan again (it was slain, or it sank back after a wipe).
+    AltarReady {
+        boss_id: BossId,
+    },
     /// A player reached a new level mid-fight: stats re-derived, HP and resource refilled.
     LevelUp {
         entity: EntityId,
@@ -688,6 +739,21 @@ pub struct WaypointView {
     /// `rpg_core::world::WAYPOINT_USE_RADIUS`, so clients know when the hero can travel.
     pub use_radius: f32,
     pub destinations: Vec<TravelOption>,
+}
+
+/// A Titan altar as one hero sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AltarView {
+    pub boss_id: BossId,
+    pub display_name: String,
+    pub pos: Vec2,
+    pub use_radius: f32,
+    pub summoning_item_id: ItemTemplateId,
+    pub summoning_item_name: String,
+    /// The Titan is dormant and can be awakened.
+    pub ready: bool,
+    /// Stones this hero carries (`None` for sandbox heroes, who awaken for free).
+    pub stones_carried: Option<u32>,
 }
 
 /// Compact 20–30 Hz state snapshot broadcast by Layer 2 to all clients in a zone.
@@ -737,6 +803,9 @@ pub enum ServerMessage {
         /// This hero's accepted quests (quest tracker).
         #[serde(default)]
         quests: Vec<QuestView>,
+        /// Titan altars in the zone.
+        #[serde(default)]
+        altars: Vec<AltarView>,
     },
     EntitySpawned {
         entity: EntityDescriptor,

@@ -21,7 +21,12 @@ const CAST_ERROR_TEXT := {
 	"already_casting": "Already casting",
 	"unknown_ability_slot": "No ability on that key",
 	"caster_dead": "You are dead",
+	"too_far_from_altar": "Stand at the altar",
+	"titan_already_awake": "The Titan is already awake",
+	"unknown_altar": "There is no altar here",
 }
+## Bosses farther than this from the hero don't take over the top bar.
+const BOSS_BAR_RANGE := 45.0
 ## Ranged auto-attack bolt (presentation only; abilities keep their own vfx_id styles).
 const RANGED_BOLT_COLOR := Color(0.62, 0.8, 1.0)
 const PRODUCTION_WS_URL := "wss://blackroad.brokenbutfine.xyz/ws"
@@ -53,6 +58,13 @@ var travel_menu: TravelMenu = null
 var _waypoint: Dictionary = {}
 var _waypoint_stone: WaypointStone = null
 var _walking_to_waypoint: bool = false
+## `Welcome.altars` of the current zone, their props, and the altar the hero is walking to.
+var _altars: Array = []
+var _altar_nodes: Dictionary = {} # boss_id -> TitanAltar
+var _walking_to_altar: String = ""
+## Last announced phase per boss entity ("Phase 2 · Fracture"), shown on the boss bar.
+var _boss_phases: Dictionary = {}
+var _rise_pending: Dictionary = {} # boss entity id awakened before its spawn arrived
 ## Join token payload of the online match we are in (empty while in sandbox / mock).
 var _online_join: Dictionary = {}
 var _online_character: Dictionary = {}
@@ -108,6 +120,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_T:
 			use_waypoint()
 			get_viewport().set_input_as_handled()
+		KEY_G:
+			use_altar()
+			get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
 			if character_window.visible or online_panel.visible or travel_menu.visible:
 				character_window.visible = false
@@ -118,6 +133,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_update_waypoint_proximity()
+	_update_altar_proximity()
 	_telemetry_timer += delta
 	if _telemetry_timer >= 0.2:
 		_telemetry_timer = 0.0
@@ -312,11 +328,14 @@ func _on_transport_error(message: String, transport: GameTransport) -> void:
 func _on_server_error(code: String, message: String, transport: GameTransport) -> void:
 	if transport != _active_transport:
 		return
-	if CAST_ERROR_TEXT.has(code):
+	var short_text := str(CAST_ERROR_TEXT.get(code, ""))
+	if code == "missing_summoning_stone" and not message.is_empty():
+		short_text = message.substr(0, 1).to_upper() + message.substr(1)
+	if not short_text.is_empty():
 		var hero: WorldEntity = _entities.get(_local_entity_id, null)
 		if hero != null:
-			hud.spawn_floating_text(iso_camera.get_camera(), hero.get_head_world_position() + Vector3.UP * 0.4, CAST_ERROR_TEXT[code], Color(1.0, 0.45, 0.4), false)
-		hud.push_combat_log("[color=#ff8a7a]%s[/color]" % CAST_ERROR_TEXT[code])
+			hud.spawn_floating_text(iso_camera.get_camera(), hero.get_head_world_position() + Vector3.UP * 0.4, short_text, Color(1.0, 0.45, 0.4), false)
+		hud.push_combat_log("[color=#ff8a7a]%s[/color]" % short_text)
 		return
 	hud.push_combat_log("[color=#ff6464]Server error [%s]:[/color] %s" % [code, message])
 
@@ -350,6 +369,7 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 		hud.update_player_vitals(local_ent)
 
 	_set_waypoint(welcome.get("waypoint", {}))
+	_set_altars(welcome.get("altars", []))
 	hud.set_quests(welcome.get("quests", []))
 
 	var hz := int(welcome.get("tick_rate_hz", 30))
@@ -360,6 +380,9 @@ func _on_entity_spawned(descriptor: Dictionary, transport: GameTransport) -> voi
 	if transport != _active_transport:
 		return
 	var ent := _spawn_from_descriptor(descriptor)
+	if ent != null and _rise_pending.has(ent.entity_id):
+		_rise_pending.erase(ent.entity_id)
+		ent.trigger_cast_feedback("awaken_rise")
 	if ent != null and ent.entity_id != _local_entity_id:
 		hud.push_combat_log("[color=#8be9fd]%s entered the zone[/color]" % ent.display_name)
 
@@ -408,6 +431,8 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	hud.update_player_vitals(local_ent)
 	hud.update_target_vitals(_entities.get(_selected_entity_id, null))
 	hud.update_party(_party_members())
+	var boss := _zone_boss()
+	hud.update_boss_bar(boss, str(_boss_phases.get(boss.entity_id, "")) if boss != null else "")
 
 	var events: Array = snapshot.get("events", [])
 	# Ability damage arrives before its `ability_resolved`; remember those casters so only true
@@ -419,6 +444,23 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	for ev in events:
 		if typeof(ev) == TYPE_DICTIONARY:
 			_handle_combat_event(ev)
+
+
+## The nearest living boss to the hero (the boss bar follows it).
+func _zone_boss() -> WorldEntity:
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	if hero == null:
+		return null
+	var best: WorldEntity = null
+	var best_dist := BOSS_BAR_RANGE
+	for ent in _entities.values():
+		if not is_instance_valid(ent) or ent.rank != "boss" or ent.hp <= 0.0:
+			continue
+		var d: float = ent.global_position.distance_to(hero.global_position)
+		if d <= best_dist:
+			best_dist = d
+			best = ent
+	return best
 
 
 func _party_members() -> Array:
@@ -569,9 +611,10 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var pos := Protocol.vec2_from_dict(ev.get("pos", {}))
 			var radius := float(ev.get("radius", 3.0))
 			var detonate := float(ev.get("detonate_in_secs", 1.5))
+			var safe_inside := bool(ev.get("safe_inside", false))
 			var ring := TelegraphRing.new()
 			vfx_root.add_child(ring)
-			ring.setup(pos, radius, detonate)
+			ring.setup(pos, radius, detonate, safe_inside)
 			# The server owns the timing; the boss only plays its windup so the impact pose
 			# lands when the ring detonates.
 			var boss: WorldEntity = _entities.get(int(ev.get("boss", 0)), null)
@@ -579,7 +622,11 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			if boss != null and not skill_id.is_empty():
 				boss.trigger_telegraph_windup(skill_id, detonate)
 			var who := boss.display_name if boss != null else "Enemy"
-			hud.push_combat_log("[color=#ff5c5c]%s is winding up an attack (%.1fs)![/color]" % [who, detonate])
+			if safe_inside:
+				hud.show_announcement("Get inside the circle!", "%s pulls everything in — only the green ring is safe" % who, Color(0.4, 1.0, 0.6), detonate)
+				hud.push_combat_log("[color=#ff5c5c]%s: get inside the green circle (%.1fs)![/color]" % [who, detonate])
+			else:
+				hud.push_combat_log("[color=#ff5c5c]%s is winding up an attack (%.1fs)![/color]" % [who, detonate])
 
 		"boss_phase_changed":
 			# Presentation only: the server already switched the boss's moveset.
@@ -589,12 +636,23 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var who := boss.display_name if boss != null else "Boss"
 			if boss != null and phase > 1:
 				boss.trigger_cast_feedback("roar")
+			if boss != null:
+				_boss_phases[boss.entity_id] = "Phase %d · %s" % [phase, phase_name] if not phase_name.is_empty() else "Phase %d" % phase
 			var color := Color(1.0, 0.82, 0.4) if phase <= 1 else (Color(1.0, 0.55, 0.25) if phase == 2 else Color(1.0, 0.3, 0.3))
 			hud.show_announcement("%s — %s" % [who, phase_name], "Phase %d" % phase, color)
 			hud.push_combat_log("[color=#ff9a4a]%s enters phase %d: %s[/color]" % [who, phase, phase_name])
 
 		"loot_dropped":
 			_on_loot_dropped(ev)
+
+		"titan_awakened":
+			_on_titan_awakened(ev)
+
+		"altar_ready":
+			var altar: TitanAltar = _altar_nodes.get(str(ev.get("boss_id", "")), null)
+			if altar != null:
+				altar.set_ready(true)
+				hud.push_combat_log("[color=#ffb066]The altar burns again: the Titan can be awakened (G).[/color]")
 
 		"xp_gained":
 			_on_xp_gained(ev)
@@ -630,6 +688,35 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var footnote := "Saved to your hero: travel here from any waypoint" if saved else "Sandbox hero: discoveries are not saved"
 			hud.show_loot_toast("Waypoint discovered", [[zone_name, Color(0.5, 0.86, 1.0)]], footnote)
 			hud.push_combat_log("[color=#7fd4ff]Waypoint discovered: %s[/color]" % zone_name)
+
+
+func _on_titan_awakened(ev: Dictionary) -> void:
+	var boss_id := str(ev.get("boss_id", ""))
+	var titan_name := str(ev.get("display_name", "The Titan"))
+	var altar: TitanAltar = _altar_nodes.get(boss_id, null)
+	if altar != null:
+		altar.set_ready(false)
+	var waker_id := int(ev.get("awakened_by", 0))
+	var waker: WorldEntity = _entities.get(waker_id, null)
+	var waker_name := waker.display_name if waker != null else "A hero"
+	var consumed := bool(ev.get("stone_consumed", false))
+	var stone_name := "summoning stone"
+	for a in _altars:
+		if str(a.get("boss_id", "")) == boss_id:
+			stone_name = str(a.get("summoning_item_name", stone_name))
+			if consumed and waker_id == _local_entity_id and int(a.get("stones_carried", -1)) > 0:
+				a["stones_carried"] = int(a["stones_carried"]) - 1
+				if altar != null:
+					altar.set_stones(int(a["stones_carried"]))
+	var subtitle := "%s offered the %s" % [waker_name, stone_name] if consumed else "%s woke it (sandbox: no stone needed)" % waker_name
+	hud.show_announcement("%s awakens!" % titan_name, subtitle, Color(1.0, 0.6, 0.22), 3.6)
+	hud.push_combat_log("[color=#ffb066]%s awakens! %s.[/color]" % [titan_name, subtitle])
+	var boss_entity_id := int(ev.get("boss", 0))
+	var titan: WorldEntity = _entities.get(boss_entity_id, null)
+	if titan != null:
+		titan.trigger_cast_feedback("awaken_rise")
+	else:
+		_rise_pending[boss_entity_id] = true
 
 
 ## The server owns the level curve: the bar just mirrors the `XpProgress` it sends.
@@ -784,6 +871,93 @@ func _update_waypoint_proximity() -> void:
 		travel_menu.visible = false
 
 
+# ---------------------------------------------------------------------------
+# Titan altars (the server checks distance, the stone and whether the Titan is awake)
+# ---------------------------------------------------------------------------
+
+func _set_altars(altars: Variant) -> void:
+	for node in _altar_nodes.values():
+		if is_instance_valid(node):
+			node.queue_free()
+	_altar_nodes.clear()
+	_walking_to_altar = ""
+	_altars = altars if typeof(altars) == TYPE_ARRAY else []
+	for a in _altars:
+		var altar := TitanAltar.new()
+		altar.name = "TitanAltar_%s" % str(a.get("boss_id", ""))
+		vfx_root.add_child(altar)
+		altar.setup(a)
+		_altar_nodes[altar.boss_id] = altar
+
+
+func _nearest_altar() -> Dictionary:
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	var best: Dictionary = {}
+	var best_dist := INF
+	for a in _altars:
+		var at: Vector3 = a.get("pos", Vector3.ZERO)
+		var d := 0.0 if hero == null else Vector3(hero.global_position.x, 0.0, hero.global_position.z).distance_to(at)
+		if d < best_dist:
+			best_dist = d
+			best = a
+	return best
+
+
+func _hero_at_altar(altar: Dictionary) -> bool:
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	if hero == null or altar.is_empty():
+		return false
+	var at: Vector3 = altar.get("pos", Vector3.ZERO)
+	var flat := Vector3(hero.global_position.x, 0.0, hero.global_position.z)
+	return flat.distance_to(at) <= float(altar.get("use_radius", 4.5)) - 0.25
+
+
+## G: awakens the nearest Titan from its altar, walking the hero there first.
+func use_altar() -> void:
+	var altar := _nearest_altar()
+	if altar.is_empty():
+		hud.push_combat_log("[color=#a0a0b0]There is no Titan altar in this zone.[/color]")
+		return
+	if _active_transport == null or not _active_transport.is_transport_connected():
+		return
+	var boss_id := str(altar.get("boss_id", ""))
+	if _hero_at_altar(altar):
+		_awaken(boss_id)
+		return
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	if hero == null:
+		return
+	var at: Vector3 = altar.get("pos", Vector3.ZERO)
+	var from_altar := Vector3(hero.global_position.x - at.x, 0.0, hero.global_position.z - at.z)
+	var stand := at + (from_altar.normalized() * 3.0 if from_altar.length() > 0.1 else Vector3(0.0, 0.0, -3.0))
+	_active_transport.send_intent(Protocol.intent_move_to(stand))
+	_spawn_click_indicator(stand, Color(1.0, 0.6, 0.25, 0.9))
+	_walking_to_altar = boss_id
+
+
+func _awaken(boss_id: String) -> void:
+	_walking_to_altar = ""
+	_active_transport.send_intent(Protocol.intent_awaken_titan(boss_id))
+	hud.push_combat_log("[color=#ffb066]You place your hands on the altar...[/color]")
+
+
+func _update_altar_proximity() -> void:
+	if _altar_nodes.is_empty():
+		return
+	for a in _altars:
+		var node: TitanAltar = _altar_nodes.get(str(a.get("boss_id", "")), null)
+		if node == null:
+			continue
+		var near := _hero_at_altar(a)
+		node.set_in_range(near)
+		if near and _walking_to_altar == node.boss_id and _active_transport != null and _active_transport.is_transport_connected():
+			_awaken(node.boss_id)
+
+
+func get_altar_count() -> int:
+	return _altar_nodes.size()
+
+
 func _on_travel_requested(zone_id: String) -> void:
 	if _active_transport == null or not _active_transport.is_transport_connected():
 		return
@@ -799,6 +973,7 @@ func _on_move_to_requested(world_pos: Vector3) -> void:
 	if _active_transport == null or not _active_transport.is_transport_connected():
 		return
 	_walking_to_waypoint = false
+	_walking_to_altar = ""
 	_active_transport.send_intent(Protocol.intent_move_to(world_pos))
 	_spawn_click_indicator(world_pos, Color(0.28, 0.90, 0.85, 0.92))
 
@@ -908,6 +1083,10 @@ func _clear_world_entities() -> void:
 	_last_rtt_ms = -1
 	_snapshot_times.clear()
 	_set_waypoint({})
+	_set_altars([])
+	_boss_phases.clear()
+	_rise_pending.clear()
+	hud.update_boss_bar(null)
 	hud.update_player_vitals(null)
 	hud.update_target_vitals(null)
 	hud.update_party([])

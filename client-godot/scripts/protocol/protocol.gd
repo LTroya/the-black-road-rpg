@@ -118,6 +118,14 @@ static func intent_travel_waypoint(destination_zone: String) -> Dictionary:
 	}
 
 
+## Uses a Titan altar; the server checks distance and takes the summoning stone.
+static func intent_awaken_titan(boss_id: String) -> Dictionary:
+	return {
+		"type": "awaken_titan",
+		"boss_id": boss_id,
+	}
+
+
 # ---------------------------------------------------------------------------
 # ServerMessage decoding (#[serde(tag = "msg", rename_all = "snake_case")])
 # ---------------------------------------------------------------------------
@@ -197,7 +205,31 @@ static func normalize_welcome(dict: Dictionary) -> Dictionary:
 		"entities": descriptors,
 		"waypoint": normalize_waypoint(dict.get("waypoint", null)),
 		"quests": dict.get("quests", []) if typeof(dict.get("quests")) == TYPE_ARRAY else [],
+		"altars": normalize_altars(dict.get("altars", [])),
 	}
+
+
+## `AltarView`s of the zone's Titans. `stones_carried` is -1 for sandbox heroes (free awakening).
+static func normalize_altars(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		var stones: Variant = d.get("stones_carried", null)
+		out.append({
+			"boss_id": str(d.get("boss_id", "")),
+			"display_name": str(d.get("display_name", "")),
+			"pos": vec2_from_dict(d.get("pos", {})),
+			"use_radius": float(d.get("use_radius", 4.5)),
+			"summoning_item_id": str(d.get("summoning_item_id", "")),
+			"summoning_item_name": str(d.get("summoning_item_name", "")),
+			"ready": bool(d.get("ready", false)),
+			"stones_carried": -1 if stones == null else int(stones),
+		})
+	return out
 
 
 ## `WaypointView` (`{}` when the zone has no stone): position, use radius and destinations.

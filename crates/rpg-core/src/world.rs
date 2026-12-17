@@ -119,21 +119,6 @@ pub fn validate_lobby_start(
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LootDropEntry {
-    pub item_template_id: ItemTemplateId,
-    /// Drop chance per player under Personal Loot (`0.0..=1.0`).
-    pub drop_chance: f32,
-    #[serde(default = "default_min_qty")]
-    pub min_quantity: u32,
-    #[serde(default = "default_min_qty")]
-    pub max_quantity: u32,
-}
-
-fn default_min_qty() -> u32 {
-    1
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BossEncounterDef {
     pub id: BossId,
     pub display_name: String,
@@ -142,18 +127,57 @@ pub struct BossEncounterDef {
     /// Baseline HP tuned for a standard 4-player party.
     pub base_hp: f32,
     pub base_damage: f32,
-    /// Optional summoning stone required to awaken the boss/Titan.
+    /// Summoning stone that awakens the boss at its altar. With one, the boss is not in the
+    /// room when it opens: a hero carrying the stone uses the altar (the stone is consumed) and
+    /// the boss rises at `spawn_pos`. Its loot comes from the monster's own loot table.
     #[serde(default)]
     pub summoning_item_id: Option<ItemTemplateId>,
+    /// Where heroes stand to awaken a summoned boss.
     #[serde(default)]
-    pub personal_loot_table: Vec<LootDropEntry>,
+    pub altar_pos: Option<Vec2>,
     /// Monster archetype (rig, AI, skills) that embodies this encounter. Its HP, damage and
     /// level come from this encounter (`scaled_hp`, `base_damage`, `level`).
     #[serde(default)]
     pub monster_id: Option<MonsterId>,
-    /// Where the boss stands when the room opens. `None` = must be summoned (Titans).
+    /// Where the boss stands (from the start, or once awakened).
     #[serde(default)]
     pub spawn_pos: Option<Vec2>,
+}
+
+/// Heroes awaken a summoned boss from within this distance of its altar.
+pub const ALTAR_USE_RADIUS: f32 = 4.5;
+
+impl BossEncounterDef {
+    pub fn is_summoned(&self) -> bool {
+        self.summoning_item_id.is_some()
+    }
+}
+
+/// Why an altar refused to awaken its boss.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum AwakenError {
+    #[error("there is no altar for '{0}' here")]
+    UnknownAltar(BossId),
+    #[error("the Titan is already awake")]
+    AlreadyAwake,
+    #[error("stand next to the altar to awaken the Titan")]
+    TooFarFromAltar,
+    #[error("you need a {0} to awaken the Titan")]
+    MissingStone(String),
+    #[error("the dead cannot awaken a Titan")]
+    Dead,
+}
+
+impl AwakenError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownAltar(_) => "unknown_altar",
+            Self::AlreadyAwake => "titan_already_awake",
+            Self::TooFarFromAltar => "too_far_from_altar",
+            Self::MissingStone(_) => "missing_summoning_stone",
+            Self::Dead => "dead",
+        }
+    }
 }
 
 /// A group of identical monsters placed around `pos` when a room opens; each respawns on its own.

@@ -242,6 +242,13 @@ chance = 1.0
 min_quantity = 1
 max_quantity = 2
 
+# Rarely, the golem's heart still hums with the Titan's echo.
+[[monsters.loot.drops]]
+item_template_id = "stone_kronos_echo"
+chance = 0.1
+min_quantity = 1
+max_quantity = 1
+
 [[monsters.loot.drops]]
 item_template_id = "mat_amber_resin"
 chance = 1.0
@@ -269,5 +276,229 @@ max_quantity = 1
 [[monsters.loot.pick_one]]
 item_template_id = "grovewarden_barkmail"
 chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+# --- Sanctum of the First Titan ----------------------------------------------------------------
+
+# Splinters of the Colossus: called in from phase 2 on, they rush the healer/caster line.
+[[monsters]]
+id = "colossus_shardling"
+display_name = "Colossus Shardling"
+visual_rig_id = "rig_colossus_shardling"
+rank = "normal"
+level = 48
+max_hp = 2600.0
+damage = 95.0
+armor = 140.0
+magic_resist = 90.0
+attack_range = 1.8
+attack_interval_secs = 1.6
+move_speed = 4.8
+aggro_radius = 14.0
+leash_radius = 40.0
+respawn_secs = 60.0
+corpse_secs = 3.0
+
+# The First Titan. Summoned at the Sanctum altar with an Echo of the Titan Stone; its level, HP
+# (by party size) and damage come from zones.toml ([[zones.bosses]] boss_shattered_colossus).
+[[monsters]]
+id = "shattered_colossus"
+display_name = "The Shattered Colossus"
+visual_rig_id = "rig_shattered_colossus"
+rank = "boss"
+level = 50
+max_hp = 81000.0
+damage = 420.0
+armor = 260.0
+magic_resist = 180.0
+attack_range = 4.6
+attack_interval_secs = 3.0
+move_speed = 3.0
+aggro_radius = 30.0
+leash_radius = 46.0
+respawn_secs = 600.0
+corpse_secs = 14.0
+xp_reward = 25000
+
+# Skill ids share words with the rig's clips (`*_stomp` -> Titan_Stomp, `*_volley` ->
+# Shard_Volley, `*_pulse` -> Core_Pulse, `*_rain` -> Shard_Rain, `*_gravity` -> Gravity_Collapse,
+# `*_worldbreaker` -> Worldbreaker). Times are phase-1 values; phases scale them.
+
+# A foot the size of a house comes down in front of it: tanks sidestep, everyone else stays out.
+[[monsters.skills]]
+id = "colossus_titan_stomp"
+display_name = "Titan Stomp"
+cooldown_secs = 9.0
+windup_secs = 1.8
+radius = 5.0
+forward_offset = 3.5
+trigger_range = 8.0
+damage_multiplier = 2.0
+vfx_id = "vfx_ground_slam"
+
+# Rips plates off its own body and hurls them at the target: three impacts that chase them.
+[[monsters.skills]]
+id = "colossus_shard_volley"
+display_name = "Shard Volley"
+cooldown_secs = 11.0
+windup_secs = 1.6
+radius = 2.6
+aim = "target"
+trigger_range = 28.0
+damage_multiplier = 1.4
+repeats = 2
+repeat_windup_secs = 0.9
+vfx_id = "vfx_boulder_toss"
+
+# The core flares: a burst around its feet. Melee must step out.
+[[monsters.skills]]
+id = "colossus_core_pulse"
+display_name = "Core Pulse"
+cooldown_secs = 15.0
+windup_secs = 2.2
+radius = 7.0
+aim = "caster"
+trigger_range = 6.5
+damage_multiplier = 1.8
+school = "magical"
+vfx_id = "vfx_rootquake"
+
+# Shards fall on every hero at once, twice: the whole party has to keep moving.
+[[monsters.skills]]
+id = "colossus_shard_rain"
+display_name = "Shard Rain"
+cooldown_secs = 16.0
+windup_secs = 2.0
+radius = 2.8
+aim = "each_player"
+trigger_range = 40.0
+damage_multiplier = 1.5
+school = "magical"
+repeats = 1
+repeat_windup_secs = 1.3
+vfx_id = "vfx_boulder_toss"
+
+# Inverted circle: the Titan drags the sky down on the sanctum. Only the ground right under it is
+# safe; everyone outside the circle takes a crushing hit. Usually followed by a Core Pulse.
+[[monsters.skills]]
+id = "colossus_gravity_collapse"
+display_name = "Gravity Collapse"
+cooldown_secs = 28.0
+windup_secs = 3.4
+radius = 6.5
+aim = "caster"
+trigger_range = 45.0
+damage_multiplier = 3.2
+school = "magical"
+safe_inside = true
+vfx_id = "vfx_rootquake"
+
+# Final phase combo: four fists that chase the target, each with its own short tell.
+[[monsters.skills]]
+id = "colossus_worldbreaker"
+display_name = "Worldbreaker"
+cooldown_secs = 12.0
+windup_secs = 1.4
+radius = 3.6
+aim = "target"
+trigger_range = 14.0
+damage_multiplier = 1.6
+repeats = 3
+repeat_windup_secs = 0.8
+vfx_id = "vfx_ground_slam"
+
+# Phases:
+# 1 Awakening    (100-70%): two attacks, long tells, long staggers to punish.
+# 2 Fracture     ( 70-40%): Core Pulse + Shard Rain, Shardling adds, shorter openings.
+# 3 Gravity Well ( 40-15%): Gravity Collapse (run IN) then Core Pulse (run OUT), more adds.
+# 4 Unbound Core ( 15-0%):  Worldbreaker combos, near-relentless, no adds: a burn phase.
+[[monsters.phases]]
+name = "Awakening"
+hp_below = 1.0
+skills = ["colossus_titan_stomp", "colossus_shard_volley"]
+recovery_secs = 2.6
+recovery_status = "staggered"
+transition_secs = 3.0
+
+[[monsters.phases]]
+name = "Fracture"
+hp_below = 0.7
+skills = ["colossus_titan_stomp", "colossus_shard_volley", "colossus_core_pulse", "colossus_shard_rain"]
+windup_scale = 0.85
+cooldown_scale = 0.9
+attack_speed_bonus = 0.1
+recovery_secs = 1.8
+recovery_status = "staggered"
+transition_secs = 2.5
+
+[[monsters.phases.summons]]
+monster_id = "colossus_shardling"
+count = 2
+every_secs = 25.0
+on_enter = true
+max_alive = 4
+
+[[monsters.phases]]
+name = "Gravity Well"
+hp_below = 0.4
+skills = ["colossus_gravity_collapse", "colossus_core_pulse", "colossus_titan_stomp", "colossus_shard_rain", "colossus_shard_volley"]
+windup_scale = 0.75
+cooldown_scale = 0.8
+attack_speed_bonus = 0.2
+recovery_secs = 1.2
+recovery_status = "staggered"
+transition_secs = 2.5
+
+[[monsters.phases.summons]]
+monster_id = "colossus_shardling"
+count = 2
+every_secs = 18.0
+on_enter = true
+max_alive = 4
+
+[[monsters.phases]]
+name = "Unbound Core"
+hp_below = 0.15
+skills = ["colossus_worldbreaker", "colossus_gravity_collapse", "colossus_core_pulse", "colossus_shard_rain"]
+windup_scale = 0.6
+cooldown_scale = 0.65
+attack_speed_bonus = 0.35
+move_speed_bonus = 0.2
+recovery_secs = 0.6
+recovery_status = "staggered"
+transition_secs = 3.0
+
+[monsters.loot]
+gold_min = 400
+gold_max = 800
+
+[[monsters.loot.drops]]
+item_template_id = "mat_titan_core_shard"
+chance = 1.0
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_adamantium_ingot"
+chance = 1.0
+min_quantity = 4
+max_quantity = 8
+
+[[monsters.loot.pick_one]]
+item_template_id = "adamantium_helm"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "adamantium_greaves"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "adamantium_cuirass"
+chance = 0.15
 min_quantity = 1
 max_quantity = 1

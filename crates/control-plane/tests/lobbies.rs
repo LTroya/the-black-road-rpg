@@ -50,6 +50,14 @@ async fn players_can_run_full_locked_lobby_lifecycle_and_verify_join_tokens(
         .equipped(Slot::Weapon)
         .create()
         .await?;
+    for slot in [0, 1] {
+        Item::factory()
+            .for_(Item::owner, &host_hero)
+            .template("stone_kronos_echo")
+            .slot_index(slot)
+            .create()
+            .await?;
+    }
 
     // Host creates an open lobby and auto-joins ready with their character...
     let created = app
@@ -149,6 +157,9 @@ async fn players_can_run_full_locked_lobby_lifecycle_and_verify_join_tokens(
         loadout.gear_modifiers.iter().any(|m| m.stat == StatKind::AttackPower),
         "worn cudgel feeds the loadout"
     );
+    assert_eq!(loadout.summoning_items.len(), 1);
+    assert_eq!(loadout.summoning_items[0].item_template_id.as_str(), "stone_kronos_echo");
+    assert_eq!(loadout.summoning_items[0].quantity, 2, "stones in the bags reach Titan altars");
 
     // Ally fetches a signed join token (also used for reconnects)...
     let ally_token_resp = app

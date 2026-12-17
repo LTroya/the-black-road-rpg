@@ -31,6 +31,8 @@ pub struct SpawnSlot {
     pub home: Vec2,
     pub entity: Option<EntityId>,
     pub respawn_in_secs: f32,
+    /// A Titan: it never respawns on its own; heroes awaken it at its altar.
+    pub summoned: bool,
 }
 
 impl RoomSim {
@@ -47,6 +49,7 @@ impl RoomSim {
                     home: self.clamp_walkable_pos(pos),
                     entity: None,
                     respawn_in_secs: 0.0,
+                    summoned: false,
                 });
             }
         }
@@ -57,12 +60,15 @@ impl RoomSim {
                     boss_id: Some(boss.id.clone()),
                     home: self.clamp_walkable_pos(pos),
                     entity: None,
-                    respawn_in_secs: 0.0,
+                    respawn_in_secs: if boss.is_summoned() { f32::INFINITY } else { 0.0 },
+                    summoned: boss.is_summoned(),
                 });
             }
         }
         for slot in 0..self.spawn_slots.len() {
-            self.spawn_from_slot(slot);
+            if !self.spawn_slots[slot].summoned {
+                self.spawn_from_slot(slot);
+            }
         }
     }
 
@@ -88,7 +94,7 @@ impl RoomSim {
         }
     }
 
-    fn spawn_from_slot(&mut self, slot_index: usize) {
+    pub(super) fn spawn_from_slot(&mut self, slot_index: usize) {
         let registry = Arc::clone(&self.registry);
         let Some(slot) = self.spawn_slots.get(slot_index).cloned() else {
             return;
@@ -282,6 +288,20 @@ impl RoomSim {
             .filter(|(d, _)| *d <= radius)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, id)| id)
+    }
+
+    /// Starts a fight on purpose (a Titan rising against the hero who woke it).
+    pub(super) fn provoke(&mut self, id: EntityId, player: EntityId) {
+        let registry = Arc::clone(&self.registry);
+        let Some(def) = self
+            .entities
+            .get(&id)
+            .and_then(SimEntity::enemy)
+            .and_then(|s| registry.monsters.get(&s.monster_id))
+        else {
+            return;
+        };
+        self.engage(id, player, def);
     }
 
     /// Enters combat against `player` and pulls idle monsters standing nearby (social aggro).
@@ -545,6 +565,20 @@ impl RoomSim {
             return;
         };
         if pos.distance_to(home) <= HOME_EPSILON {
+            if let Some(slot) = e
+                .enemy()
+                .and_then(|s| s.slot)
+                .filter(|slot| self.spawn_slots.get(*slot).is_some_and(|s| s.summoned))
+            {
+                // A Titan that wiped the party sinks back under its altar.
+                let monster_id = e.enemy().map(|s| s.monster_id.clone());
+                self.despawn_entity(id);
+                self.pending_despawned.push(id);
+                if let Some(monster_id) = monster_id {
+                    self.vacate_slot(slot, registry, &monster_id);
+                }
+                return;
+            }
             // Home: full reset.
             e.statuses.clear();
             e.refresh_stats(registry);
@@ -582,7 +616,7 @@ impl RoomSim {
         let windup = skill.windup_secs * phase.map_or(1.0, |p| p.windup_scale);
         let cooldown = skill.cooldown_secs * phase.map_or(1.0, |p| p.cooldown_scale);
 
-        let center = self.skill_center(skill, pos, target_pos);
+        let centers = self.skill_centers(skill, pos, target_pos);
         let Some(e) = self.entities.get_mut(&id) else {
             return false;
         };
@@ -595,28 +629,41 @@ impl RoomSim {
             state.skill_cooldowns[index] = cooldown;
             state.pending_skill = Some(PendingSkill {
                 index,
-                pos: center,
+                centers: centers.clone(),
                 remaining_secs: windup,
                 hits_left: skill.repeats,
             });
         }
-        self.pending_events.push(CombatEvent::BossTelegraph {
-            boss: id,
-            pos: center,
-            radius: skill.radius,
-            detonate_in_secs: windup,
-            skill_id: skill.id.clone(),
-        });
+        self.telegraph(id, skill, &centers, windup);
         true
     }
 
-    fn skill_center(&self, skill: &MonsterSkillDef, pos: Vec2, target_pos: Vec2) -> Vec2 {
-        let center = match skill.aim {
-            SkillAim::Front => pos + (target_pos - pos).normalized().scale(skill.forward_offset),
-            SkillAim::Target => target_pos,
-            SkillAim::Caster => pos,
+    fn telegraph(&mut self, boss: EntityId, skill: &MonsterSkillDef, centers: &[Vec2], secs: f32) {
+        for &pos in centers {
+            self.pending_events.push(CombatEvent::BossTelegraph {
+                boss,
+                pos,
+                radius: skill.radius,
+                detonate_in_secs: secs,
+                skill_id: skill.id.clone(),
+                safe_inside: skill.safe_inside,
+            });
+        }
+    }
+
+    fn skill_centers(&self, skill: &MonsterSkillDef, pos: Vec2, target_pos: Vec2) -> Vec<Vec2> {
+        let centers = match skill.aim {
+            SkillAim::Front => vec![pos + (target_pos - pos).normalized().scale(skill.forward_offset)],
+            SkillAim::Target => vec![target_pos],
+            SkillAim::Caster => vec![pos],
+            SkillAim::EachPlayer => self
+                .entities
+                .values()
+                .filter(|e| e.is_player() && e.is_alive())
+                .map(|e| e.pos)
+                .collect(),
         };
-        self.clamp_walkable_pos(center)
+        centers.into_iter().map(|c| self.clamp_walkable_pos(c)).collect()
     }
 
     /// Counts a wind-up down (standing still) and lands it. Returns true while a skill owns the tick.
@@ -630,7 +677,7 @@ impl RoomSim {
             return false;
         };
         pending.remaining_secs -= dt;
-        let pending = *pending;
+        let pending = pending.clone();
         if pending.remaining_secs > 0.0 {
             // Hold still; the shared loop sees no move target and attack timers keep ticking.
             if let Some(e) = self.entities.get_mut(&id) {
@@ -647,11 +694,19 @@ impl RoomSim {
             let e = &self.entities[&id];
             (e.pos, e.stats.attack_power * skill.damage_multiplier)
         };
+        // Inverted (safe-zone) skills hit whoever is outside every circle; normal ones whoever
+        // stands in any of them. Each player is hit at most once per landing.
         let targets: Vec<EntityId> = self
             .entities
             .values()
+            .filter(|e| e.is_player() && e.is_alive())
             .filter(|e| {
-                e.is_player() && e.is_alive() && e.pos.distance_to(pending.pos) <= skill.radius
+                let distances = pending.centers.iter().map(|c| e.pos.distance_to(*c));
+                if skill.safe_inside {
+                    distances.into_iter().all(|d| skill.hits_at(d))
+                } else {
+                    distances.into_iter().any(|d| skill.hits_at(d))
+                }
             })
             .map(|e| e.id)
             .collect();
@@ -668,15 +723,17 @@ impl RoomSim {
                 1.0,
             );
         }
-        self.pending_events.push(CombatEvent::AbilityResolved {
-            caster: id,
-            ability_id: AbilityId::new(skill.id.as_str()),
-            vfx_id: skill.vfx_id.clone(),
-            origin,
-            pos: pending.pos,
-            radius: skill.radius,
-            targets,
-        });
+        for (i, &pos) in pending.centers.iter().enumerate() {
+            self.pending_events.push(CombatEvent::AbilityResolved {
+                caster: id,
+                ability_id: AbilityId::new(skill.id.as_str()),
+                vfx_id: skill.vfx_id.clone(),
+                origin,
+                pos,
+                radius: skill.radius,
+                targets: if i == 0 { targets.clone() } else { Vec::new() },
+            });
+        }
 
         // Combo: re-aim at the target and telegraph the next hit.
         let follow_target = self
@@ -693,7 +750,7 @@ impl RoomSim {
             && let Some(target_pos) = follow_target
             && self.entities.get(&id).is_some_and(SimEntity::is_alive)
         {
-            let center = self.skill_center(skill, origin, target_pos);
+            let centers = self.skill_centers(skill, origin, target_pos);
             if let Some(e) = self.entities.get_mut(&id) {
                 if (target_pos - origin).length() > POSITION_EPSILON {
                     e.facing_radians = origin.facing_angle_to(target_pos);
@@ -701,19 +758,13 @@ impl RoomSim {
                 if let Some(state) = e.enemy_mut() {
                     state.pending_skill = Some(PendingSkill {
                         index: pending.index,
-                        pos: center,
+                        centers: centers.clone(),
                         remaining_secs: skill.repeat_windup_secs,
                         hits_left: pending.hits_left - 1,
                     });
                 }
             }
-            self.pending_events.push(CombatEvent::BossTelegraph {
-                boss: id,
-                pos: center,
-                radius: skill.radius,
-                detonate_in_secs: skill.repeat_windup_secs,
-                skill_id: skill.id.clone(),
-            });
+            self.telegraph(id, skill, &centers, skill.repeat_windup_secs);
             return true;
         }
 
@@ -800,12 +851,8 @@ impl RoomSim {
         for (id, slot, monster_id) in expired_corpses {
             self.despawn_entity(id);
             self.pending_despawned.push(id);
-            if let Some(s) = slot.and_then(|slot| self.spawn_slots.get_mut(slot)) {
-                s.entity = None;
-                s.respawn_in_secs = registry
-                    .monsters
-                    .get(&monster_id)
-                    .map_or(30.0, |d| d.respawn_secs);
+            if let Some(slot) = slot {
+                self.vacate_slot(slot, &registry, &monster_id);
             }
         }
 
@@ -824,6 +871,22 @@ impl RoomSim {
         }
         for i in due {
             self.spawn_from_slot(i);
+        }
+    }
+
+    /// The slot's monster is gone: ambient monsters queue a respawn, Titans re-arm their altar.
+    fn vacate_slot(&mut self, slot: usize, registry: &GameRegistry, monster_id: &MonsterId) {
+        let Some(s) = self.spawn_slots.get_mut(slot) else {
+            return;
+        };
+        s.entity = None;
+        if s.summoned {
+            s.respawn_in_secs = f32::INFINITY;
+            if let Some(boss_id) = s.boss_id.clone() {
+                self.pending_events.push(CombatEvent::AltarReady { boss_id });
+            }
+        } else {
+            s.respawn_in_secs = registry.monsters.get(monster_id).map_or(30.0, |d| d.respawn_secs);
         }
     }
 

@@ -23,6 +23,7 @@ var _telemetry_label: Label = null
 var _url_input: LineEdit = null
 var _name_input: LineEdit = null
 var _class_select: OptionButton = null
+var _level_input: SpinBox = null
 var _format_select: OptionButton = null
 var _lock_btn: Button = null
 var _class_ids: Array[String] = []
@@ -72,6 +73,13 @@ var _quest_list: VBoxContainer = null
 ## quest_id -> QuestView (server-built; the HUD only renders it).
 var _quests: Dictionary = {}
 var _quest_order: Array = []
+## Boss bar across the top while a boss is in the zone.
+var _boss_panel: PanelContainer = null
+var _boss_name_label: Label = null
+var _boss_phase_label: Label = null
+var _boss_hp_bar: ProgressBar = null
+var _boss_hp_text: Label = null
+var _boss_id: int = 0
 
 
 func _ready() -> void:
@@ -119,9 +127,19 @@ func get_hello_options() -> Dictionary:
 	return {
 		"display_name": hero_name,
 		"class_id": class_id,
-		"level": 1,
+		"level": get_sandbox_level(),
 		"resource_type": _class_resources.get(class_id, ""),
 	}
+
+
+## Sandbox hero level sent in Hello (online heroes take theirs from the signed join token).
+func get_sandbox_level() -> int:
+	return int(_level_input.value) if _level_input != null else 1
+
+
+func set_sandbox_level(level: int) -> void:
+	if _level_input != null:
+		_level_input.value = level
 
 
 func set_connection_state(connected: bool, label: String, is_mock: bool = false) -> void:
@@ -304,8 +322,8 @@ func _build_announcement(root: Control) -> void:
 	_announce_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_announce_box.offset_left = -420
 	_announce_box.offset_right = 420
-	_announce_box.offset_top = 180
-	_announce_box.offset_bottom = 280
+	_announce_box.offset_top = 270
+	_announce_box.offset_bottom = 370
 	_announce_box.pivot_offset = Vector2(420, 50)
 	_announce_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_announce_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -606,6 +624,7 @@ func _build_ui() -> void:
 	_build_announcement(root)
 	_build_toasts(root)
 	_build_quest_tracker(root)
+	_build_boss_bar(root)
 
 
 func _build_top_bar(root: Control) -> void:
@@ -690,6 +709,20 @@ func _build_top_bar(root: Control) -> void:
 	_class_select.item_selected.connect(func(_index: int) -> void: hero_class_changed.emit(get_hello_options()))
 	dev.add_child(_class_select)
 
+	var lvl_label := Label.new()
+	lvl_label.text = "Lvl"
+	lvl_label.add_theme_font_size_override("font_size", 12)
+	lvl_label.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))
+	dev.add_child(lvl_label)
+	_level_input = SpinBox.new()
+	_level_input.min_value = 1
+	_level_input.max_value = 100
+	_level_input.value = 1
+	_level_input.custom_minimum_size = Vector2(70, 28)
+	_level_input.tooltip_text = "Sandbox hero level (applies on Connect WS / Local Mock)"
+	_level_input.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	dev.add_child(_level_input)
+
 	_format_select = OptionButton.new()
 	_format_select.add_item("JSON", GameTransport.WireFormat.JSON)
 	_format_select.add_item("MsgPack", GameTransport.WireFormat.MSGPACK)
@@ -723,6 +756,78 @@ func _build_top_bar(root: Control) -> void:
 	_telemetry_label.add_theme_font_size_override("font_size", 12)
 	_telemetry_label.add_theme_color_override("font_color", Color(0.68, 0.72, 0.80))
 	hbox.add_child(_telemetry_label)
+
+
+## Wide bar under the top bar for the zone's boss (the target frame moves down to make room).
+func update_boss_bar(entity: WorldEntity, phase_text: String = "") -> void:
+	if _boss_panel == null:
+		return
+	var shown := entity != null and entity.hp > 0.0
+	if _boss_panel.visible != shown:
+		_boss_panel.visible = shown
+		_target_panel.offset_top = 166 if shown else 94
+		_target_panel.offset_bottom = 256 if shown else 184
+	if not shown:
+		_boss_id = 0
+		return
+	var fresh := entity.entity_id != _boss_id
+	_boss_id = entity.entity_id
+	_boss_name_label.text = entity.display_name.to_upper()
+	_boss_phase_label.text = phase_text
+	_boss_phase_label.visible = not phase_text.is_empty()
+	set_bar(_boss_hp_bar, entity.max_hp, entity.hp, fresh)
+	_boss_hp_text.text = "%d / %d  (%.1f%%)" % [roundi(entity.hp), roundi(entity.max_hp), 100.0 * clampf(entity.hp / maxf(1.0, entity.max_hp), 0.0, 1.0)]
+
+
+func get_boss_bar_text() -> String:
+	if _boss_panel == null or not _boss_panel.visible:
+		return ""
+	return "%s %s %s" % [_boss_name_label.text, _boss_phase_label.text, _boss_hp_text.text]
+
+
+func _build_boss_bar(root: Control) -> void:
+	_boss_panel = PanelContainer.new()
+	_boss_panel.name = "BossBar"
+	_boss_panel.anchor_left = 0.5
+	_boss_panel.anchor_right = 0.5
+	_boss_panel.offset_left = -300
+	_boss_panel.offset_right = 300
+	_boss_panel.offset_top = 92
+	_boss_panel.offset_bottom = 158
+	_boss_panel.visible = false
+	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.06, 0.05, 0.92), Color(1.0, 0.55, 0.18, 0.9)))
+	root.add_child(_boss_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 3)
+	_boss_panel.add_child(vbox)
+	var head := HBoxContainer.new()
+	vbox.add_child(head)
+	_boss_name_label = Label.new()
+	_boss_name_label.add_theme_font_size_override("font_size", 15)
+	_boss_name_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.5))
+	head.add_child(_boss_name_label)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(spacer)
+	_boss_phase_label = Label.new()
+	_boss_phase_label.add_theme_font_size_override("font_size", 13)
+	_boss_phase_label.add_theme_color_override("font_color", Color(1.0, 0.6, 0.3))
+	head.add_child(_boss_phase_label)
+
+	var wrap := Control.new()
+	wrap.custom_minimum_size = Vector2(580, 24)
+	vbox.add_child(wrap)
+	_boss_hp_bar = _make_bar(Color(0.86, 0.30, 0.14), Color(0.16, 0.07, 0.05))
+	_boss_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wrap.add_child(_boss_hp_bar)
+	_boss_hp_text = Label.new()
+	_boss_hp_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_boss_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_boss_hp_text.add_theme_font_size_override("font_size", 12)
+	wrap.add_child(_boss_hp_text)
 
 
 func _build_target_frame(root: Control) -> void:

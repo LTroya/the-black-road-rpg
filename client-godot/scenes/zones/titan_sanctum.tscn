@@ -41,6 +41,7 @@ stone_color = Color(0.26, 0.22, 0.19, 1)
 accent_color = Color(1, 0.55, 0.18, 1)
 pools = 6
 rune_circle = true
+rune_circle_z = -26.0
 layout_seed = 9001
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]

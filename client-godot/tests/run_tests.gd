@@ -34,6 +34,7 @@ func _process(_delta: float) -> bool:
 		_test_live_game_server_roundtrip(live_url, GameTransport.WireFormat.JSON)
 		_test_live_game_server_roundtrip(live_url, GameTransport.WireFormat.MSGPACK)
 		_test_live_waypoint_travel(live_url)
+		_test_live_titan_awakening(live_url)
 
 	print("=== Summary: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -168,6 +169,18 @@ func _test_protocol_server_messages() -> void:
 	_assert(wp["pos"] == Vector3(-8.5, 0.0, -1.0) and is_equal_approx(wp["use_radius"], 4.5), "Parses Welcome.waypoint position and use radius")
 	_assert(wp["destinations"].size() == 1 and wp["destinations"][0]["zone_id"] == "ashen_road" and wp["destinations"][0]["route"] == "road", "Parses waypoint destinations")
 	_assert(Protocol.intent_travel_waypoint("ashen_road") == {"type": "travel_waypoint", "destination_zone": "ashen_road"}, "Builds ClientIntent::TravelWaypoint")
+	_assert(w_parsed.data["altars"].is_empty(), "A Welcome without Titans has no altars")
+	raw_welcome["altars"] = [
+		{"boss_id": "boss_shattered_colossus", "display_name": "The Shattered Colossus", "pos": {"x": 0.0, "z": 14.0}, "use_radius": 4.5,
+			"summoning_item_id": "stone_kronos_echo", "summoning_item_name": "Echo of the Titan Stone", "ready": true, "stones_carried": null},
+		{"boss_id": "boss_other", "display_name": "Other", "pos": {"x": 1.0, "z": 2.0}, "use_radius": 4.5,
+			"summoning_item_id": "stone_x", "summoning_item_name": "X", "ready": false, "stones_carried": 2},
+	]
+	var altars: Array = Protocol.parse_server_payload(raw_welcome).data["altars"]
+	_assert(altars.size() == 2 and altars[0]["pos"] == Vector3(0.0, 0.0, 14.0) and altars[0]["ready"], "Parses Welcome.altars position and readiness")
+	_assert(altars[0]["stones_carried"] == -1 and altars[1]["stones_carried"] == 2 and not altars[1]["ready"], "Sandbox heroes carry no stone count; persisted heroes carry theirs")
+	_assert(Protocol.intent_awaken_titan("boss_shattered_colossus") == {"type": "awaken_titan", "boss_id": "boss_shattered_colossus"}, "Builds ClientIntent::AwakenTitan")
+	raw_welcome.erase("altars")
 
 	var raw_snap := {
 		"msg": "snapshot",
@@ -242,6 +255,21 @@ func _test_character_rigs() -> void:
 		_assert(rig.attack_clip(false) == "Attack_Slash", "%s melee auto-attack clip is Attack_Slash" % rig_id)
 		_assert(not rig.meshes.is_empty(), "%s has skinned meshes" % rig_id)
 		rig.free()
+
+	var titan := CharacterRig.create("rig_shattered_colossus")
+	_assert(titan != null, "CharacterRig loads the Shattered Colossus")
+	if titan != null:
+		var titan_clips := titan.clips()
+		_assert(titan_clips.has("Death") and titan_clips.has("Run"), "The Titan ships the base clips")
+		_assert(titan.cast_clip_for("colossus_gravity_collapse") == "Gravity_Collapse" and titan.cast_clip_for("colossus_shard_rain") == "Shard_Rain", "Titan skills map to their signature clips")
+		_assert(titan.cast_clip_for("awaken_rise") == "Awaken_Rise" and titan.cast_clip_for("roar") == "Roar", "The Titan rises when awakened and roars on phase changes")
+		_assert(titan.bounds.size.y > 4.0, "The Titan stands over 4 m tall (%.1f m)" % titan.bounds.size.y)
+		titan.free()
+	var shardling := CharacterRig.create("rig_colossus_shardling")
+	_assert(shardling != null and shardling.clips().has("Attack_Slash"), "CharacterRig loads the Colossus Shardling")
+	if shardling != null:
+		_assert(shardling.bounds.size.y < 1.8, "Shardlings are small (%.1f m)" % shardling.bounds.size.y)
+		shardling.free()
 
 	var nova := CharacterRig.create("rig_magician")
 	root.add_child(nova)
@@ -513,6 +541,7 @@ func _test_main_scene_instantiation() -> void:
 	main._set_waypoint({})
 	_assert(main._waypoint_stone == null and not main.travel_menu.visible, "Zones without a waypoint remove the stone and close the menu")
 	_test_synced_bars(main, hud)
+	_test_titan_client(main, hud)
 	for zone in ["sunken_temple", "titan_sanctum"]:
 		main.zone_manager.ensure_zone_loaded(zone)
 		_assert(main.zone_manager.current_zone_id == zone and ResourceLoader.exists("res://scenes/zones/%s.tscn" % zone), "%s has its own zone scene" % zone)
@@ -563,6 +592,66 @@ func _test_synced_bars(main: MainClient, hud: GameHUD) -> void:
 	hud.update_party([])
 	_assert(hud.get_party_size() == 0 and not hud._party_panel.visible, "Party frames leave with the ally")
 	ally.free()
+
+
+func _test_titan_client(main: MainClient, hud: GameHUD) -> void:
+	hud.set_sandbox_level(50)
+	_assert(int(hud.get_hello_options()["level"]) == 50, "The sandbox level selector goes into Hello")
+	hud.set_sandbox_level(1)
+
+	var hero: WorldEntity = main._entities[main._local_entity_id]
+	var far := hero.global_position + Vector3(0.0, 0.0, 20.0)
+	main._set_altars([{"boss_id": "boss_shattered_colossus", "display_name": "The Shattered Colossus", "pos": far, "use_radius": 4.5,
+		"summoning_item_id": "stone_kronos_echo", "summoning_item_name": "Echo of the Titan Stone", "ready": true, "stones_carried": 2}])
+	var altar: TitanAltar = main._altar_nodes.get("boss_shattered_colossus", null)
+	_assert(altar != null and altar.position == far and altar.awakenable, "The Welcome's altar is placed at the server position")
+	main.use_altar()
+	_assert(main._walking_to_altar == "boss_shattered_colossus", "G away from the altar walks the hero to it first")
+	altar.set_in_range(true)
+	_assert(altar.get_label_text().contains("Press G") and altar.get_label_text().contains("2 × Echo"), "In range the altar prompts G and shows the stones carried")
+
+	main._handle_combat_event({"type": "titan_awakened", "boss": 4242, "boss_id": "boss_shattered_colossus", "display_name": "The Shattered Colossus",
+		"awakened_by": main._local_entity_id, "stone_consumed": true})
+	_assert(hud.get_announcement_text() == "The Shattered Colossus awakens!", "titan_awakened is announced (got '%s')" % hud.get_announcement_text())
+	_assert(not altar.awakenable and altar.stones_carried == 1, "The altar goes dark and the local stone count drops")
+	_assert(main._rise_pending.has(4242), "A Titan not spawned yet rises when its spawn arrives")
+	main._handle_combat_event({"type": "altar_ready", "boss_id": "boss_shattered_colossus"})
+	_assert(altar.awakenable, "altar_ready relights the altar")
+
+	var ring := TelegraphRing.new()
+	main.vfx_root.add_child(ring)
+	ring.setup(Vector3.ZERO, 6.5, 2.0, true)
+	_assert(ring.safe_inside and ring.get_child_count() == 3, "Safe-inside telegraphs draw a safe circle plus the danger band around it")
+	ring.free()
+	var plain := TelegraphRing.new()
+	main.vfx_root.add_child(plain)
+	plain.setup(Vector3.ZERO, 3.0, 1.0)
+	_assert(not plain.safe_inside and plain.get_child_count() == 2, "Normal telegraphs keep the filling red circle")
+	plain.free()
+	main._handle_combat_event({"type": "boss_telegraph", "boss": 0, "pos": {"x": 0.0, "z": 0.0}, "radius": 6.5, "detonate_in_secs": 2.0,
+		"skill_id": "colossus_gravity_collapse", "safe_inside": true})
+	_assert(hud.get_announcement_text() == "Get inside the circle!", "Safe-inside telegraphs tell players to get close")
+
+	var boss := WorldEntity.new()
+	main.entities_root.add_child(boss)
+	boss.configure(4243, WorldEntity.VisualRole.HOSTILE, "The Shattered Colossus", "", "boss")
+	boss.global_position = hero.global_position + Vector3(3.0, 0.0, 0.0)
+	boss.hp = 90000.0
+	boss.max_hp = 180000.0
+	main._entities[4243] = boss
+	main._handle_combat_event({"type": "boss_phase_changed", "boss": 4243, "phase": 2, "name": "Fracture"})
+	var shown := main._zone_boss()
+	_assert(shown == boss, "The nearest living boss drives the boss bar")
+	hud.update_boss_bar(shown, str(main._boss_phases.get(4243, "")))
+	_assert(hud.get_boss_bar_text().begins_with("THE SHATTERED COLOSSUS Phase 2 · Fracture 90000 / 180000"), "The boss bar shows name, phase and HP (got '%s')" % hud.get_boss_bar_text())
+	_assert(hud._target_panel.offset_top > 140, "The target frame moves below the boss bar")
+	boss.hp = 0.0
+	hud.update_boss_bar(main._zone_boss())
+	_assert(hud.get_boss_bar_text().is_empty() and hud._target_panel.offset_top < 100, "The boss bar hides once the boss falls")
+	main._entities.erase(4243)
+	boss.free()
+	main._set_altars([])
+	_assert(main.get_altar_count() == 0, "Zones without Titans remove the altars")
 
 
 func _test_control_plane_api_parsing() -> void:
@@ -809,5 +898,69 @@ func _test_live_waypoint_travel(url: String) -> void:
 	_assert(zones == ["ashen_road", "sanctuary_town", "ashen_road"], "Live waypoint travel re-sends Welcome per zone (got %s)" % str(zones))
 	_assert(not state["welcomes"].is_empty() and not state["welcomes"][0].get("waypoint", {}).is_empty(), "Live Welcome carries the waypoint stone")
 	_assert(state["travelled"].has("sanctuary_town"), "Live snapshots announce zone_travelled")
+	ws.disconnect_transport()
+	ws.free()
+
+
+## Sandbox level-50 hero: Ashen Road -> Sunken Temple -> Titan Sanctum by road, then wakes the Titan
+## at its altar (sandbox heroes need no stone).
+func _test_live_titan_awakening(url: String) -> void:
+	var ws := WebSocketTransport.new()
+	root.add_child(ws)
+	var state := {"welcomes": [], "awakened": {}, "boss_spawned": false, "error": ""}
+	ws.welcome_received.connect(func(w: Dictionary) -> void:
+		state["welcomes"].append(w)
+		var stone: Dictionary = w.get("waypoint", {})
+		if not w.get("altars", []).is_empty():
+			ws.send_intent(Protocol.intent_move_to(w["altars"][0]["pos"] + Vector3(0.0, 0.0, 1.5)))
+		elif not stone.is_empty():
+			ws.send_intent(Protocol.intent_move_to(stone["pos"]))
+	)
+	ws.entity_spawned.connect(func(d: Dictionary) -> void:
+		if str(d.get("rank", "")) == "boss":
+			state["boss_spawned"] = true
+	)
+	ws.snapshot_received.connect(func(s: Dictionary) -> void:
+		for ev in s.get("events", []):
+			if str(ev.get("type", "")) == "titan_awakened":
+				state["awakened"] = ev
+	)
+	ws.server_error_received.connect(func(code: String, msg: String) -> void:
+		state["error"] = "%s: %s" % [code, msg]
+	)
+	ws.connect_to_endpoint(url, GameTransport.WireFormat.JSON, {"display_name": "GodotTitanTest", "class_id": "spartan_warlord", "level": 50})
+
+	var plan := ["sunken_temple", "titan_sanctum"]
+	var handled := 0
+	var start_ms := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start_ms < 25000 and str(state["error"]).is_empty() and state["awakened"].is_empty():
+		ws._process(0.016)
+		var seen: int = state["welcomes"].size()
+		if seen > handled:
+			handled = seen
+			var walk_ms := Time.get_ticks_msec()
+			while Time.get_ticks_msec() - walk_ms < 3200:
+				ws._process(0.016)
+				OS.delay_msec(16)
+			if seen <= plan.size():
+				ws.send_intent(Protocol.intent_travel_waypoint(plan[seen - 1]))
+			else:
+				var altar: Dictionary = state["welcomes"][seen - 1].get("altars", [{}])[0]
+				ws.send_intent(Protocol.intent_awaken_titan(str(altar.get("boss_id", ""))))
+		OS.delay_msec(16)
+	var settle_ms := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - settle_ms < 500:
+		ws._process(0.016)
+		OS.delay_msec(16)
+
+	var zones: Array = []
+	for w in state["welcomes"]:
+		zones.append(str(w.get("zone_id", "")))
+	_assert(str(state["error"]).is_empty(), "Live Titan run had no errors (%s)" % str(state["error"]))
+	_assert(zones == ["ashen_road", "sunken_temple", "titan_sanctum"], "A sandbox hero reaches the Titan Sanctum by road (got %s, %.1fs)" % [str(zones), (Time.get_ticks_msec() - start_ms) / 1000.0])
+	var altars: Array = state["welcomes"][-1].get("altars", []) if not state["welcomes"].is_empty() else []
+	_assert(altars.size() == 1 and altars[0]["ready"] and altars[0]["stones_carried"] == -1, "Live Welcome carries the dormant Titan's altar (sandbox: no stone count)")
+	_assert(not state["awakened"].is_empty() and not bool(state["awakened"].get("stone_consumed", true)), "Using the altar awakens the Titan without consuming a stone in the sandbox")
+	_assert(bool(state["boss_spawned"]), "The awakened Titan spawns as a boss entity")
 	ws.disconnect_transport()
 	ws.free()

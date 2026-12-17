@@ -4,8 +4,8 @@ use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
 use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId, ZoneId};
 use rpg_core::protocol::{
-    CheckpointReason, GoldAward, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, WaypointUnlock,
-    XpAward, sign_loot_checkpoint,
+    CheckpointReason, GoldAward, ItemConsumption, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop,
+    WaypointUnlock, XpAward, sign_loot_checkpoint,
 };
 use rpg_core::progression::total_xp_for_level;
 
@@ -62,6 +62,7 @@ fn boss_kill(raid: &Raid) -> LootCheckpoint {
         }],
         waypoints: Vec::new(),
         quests: Vec::new(),
+        consumed: Vec::new(),
     }
 }
 
@@ -82,6 +83,7 @@ fn waypoint(raid: &Raid, zones: &[&str]) -> LootCheckpoint {
             })
             .collect(),
         quests: Vec::new(),
+        consumed: Vec::new(),
     }
 }
 
@@ -259,6 +261,52 @@ async fn waypoint_checkpoints_unlock_zones_once(app: Application) -> laravel::Re
 
     post(&app, &waypoint(&raid, &["nowhere"])).await.assert_unprocessable();
     assert_eq!(Character::find_or_fail(raid.tank.id).await?.unlocked_waypoints.0.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn titan_summons_consume_the_stone_from_the_bearers_bags(app: Application) -> laravel::Result<()> {
+    let raid = raid().await?;
+    for (slot, quantity) in [(0, 1), (1, 2)] {
+        Item::factory()
+            .for_(Item::owner, &raid.tank)
+            .template("stone_kronos_echo")
+            .quantity(quantity)
+            .slot_index(slot)
+            .create()
+            .await?;
+    }
+    let mut summon = waypoint(&raid, &[]);
+    summon.reason = CheckpointReason::TitanSummoned;
+    summon.consumed = vec![ItemConsumption {
+        character_id: CharacterId(raid.tank.id),
+        item_template_id: ItemTemplateId::from("stone_kronos_echo"),
+        quantity: 2,
+    }];
+
+    post(&app, &summon)
+        .await
+        .assert_ok()
+        .assert_json_path("items_consumed", 2);
+    let left: Vec<i32> = Item::query()
+        .filter(Item::owner_character_id.eq(raid.tank.id) & Item::template_id.eq("stone_kronos_echo"))
+        .get()
+        .await?
+        .iter()
+        .map(|item| item.quantity)
+        .collect();
+    assert_eq!(left, vec![1], "the single stone went first, then one from the pair");
+
+    post(&app, &summon).await.assert_ok().assert_json_path("duplicate", true);
+
+    let mut unknown = waypoint(&raid, &[]);
+    unknown.consumed = vec![ItemConsumption {
+        character_id: CharacterId(raid.tank.id),
+        item_template_id: ItemTemplateId::from("stone_of_nothing"),
+        quantity: 1,
+    }];
+    post(&app, &unknown).await.assert_unprocessable();
 
     Ok(())
 }

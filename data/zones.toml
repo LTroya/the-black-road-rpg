@@ -96,24 +96,9 @@ id = "boss_shattered_colossus"
 display_name = "The Shattered Colossus"
 is_titan = true
 level = 50
-base_hp = 180000.0
+base_hp = 180000.0        # 4-player baseline; solo = 0.45x
 base_damage = 420.0
+monster_id = "shattered_colossus"
 summoning_item_id = "stone_kronos_echo"
-
-[[zones.bosses.personal_loot_table]]
-item_template_id = "mat_titan_core_shard"
-drop_chance = 1.0
-min_quantity = 1
-max_quantity = 2
-
-[[zones.bosses.personal_loot_table]]
-item_template_id = "adamantium_helm"
-drop_chance = 0.25
-min_quantity = 1
-max_quantity = 1
-
-[[zones.bosses.personal_loot_table]]
-item_template_id = "adamantium_greaves"
-drop_chance = 0.25
-min_quantity = 1
-max_quantity = 1
+altar_pos = { x = 0.0, z = -14.0 }
+spawn_pos = { x = 0.0, z = -24.0 }

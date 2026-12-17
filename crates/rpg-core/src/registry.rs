@@ -255,14 +255,13 @@ impl GameRegistry {
                         boss.id
                     )));
                 }
-                for drop in &boss.personal_loot_table {
-                    if !self.items.contains_key(&drop.item_template_id) {
-                        return Err(RegistryError::BrokenReference {
-                            context: format!("boss '{}' loot table", boss.id),
-                            target_kind: "item",
-                            target_id: drop.item_template_id.to_string(),
-                        });
-                    }
+                if boss.is_summoned()
+                    && (boss.altar_pos.is_none() || boss.spawn_pos.is_none() || boss.monster_id.is_none())
+                {
+                    return Err(RegistryError::InvalidData(format!(
+                        "summoned boss '{}' needs monster_id, spawn_pos and altar_pos",
+                        boss.id
+                    )));
                 }
             }
         }

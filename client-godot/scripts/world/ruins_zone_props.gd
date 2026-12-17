@@ -14,6 +14,8 @@ const ENTRANCE_CLEARING := 7.0
 @export var accent_color: Color = Color(0.2, 0.9, 0.85)
 @export var pools: int = 10
 @export var rune_circle: bool = false
+## Centre of the rune circle on the avenue (negative = ahead of the entrance, up the screen).
+@export var rune_circle_z: float = 26.0
 @export var layout_seed: int = 41
 
 var _glows: Array[StandardMaterial3D] = []
@@ -74,10 +76,13 @@ func _build() -> void:
 		_cylinder(root, p + Vector3(0.0, 0.015, 0.0), r, r, 0.03, 12, mat_glow)
 
 	if rune_circle:
-		var c := Vector3(0.0, 0.0, 26.0)
+		var c := Vector3(0.0, 0.0, rune_circle_z)
+		var gate_dir := -signf(rune_circle_z)
 		_cylinder(root, c + Vector3(0.0, 0.02, 0.0), 9.0, 9.0, 0.04, 32, mat_dark)
 		for i in range(12):
 			var a := TAU * float(i) / 12.0
+			if sin(a) * gate_dir > 0.9:
+				continue  # gate facing the entrance (the Titan altar stands there)
 			var at := c + Vector3(cos(a), 0.0, sin(a)) * 10.5
 			_box(root, at + Vector3(0.0, 2.2, 0.0), Vector3(1.2, 4.4, 0.8), mat_stone).rotation.y = -a
 			_box(root, at + Vector3(0.0, 2.6, 0.0) - Vector3(cos(a), 0.0, sin(a)) * 0.42, Vector3(0.18, 1.4, 0.04), mat_glow).rotation.y = -a + PI * 0.5

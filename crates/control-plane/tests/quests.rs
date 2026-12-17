@@ -25,6 +25,7 @@ fn quest_checkpoint(lobby: &Lobby, hero: &Character, quest: &str, progress: Vec<
                 progress,
             },
         }],
+        consumed: Vec::new(),
     };
     let secret = laravel::config().section::<Rpg>().resolved_join_token_secret();
     let (body, signature) = sign_loot_checkpoint(&checkpoint, &secret).expect("checkpoint signs");

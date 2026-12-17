@@ -91,6 +91,7 @@ mod tests {
             entities: vec![],
             waypoint: None,
             quests: vec![],
+            altars: vec![],
         };
         let encoded_json = encode_server_message(&welcome, WireFormat::Json).unwrap();
         let Message::Text(s) = encoded_json else {

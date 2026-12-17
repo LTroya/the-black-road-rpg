@@ -4,6 +4,7 @@ pub mod entity;
 mod loot;
 pub mod prng;
 mod quests;
+mod titans;
 mod travel;
 
 use std::collections::BTreeMap;
@@ -15,12 +16,12 @@ use rpg_core::casting::{tick_statuses, CastError};
 use rpg_core::combat::{auto_attack_interval_secs, auto_attack_raw_damage, DamageRequest};
 use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{
-    ClientIntent, CombatEvent, EntityDescriptor, ServerSnapshot, Vec2,
+    ClientIntent, CombatEvent, EntityDescriptor, ItemCount, ServerSnapshot, Vec2,
 };
 use rpg_core::quests::QuestProgress;
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{PrimaryStats, StatModifier};
-use rpg_core::world::{LobbyConfig, TravelError};
+use rpg_core::world::{AwakenError, LobbyConfig, TravelError};
 use thiserror::Error;
 
 use self::ai::SpawnSlot;
@@ -57,6 +58,8 @@ pub enum SimError {
     Cast(#[from] CastError),
     #[error(transparent)]
     Travel(#[from] TravelError),
+    #[error(transparent)]
+    Awaken(#[from] AwakenError),
 }
 
 /// Who joins the room: a sandbox hero (client-chosen class/level) or a Layer 1 character whose
@@ -75,6 +78,8 @@ pub struct PlayerJoin {
     pub waypoints: Vec<ZoneId>,
     /// Accepted quests and their saved counters.
     pub quests: Vec<QuestProgress>,
+    /// Summoning stones in the hero's bags (Titan altars).
+    pub summoning_items: Vec<ItemCount>,
 }
 
 impl PlayerJoin {
@@ -89,6 +94,7 @@ impl PlayerJoin {
             gear_modifiers: Vec::new(),
             waypoints: Vec::new(),
             quests: Vec::new(),
+            summoning_items: Vec::new(),
         }
     }
 }
@@ -118,6 +124,8 @@ pub struct RoomSim {
     waypoints: BTreeMap<EntityId, Vec<ZoneId>>,
     /// Accepted quests per player (`sim::quests`).
     quests: BTreeMap<EntityId, Vec<QuestProgress>>,
+    /// Summoning stones carried by persisted heroes (`sim::titans`).
+    stones: BTreeMap<EntityId, Vec<ItemCount>>,
     zone_changed: bool,
 }
 
@@ -151,6 +159,7 @@ impl RoomSim {
             pending_loot: Vec::new(),
             waypoints: BTreeMap::new(),
             quests: BTreeMap::new(),
+            stones: BTreeMap::new(),
             zone_changed: false,
         };
 
@@ -208,6 +217,7 @@ impl RoomSim {
             gear_modifiers,
             waypoints,
             quests,
+            summoning_items,
         } = join;
         let class_id = &class_id;
         let current_players = self.player_count();
@@ -251,6 +261,7 @@ impl RoomSim {
 
         self.entities.insert(id, player);
         self.register_quests(id, quests);
+        self.register_stones(id, summoning_items);
         self.register_waypoints(id, waypoints);
         self.record_quest_zone(id);
         self.rescale_idle_bosses();
@@ -276,6 +287,7 @@ impl RoomSim {
         self.characters.remove(&id);
         self.waypoints.remove(&id);
         self.quests.remove(&id);
+        self.stones.remove(&id);
         let removed = self.entities.remove(&id);
         let Some(removed) = removed else {
             return false;
@@ -355,6 +367,7 @@ impl RoomSim {
                 Err(SimError::IntentNotImplemented("use_consumable"))
             }
             ClientIntent::TravelWaypoint { destination_zone } => self.travel(actor_id, destination_zone),
+            ClientIntent::AwakenTitan { boss_id } => self.awaken_titan(actor_id, boss_id),
             ClientIntent::RequestDirectTrade { .. } => {
                 Err(SimError::IntentNotImplemented("request_direct_trade"))
             }
