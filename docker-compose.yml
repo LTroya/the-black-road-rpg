@@ -1,0 +1,66 @@
+# Production & local deployment on ltroya-local-server.
+# Public URL: https://blackroad.brokenbutfine.xyz (Cloudflare Tunnel -> Traefik -> black-road-rpg:8000)
+# Layer 1 Control Plane (Laravel Rust) + PostgreSQL 17.
+# Secrets live in .env (chmod 600, never committed). See .env.example.
+services:
+  app:
+    build: .
+    image: black-road-rpg:latest
+    container_name: black-road-rpg
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_NAME: "Black Road RPG"
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: "https://blackroad.brokenbutfine.xyz"
+      RPG_DATA_DIR: "/app/data"
+      DB_CONNECTION: postgres
+      DATABASE_URL: "postgres://${POSTGRES_USER:-blackroad}:${POSTGRES_PASSWORD}@black-road-rpg-db:5432/${POSTGRES_DB:-black_road_rpg}"
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+      INERTIA_SSR: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.black-road-rpg.rule=Host(`blackroad.brokenbutfine.xyz`)
+      - traefik.http.routers.black-road-rpg.entrypoints=web
+      - traefik.http.services.black-road-rpg.loadbalancer.server.port=8000
+      - traefik.http.routers.black-road-rpg.middlewares=black-road-rpg-https
+      - traefik.http.middlewares.black-road-rpg-https.headers.customrequestheaders.X-Forwarded-Proto=https
+    networks:
+      - proxy
+      - internal
+
+  db:
+    image: postgres:17-alpine
+    container_name: black-road-rpg-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-blackroad}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-black_road_rpg}
+    # Loopback-only binding for local cargo test / dev tools (never 0.0.0.0)
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal # never on "proxy"
+
+volumes:
+  db_data:
+
+networks:
+  proxy:
+    external: true
+  internal:

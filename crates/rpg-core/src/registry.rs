@@ -1,0 +1,256 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::abilities::{AbilityDef, StatusEffectDef};
+use crate::classes::ClassDef;
+use crate::crafting::RecipeDef;
+use crate::ids::{
+    AbilityId, ClassId, ItemTemplateId, RecipeId, SetId, StatusId, ZoneId,
+};
+use crate::items::{ItemTemplate, SetDef};
+use crate::world::ZoneDef;
+
+#[derive(Debug, Error)]
+pub enum RegistryError {
+    #[error("failed to read data file {path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("failed to parse TOML file {path}: {source}")]
+    Toml {
+        path: String,
+        #[source]
+        source: toml::de::Error,
+    },
+    #[error("duplicate id '{id}' in {kind}")]
+    DuplicateId { kind: &'static str, id: String },
+    #[error("broken reference: {context} references unknown {target_kind} '{target_id}'")]
+    BrokenReference {
+        context: String,
+        target_kind: &'static str,
+        target_id: String,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+struct ClassesFile {
+    classes: Vec<ClassDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AbilitiesFile {
+    #[serde(default)]
+    statuses: Vec<StatusEffectDef>,
+    #[serde(default)]
+    abilities: Vec<AbilityDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ItemsFile {
+    items: Vec<ItemTemplate>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetsFile {
+    sets: Vec<SetDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RecipesFile {
+    recipes: Vec<RecipeDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ZonesFile {
+    zones: Vec<ZoneDef>,
+}
+
+/// Immutable, validated in-memory catalog of all static RPG definitions.
+/// Loaded on startup by both Layer 1 (Laravel Rust) and Layer 2 (30 Hz Game Server).
+#[derive(Debug, Default, Clone)]
+pub struct GameRegistry {
+    pub classes: HashMap<ClassId, ClassDef>,
+    pub statuses: HashMap<StatusId, StatusEffectDef>,
+    pub abilities: HashMap<AbilityId, AbilityDef>,
+    pub items: HashMap<ItemTemplateId, ItemTemplate>,
+    pub sets: HashMap<SetId, SetDef>,
+    pub recipes: HashMap<RecipeId, RecipeDef>,
+    pub zones: HashMap<ZoneId, ZoneDef>,
+}
+
+impl GameRegistry {
+    pub fn load_from_dir(dir: &Path) -> Result<Self, RegistryError> {
+        let classes_file: ClassesFile = read_toml(&dir.join("classes.toml"))?;
+        let abilities_file: AbilitiesFile = read_toml(&dir.join("abilities.toml"))?;
+        let items_file: ItemsFile = read_toml(&dir.join("items.toml"))?;
+        let sets_file: SetsFile = read_toml(&dir.join("sets.toml"))?;
+        let recipes_file: RecipesFile = read_toml(&dir.join("recipes.toml"))?;
+        let zones_file: ZonesFile = read_toml(&dir.join("zones.toml"))?;
+
+        let mut registry = Self::default();
+
+        for c in classes_file.classes {
+            insert_unique(&mut registry.classes, c.id.clone(), c, "class")?;
+        }
+        for s in abilities_file.statuses {
+            insert_unique(&mut registry.statuses, s.id.clone(), s, "status")?;
+        }
+        for a in abilities_file.abilities {
+            insert_unique(&mut registry.abilities, a.id.clone(), a, "ability")?;
+        }
+        for i in items_file.items {
+            insert_unique(&mut registry.items, i.id.clone(), i, "item")?;
+        }
+        for set in sets_file.sets {
+            insert_unique(&mut registry.sets, set.id.clone(), set, "set")?;
+        }
+        for r in recipes_file.recipes {
+            insert_unique(&mut registry.recipes, r.id.clone(), r, "recipe")?;
+        }
+        for z in zones_file.zones {
+            insert_unique(&mut registry.zones, z.id.clone(), z, "zone")?;
+        }
+
+        registry.validate()?;
+        Ok(registry)
+    }
+
+    /// Verifies referential integrity across all data files at boot time.
+    pub fn validate(&self) -> Result<(), RegistryError> {
+        for class in self.classes.values() {
+            for ability_id in &class.active_abilities {
+                if !self.abilities.contains_key(ability_id) {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("class '{}'", class.id),
+                        target_kind: "ability",
+                        target_id: ability_id.to_string(),
+                    });
+                }
+            }
+            for mp in &class.milestone_passives {
+                if !self.abilities.contains_key(&mp.ability_id) {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("class '{}' milestone passive", class.id),
+                        target_kind: "ability",
+                        target_id: mp.ability_id.to_string(),
+                    });
+                }
+            }
+        }
+
+        for item in self.items.values() {
+            if let Some(set_id) = &item.set_id {
+                if !self.sets.contains_key(set_id) {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("item '{}'", item.id),
+                        target_kind: "set",
+                        target_id: set_id.to_string(),
+                    });
+                }
+            }
+        }
+
+        for set in self.sets.values() {
+            for tier in &set.tiers {
+                if let Some(passive) = &tier.granted_passive {
+                    if !self.abilities.contains_key(passive) {
+                        return Err(RegistryError::BrokenReference {
+                            context: format!("set '{}'", set.id),
+                            target_kind: "ability",
+                            target_id: passive.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
+        for recipe in self.recipes.values() {
+            if !self.items.contains_key(&recipe.output_item_id) {
+                return Err(RegistryError::BrokenReference {
+                    context: format!("recipe '{}' output", recipe.id),
+                    target_kind: "item",
+                    target_id: recipe.output_item_id.to_string(),
+                });
+            }
+            for ing in &recipe.ingredients {
+                if !self.items.contains_key(&ing.item_template_id) {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("recipe '{}' ingredient", recipe.id),
+                        target_kind: "item",
+                        target_id: ing.item_template_id.to_string(),
+                    });
+                }
+            }
+        }
+
+        for zone in self.zones.values() {
+            for target_zone in &zone.connected_zones {
+                if !self.zones.contains_key(target_zone) {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("zone '{}' connection", zone.id),
+                        target_kind: "zone",
+                        target_id: target_zone.to_string(),
+                    });
+                }
+            }
+            for boss in &zone.bosses {
+                if let Some(stone) = &boss.summoning_item_id {
+                    if !self.items.contains_key(stone) {
+                        return Err(RegistryError::BrokenReference {
+                            context: format!("boss '{}' summoning stone", boss.id),
+                            target_kind: "item",
+                            target_id: stone.to_string(),
+                        });
+                    }
+                }
+                for drop in &boss.personal_loot_table {
+                    if !self.items.contains_key(&drop.item_template_id) {
+                        return Err(RegistryError::BrokenReference {
+                            context: format!("boss '{}' loot table", boss.id),
+                            target_kind: "item",
+                            target_id: drop.item_template_id.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn read_toml<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, RegistryError> {
+    let raw = fs::read_to_string(path).map_err(|source| RegistryError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    toml::from_str(&raw).map_err(|source| RegistryError::Toml {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
+fn insert_unique<K, V>(
+    map: &mut HashMap<K, V>,
+    key: K,
+    value: V,
+    kind: &'static str,
+) -> Result<(), RegistryError>
+where
+    K: Eq + std::hash::Hash + std::fmt::Display,
+{
+    if map.contains_key(&key) {
+        return Err(RegistryError::DuplicateId {
+            kind,
+            id: key.to_string(),
+        });
+    }
+    map.insert(key, value);
+    Ok(())
+}

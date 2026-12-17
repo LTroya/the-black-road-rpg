@@ -1,0 +1,260 @@
+import { Head } from '@inertiajs/react';
+
+interface CatalogCounts {
+    classes: number;
+    abilities: number;
+    statuses: number;
+    items: number;
+    sets: number;
+    recipes: number;
+    zones: number;
+}
+
+interface WelcomeClass {
+    id: string;
+    displayName: string;
+    description: string;
+    role: string;
+    resourceType: string;
+    abilityCount: number;
+    strength: number;
+    agility: number;
+    intelligence: number;
+}
+
+interface WelcomeZone {
+    id: string;
+    displayName: string;
+    isSafeTown: boolean;
+    hasWaypoint: boolean;
+    levelMin: number;
+    levelMax: number;
+    bosses: string[];
+}
+
+interface WelcomeRecipe {
+    id: string;
+    displayName: string;
+    profession: string;
+    requiredLevel: number;
+    ingredientCount: number;
+    outputItemName: string;
+}
+
+interface Props {
+    laravelVersion: string;
+    counts: CatalogCounts;
+    classes: WelcomeClass[];
+    zones: WelcomeZone[];
+    recipes: WelcomeRecipe[];
+}
+
+const roleStyles: Record<string, string> = {
+    Tank: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+    Healer: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+    'Physical DPS': 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+    'Magic DPS': 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+};
+
+export default function Welcome({ laravelVersion, counts, classes, zones, recipes }: Props) {
+    const stats = [
+        { label: 'Core Classes', value: counts.classes },
+        { label: 'Abilities', value: counts.abilities },
+        { label: 'Statuses', value: counts.statuses },
+        { label: 'Items', value: counts.items },
+        { label: 'Titan Sets', value: counts.sets },
+        { label: 'Recipes', value: counts.recipes },
+        { label: 'Zones', value: counts.zones },
+    ];
+
+    return (
+        <>
+            <Head title="Black Road RPG — Control Plane" />
+
+            <div className="min-h-screen bg-[#09090b] text-zinc-100 selection:bg-amber-500/30 selection:text-amber-100">
+                <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(217,119,6,0.14),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(159,18,57,0.12),transparent_45%)]" />
+
+                <main className="relative mx-auto flex max-w-6xl flex-col gap-10 px-6 py-12 lg:py-16">
+                    {/* Hero Header */}
+                    <header className="flex flex-col justify-between gap-6 border-b border-zinc-800/80 pb-8 lg:flex-row lg:items-end">
+                        <div className="max-w-2xl space-y-4">
+                            <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium tracking-wide text-amber-300">
+                                <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                                CONTROL PLANE ONLINE · LARAVEL RUST v{laravelVersion}
+                            </div>
+
+                            <h1 className="text-4xl font-semibold tracking-tight text-zinc-50 sm:text-5xl">
+                                The Black Road <span className="text-amber-400">RPG</span>
+                            </h1>
+
+                            <p className="text-base leading-relaxed text-zinc-400">
+                                Standalone server-authoritative co-op Titan-raiding ARPG inspired by{' '}
+                                <span className="text-zinc-200">Warcraft III: The Black Road</span>. Built with a{' '}
+                                <span className="text-zinc-200">Laravel Rust</span> control plane, a{' '}
+                                <span className="text-zinc-200">Pure Rust 30 Hz</span> game server, and a swappable{' '}
+                                <span className="text-zinc-200">Godot 4</span> 3D client.
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap gap-3 text-sm">
+                            <a
+                                href="/api/catalog"
+                                className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-4 py-2 font-medium text-amber-200 transition hover:bg-amber-500/25"
+                            >
+                                Inspect /api/catalog
+                            </a>
+                            <a
+                                href="/up"
+                                className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-white"
+                            >
+                                Health /up
+                            </a>
+                        </div>
+                    </header>
+
+                    {/* Live GameRegistry Counts */}
+                    <section aria-label="Loaded RPG Registry">
+                        <div className="mb-3 flex items-center justify-between">
+                            <h2 className="text-xs font-semibold tracking-widest text-zinc-400 uppercase">
+                                Live GameRegistry Snapshot (data/*.toml)
+                            </h2>
+                            <span className="text-xs text-zinc-500">Locked 1–8 player sessions · Max 2 professions</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+                            {stats.map((stat) => (
+                                <div
+                                    key={stat.label}
+                                    className="rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-4 backdrop-blur"
+                                >
+                                    <div className="text-2xl font-semibold text-zinc-50">{stat.value}</div>
+                                    <div className="mt-1 text-xs text-zinc-400">{stat.label}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </section>
+
+                    {/* 4-Class Holy Trinity Roster */}
+                    <section>
+                        <div className="mb-4 flex items-center justify-between">
+                            <h2 className="text-lg font-semibold text-zinc-100">Core 4-Class Holy Trinity Roster</h2>
+                            <span className="text-xs text-zinc-500">Q W E R + D combo synergies · Level 1–100</span>
+                        </div>
+                        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                            {classes.map((hero) => (
+                                <article
+                                    key={hero.id}
+                                    className="flex flex-col justify-between rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-5"
+                                >
+                                    <div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span
+                                                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${roleStyles[hero.role] ?? 'border-zinc-700 bg-zinc-800 text-zinc-300'}`}
+                                            >
+                                                {hero.role}
+                                            </span>
+                                            <span className="text-xs text-zinc-500">{hero.resourceType}</span>
+                                        </div>
+
+                                        <h3 className="mt-3 text-base font-semibold text-zinc-100">
+                                            {hero.displayName}
+                                        </h3>
+                                        <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                                            {hero.description}
+                                        </p>
+                                    </div>
+
+                                    <div className="mt-4 flex items-center justify-between border-t border-zinc-800/80 pt-3 text-xs text-zinc-400">
+                                        <span>
+                                            STR <strong className="text-zinc-200">{hero.strength}</strong> · AGI{' '}
+                                            <strong className="text-zinc-200">{hero.agility}</strong> · INT{' '}
+                                            <strong className="text-zinc-200">{hero.intelligence}</strong>
+                                        </span>
+                                        <span className="text-zinc-500">{hero.abilityCount} skills</span>
+                                    </div>
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+
+                    {/* The Road (Zones) + Crafting Commissions */}
+                    <div className="grid gap-6 lg:grid-cols-3">
+                        <section className="rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-6 lg:col-span-2">
+                            <div className="mb-4 flex items-center justify-between">
+                                <h2 className="text-lg font-semibold text-zinc-100">The Road — Interconnected Zones</h2>
+                                <span className="text-xs text-zinc-500">Modular Godot scenes &amp; Rust navmeshes</span>
+                            </div>
+                            <ol className="space-y-3">
+                                {zones.map((zone, idx) => (
+                                    <li
+                                        key={zone.id}
+                                        className="flex flex-col justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-4 py-3 sm:flex-row sm:items-center"
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 text-xs font-semibold text-amber-300">
+                                                {idx + 1}
+                                            </span>
+                                            <div>
+                                                <div className="text-sm font-medium text-zinc-100">
+                                                    {zone.displayName}
+                                                </div>
+                                                <div className="text-xs text-zinc-500">
+                                                    {zone.isSafeTown
+                                                        ? 'Safe Outpost · Stash & Respec'
+                                                        : `Recommended Lvl ${zone.levelMin}–${zone.levelMax}`}
+                                                    {zone.hasWaypoint ? ' · Waypoint' : ''}
+                                                </div>
+                                            </div>
+                                        </div>
+                                        {zone.bosses.length > 0 && (
+                                            <span className="inline-flex items-center rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300">
+                                                Titan: {zone.bosses.join(', ')}
+                                            </span>
+                                        )}
+                                    </li>
+                                ))}
+                            </ol>
+                        </section>
+
+                        <section className="flex flex-col justify-between rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-6">
+                            <div>
+                                <h2 className="text-lg font-semibold text-zinc-100">Professions &amp; Escrow Forge</h2>
+                                <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                                    Characters choose up to <strong className="text-zinc-200">2 professions</strong>.
+                                    Materials escrow atomically in PostgreSQL so Blacksmiths &amp; Armorsmiths craft
+                                    geared weapons directly into the requester&apos;s inventory—zero scam risk.
+                                </p>
+
+                                <ul className="mt-4 space-y-3">
+                                    {recipes.map((recipe) => (
+                                        <li
+                                            key={recipe.id}
+                                            className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3"
+                                        >
+                                            <div className="text-sm font-medium text-amber-200">
+                                                {recipe.outputItemName}
+                                            </div>
+                                            <div className="mt-1 text-xs text-zinc-400">
+                                                {recipe.profession} (Lvl {recipe.requiredLevel}) ·{' '}
+                                                {recipe.ingredientCount} materials
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+
+                            <div className="mt-6 border-t border-zinc-800/80 pt-4 text-xs text-zinc-500">
+                                ACID Trades · Personal Loot (15m party window) · Stat-Gated Paper-Doll
+                            </div>
+                        </section>
+                    </div>
+
+                    {/* Footer Architecture Strip */}
+                    <footer className="flex flex-col justify-between gap-2 border-t border-zinc-800/80 pt-6 text-xs text-zinc-500 sm:flex-row">
+                        <span>Layer 1: crates/control-plane (Laravel Rust + PostgreSQL 17)</span>
+                        <span>Layer 2: crates/game-server (30 Hz Rust) · Layer 3: Godot 4</span>
+                    </footer>
+                </main>
+            </div>
+        </>
+    );
+}

@@ -1,0 +1,18 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Godot 4 client
+client-godot/.godot/
+client-godot/export_presets.cfg
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,144 @@
+# 4-Class Holy Trinity Core (Data-Driven Hybrid: TBR reference names, easily re-skinned later)
+
+[[classes]]
+id = "spartan_warlord"
+display_name = "Spartan Warlord"
+description = "Frontline phalanx tank built around shields, taunts, sunder combos, and heavy armor scaling."
+role = "tank"
+resource_type = "rage"
+attack_range = 2.4
+visual_rig_id = "rig_spartan_warlord"
+active_abilities = [
+  "spartan_shield_bash",
+  "spartan_phalanx_strike",
+  "spartan_war_cry",
+  "spartan_aegis_wall",
+]
+
+[classes.base_stats]
+strength = 22
+agility = 12
+intelligence = 8
+
+[classes.stats_per_level]
+strength = 4
+agility = 2
+intelligence = 1
+
+[classes.auto_attack_resource]
+base = 6.0
+per_level = 0.15
+
+[[classes.milestone_passives]]
+unlock_level = 15
+ability_id = "spartan_phalanx_mastery"
+rank = 1
+
+[[classes.milestone_passives]]
+unlock_level = 45
+ability_id = "spartan_phalanx_mastery"
+rank = 2
+
+# -----------------------------------------------------------------------------
+
+[[classes]]
+id = "cleric"
+display_name = "Cleric"
+description = "Essential raid healer wielding chain-healing marks, barriers, dispels, and Rebirth."
+role = "healer"
+resource_type = "mana"
+attack_range = 8.0
+visual_rig_id = "rig_cleric"
+active_abilities = [
+  "cleric_sanctuary_mark",
+  "cleric_holy_mend",
+  "cleric_purify",
+  "cleric_rebirth",
+]
+
+[classes.base_stats]
+strength = 10
+agility = 10
+intelligence = 22
+
+[classes.stats_per_level]
+strength = 1
+agility = 1
+intelligence = 4
+
+[classes.auto_attack_resource]
+base = 8.0
+per_level = 0.4
+
+[[classes.milestone_passives]]
+unlock_level = 15
+ability_id = "cleric_divine_grace"
+rank = 1
+
+# -----------------------------------------------------------------------------
+
+[[classes]]
+id = "assassin"
+display_name = "Assassin"
+description = "High-burst melee DPS specializing in shadow dashes, exposed marks, and guaranteed critical finishers."
+role = "physical_dps"
+resource_type = "energy"
+attack_range = 2.2
+visual_rig_id = "rig_assassin"
+active_abilities = [
+  "assassin_shadowstep",
+  "assassin_eviscerate",
+]
+
+[classes.base_stats]
+strength = 14
+agility = 24
+intelligence = 8
+
+[classes.stats_per_level]
+strength = 2
+agility = 4
+intelligence = 1
+
+[classes.auto_attack_resource]
+base = 5.0
+per_level = 0.2
+
+[[classes.milestone_passives]]
+unlock_level = 15
+ability_id = "assassin_lethal_tempo"
+rank = 1
+
+# -----------------------------------------------------------------------------
+
+[[classes]]
+id = "magician"
+display_name = "Magician"
+description = "Elemental caster capable of chilling packs and shattering them with massive ground AoE nukes."
+role = "magic_dps"
+resource_type = "mana"
+attack_range = 10.5
+visual_rig_id = "rig_magician"
+active_abilities = [
+  "magician_frost_nova",
+  "magician_meteor_strike",
+]
+
+[classes.base_stats]
+strength = 8
+agility = 11
+intelligence = 25
+
+[classes.stats_per_level]
+strength = 1
+agility = 1
+intelligence = 5
+
+[classes.auto_attack_resource]
+base = 10.0
+per_level = 0.5
+
+[[classes.milestone_passives]]
+unlock_level = 15
+ability_id = "magician_arcane_surge"
+rank = 1

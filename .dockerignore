@@ -1,0 +1,10 @@
+.git
+target
+crates/control-plane/node_modules
+crates/control-plane/public/build
+crates/control-plane/storage
+.env
+.env.*
+crates/control-plane/.env
+crates/control-plane/.env.*
+client-godot

@@ -1,0 +1,444 @@
+# Status effects & data-driven TBR-style skill synergies
+
+[[statuses]]
+id = "sundered"
+display_name = "Sundered"
+kind = "debuff"
+duration_secs = 8.0
+max_stacks = 3
+dispellable = true
+
+[[statuses.stat_modifiers]]
+stat = "armor"
+op = "percent_add"
+value = -0.15
+
+[[statuses]]
+id = "sanctuary_mark"
+display_name = "Sanctuary Mark"
+kind = "mark"
+duration_secs = 12.0
+max_stacks = 1
+dispellable = false
+
+[[statuses]]
+id = "exposed"
+display_name = "Exposed"
+kind = "mark"
+duration_secs = 6.0
+max_stacks = 1
+dispellable = true
+
+[[statuses]]
+id = "chilled"
+display_name = "Chilled"
+kind = "debuff"
+duration_secs = 6.0
+max_stacks = 1
+dispellable = true
+
+[[statuses.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = -0.30
+
+[[statuses]]
+id = "aegis_barrier"
+display_name = "Aegis Barrier"
+kind = "shield"
+duration_secs = 6.0
+max_stacks = 1
+dispellable = false
+
+# =============================================================================
+# SPARTAN WARLORD ABILITIES
+# =============================================================================
+
+[[abilities]]
+id = "spartan_shield_bash"
+display_name = "Shield Bash"
+description = "Slams the target with your shield, dealing physical damage and applying Sundered."
+slot = "q"
+target_type = "single_enemy"
+range = 2.6
+cooldown_secs = 5.0
+resource_cost = 15.0
+threat_multiplier = 2.5
+vfx_id = "vfx_shield_bash"
+
+[[abilities.effects]]
+type = "damage"
+school = "physical"
+[abilities.effects.formula]
+base = 45.0
+per_rank = 18.0
+strength_scale = 1.6
+attack_power_scale = 0.8
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "sundered"
+stacks = 1
+
+[[abilities]]
+id = "spartan_phalanx_strike"
+display_name = "Phalanx Strike"
+description = "Sweeping spear cleave. If target is Sundered, restores Rage and deals bonus damage."
+slot = "w"
+target_type = "cone"
+range = 3.2
+radius = 3.2
+cooldown_secs = 7.0
+resource_cost = 25.0
+threat_multiplier = 3.0
+vfx_id = "vfx_phalanx_strike"
+
+[[abilities.effects]]
+type = "damage"
+school = "physical"
+[abilities.effects.formula]
+base = 65.0
+per_rank = 22.0
+attack_power_scale = 1.2
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "sundered"
+min_stacks = 1
+consume = false
+
+[[abilities.synergies.bonus_effects]]
+type = "restore_resource"
+flat = 15.0
+
+[[abilities.synergies.bonus_effects]]
+type = "damage"
+school = "physical"
+[abilities.synergies.bonus_effects.formula]
+base = 40.0
+strength_scale = 1.2
+
+[[abilities]]
+id = "spartan_war_cry"
+display_name = "War Cry"
+description = "Taunts nearby enemies to attack you and generates massive threat."
+slot = "e"
+target_type = "ground_aoe"
+range = 0.0
+radius = 7.5
+cooldown_secs = 12.0
+resource_cost = 10.0
+threat_multiplier = 5.0
+vfx_id = "vfx_war_cry"
+
+[[abilities.effects]]
+type = "taunt"
+duration_secs = 4.0
+bonus_threat = 600.0
+
+[[abilities]]
+id = "spartan_aegis_wall"
+display_name = "Aegis Wall"
+description = "Raises an impenetrable shield barrier scaled by Strength."
+slot = "r"
+target_type = "self_only"
+cooldown_secs = 28.0
+resource_cost = 30.0
+vfx_id = "vfx_aegis_wall"
+
+[[abilities.effects]]
+type = "apply_shield"
+status_id = "aegis_barrier"
+[abilities.effects.formula]
+base = 250.0
+per_rank = 120.0
+strength_scale = 8.0
+
+[[abilities]]
+id = "spartan_phalanx_mastery"
+display_name = "Phalanx Mastery"
+description = "Milestone passive: increases block chance and threat generation."
+slot = "passive"
+target_type = "passive"
+
+[[abilities.passive_modifiers]]
+stat = "block_chance"
+op = "flat"
+value = 0.15
+
+[[abilities.passive_modifiers]]
+stat = "threat_multiplier"
+op = "percent_add"
+value = 0.35
+
+# =============================================================================
+# CLERIC ABILITIES
+# =============================================================================
+
+[[abilities]]
+id = "cleric_sanctuary_mark"
+display_name = "Sanctuary Mark"
+description = "Marks an ally with divine light, causing Holy Mend to chain-heal nearby party members."
+slot = "q"
+target_type = "single_ally"
+range = 12.0
+cooldown_secs = 8.0
+resource_cost = 30.0
+vfx_id = "vfx_sanctuary_mark"
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "sanctuary_mark"
+stacks = 1
+
+[[abilities]]
+id = "cleric_holy_mend"
+display_name = "Holy Mend"
+description = "Restores health to an ally. If marked with Sanctuary Mark, chains to 3 nearby allies."
+slot = "w"
+target_type = "single_ally"
+range = 12.0
+cast_time_secs = 0.9
+cooldown_secs = 3.5
+resource_cost = 45.0
+threat_multiplier = 0.6
+vfx_id = "vfx_holy_mend"
+
+[[abilities.effects]]
+type = "heal"
+[abilities.effects.formula]
+base = 120.0
+per_rank = 45.0
+healing_power_scale = 1.6
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "sanctuary_mark"
+min_stacks = 1
+consume = false
+
+[[abilities.synergies.bonus_effects]]
+type = "heal"
+chain_targets = 3
+chain_radius = 8.0
+[abilities.synergies.bonus_effects.formula]
+base = 70.0
+healing_power_scale = 0.9
+
+[[abilities]]
+id = "cleric_purify"
+display_name = "Purify"
+description = "Cleanses up to 2 dispellable debuffs from an ally."
+slot = "e"
+target_type = "single_ally"
+range = 12.0
+cooldown_secs = 10.0
+resource_cost = 35.0
+vfx_id = "vfx_purify"
+
+[[abilities.effects]]
+type = "dispel"
+max_debuffs = 2
+
+[[abilities]]
+id = "cleric_rebirth"
+display_name = "Rebirth"
+description = "Resurrects a fallen ally in the middle of a Titan encounter."
+slot = "r"
+target_type = "single_ally"
+range = 10.0
+cast_time_secs = 2.0
+cooldown_secs = 90.0
+resource_cost = 120.0
+vfx_id = "vfx_rebirth"
+
+[[abilities.effects]]
+type = "resurrect"
+hp_percent = 0.65
+
+[[abilities]]
+id = "cleric_divine_grace"
+display_name = "Divine Grace"
+description = "Milestone passive: increases healing power and max mana."
+slot = "passive"
+target_type = "passive"
+
+[[abilities.passive_modifiers]]
+stat = "healing_power"
+op = "percent_add"
+value = 0.15
+
+# =============================================================================
+# ASSASSIN ABILITIES
+# =============================================================================
+
+[[abilities]]
+id = "assassin_shadowstep"
+display_name = "Shadowstep"
+description = "Blinks behind an enemy, dealing damage and priming Exposed."
+slot = "q"
+target_type = "single_enemy"
+range = 9.0
+cooldown_secs = 7.0
+resource_cost = 25.0
+vfx_id = "vfx_shadowstep"
+
+[[abilities.effects]]
+type = "dash_to_target"
+behind_target = true
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "exposed"
+stacks = 1
+
+[[abilities]]
+id = "assassin_eviscerate"
+display_name = "Eviscerate"
+description = "Lethal strike. Consumes Exposed for a guaranteed critical hit."
+slot = "w"
+target_type = "single_enemy"
+range = 2.5
+cooldown_secs = 6.0
+resource_cost = 35.0
+vfx_id = "vfx_eviscerate"
+
+[[abilities.effects]]
+type = "damage"
+school = "physical"
+[abilities.effects.formula]
+base = 80.0
+per_rank = 30.0
+agility_scale = 2.2
+attack_power_scale = 1.3
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "exposed"
+min_stacks = 1
+consume = true
+
+[[abilities.synergies.bonus_effects]]
+type = "damage"
+school = "physical"
+guaranteed_crit = true
+[abilities.synergies.bonus_effects.formula]
+base = 95.0
+agility_scale = 2.5
+
+[[abilities]]
+id = "assassin_lethal_tempo"
+display_name = "Lethal Tempo"
+description = "Milestone passive: boosts critical strike chance and multiplier."
+slot = "passive"
+target_type = "passive"
+
+[[abilities.passive_modifiers]]
+stat = "crit_chance"
+op = "flat"
+value = 0.10
+
+[[abilities.passive_modifiers]]
+stat = "crit_multiplier"
+op = "flat"
+value = 0.35
+
+# =============================================================================
+# MAGICIAN ABILITIES
+# =============================================================================
+
+[[abilities]]
+id = "magician_frost_nova"
+display_name = "Frost Nova"
+description = "Blasts a target area with frost, damaging and applying Chilled."
+slot = "q"
+target_type = "ground_aoe"
+range = 11.0
+radius = 4.5
+cooldown_secs = 8.0
+resource_cost = 50.0
+vfx_id = "vfx_frost_nova"
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 75.0
+per_rank = 25.0
+spell_power_scale = 1.2
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "chilled"
+stacks = 1
+
+[[abilities]]
+id = "magician_meteor_strike"
+display_name = "Meteor Strike"
+description = "Calls down a blazing meteor. Shatters Chilled targets for massive bonus damage."
+slot = "w"
+target_type = "ground_aoe"
+range = 12.0
+radius = 5.0
+cast_time_secs = 1.1
+cooldown_secs = 14.0
+resource_cost = 90.0
+vfx_id = "vfx_meteor_strike"
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 160.0
+per_rank = 55.0
+spell_power_scale = 2.1
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "chilled"
+min_stacks = 1
+consume = true
+
+[[abilities.synergies.bonus_effects]]
+type = "damage"
+school = "magical"
+[abilities.synergies.bonus_effects.formula]
+base = 130.0
+spell_power_scale = 1.6
+
+[[abilities]]
+id = "magician_arcane_surge"
+display_name = "Arcane Surge"
+description = "Milestone passive: increases spell power."
+slot = "passive"
+target_type = "passive"
+
+[[abilities.passive_modifiers]]
+stat = "spell_power"
+op = "percent_add"
+value = 0.15
+
+# =============================================================================
+# ITEM SET GRANTED PASSIVES
+# =============================================================================
+
+[[abilities]]
+id = "adamantium_unyielding"
+display_name = "Unyielding Adamantium"
+description = "4-piece Adamantium Set passive: +20% Armor and +12% Max HP."
+slot = "passive"
+target_type = "passive"
+
+[[abilities.passive_modifiers]]
+stat = "armor"
+op = "percent_add"
+value = 0.20
+
+[[abilities.passive_modifiers]]
+stat = "max_hp"
+op = "percent_add"
+value = 0.12

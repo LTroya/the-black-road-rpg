@@ -1,0 +1,174 @@
+# Crafting Materials (6 distinct materials for Adamantium Greatsword), Summoning Stones & Set Gear
+
+# --- 6 Materials for Blacksmith Weapon Crafting ---
+
+[[items]]
+id = "mat_adamantium_ingot"
+display_name = "Adamantium Ingot"
+description = "Dense dark-mythril alloy forged from deep temple veins."
+rarity = "rare"
+kind = "material"
+max_stack = 99
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_titan_core_shard"
+display_name = "Titan Core Shard"
+description = "Radiant core dropped by the First Titan. Soulbound, yet usable in Craft Commissions!"
+rarity = "epic"
+kind = "material"
+max_stack = 20
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+
+[[items]]
+id = "mat_obsidian_hilt"
+display_name = "Obsidian Hilt"
+description = "Carved volcanic hilt capable of channeling immense physical force."
+rarity = "uncommon"
+kind = "material"
+max_stack = 50
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_phoenix_ash"
+display_name = "Phoenix Ash"
+description = "Smoldering catalyst needed to temper Adamantium blades."
+rarity = "rare"
+kind = "material"
+max_stack = 50
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_runed_whetstone"
+display_name = "Runed Whetstone"
+description = "Etched with ancient Spartan glyphs."
+rarity = "uncommon"
+kind = "material"
+max_stack = 50
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_quicksilver_vial"
+display_name = "Quicksilver Vial"
+description = "Alchemical stabilizer for heavy weapon balance."
+rarity = "uncommon"
+kind = "material"
+max_stack = 50
+bind_policy = { type = "unbound" }
+
+# --- Boss Summoning Stone ---
+
+[[items]]
+id = "stone_kronos_echo"
+display_name = "Echo of the Titan Stone"
+description = "Used at the Titan Sanctum altar to awaken the Shattered Colossus."
+rarity = "epic"
+kind = "summoning_stone"
+max_stack = 5
+bind_policy = { type = "unbound" }
+
+# --- Adamantium Set Gear (Stat-gated, NOT class-locked!) ---
+
+[[items]]
+id = "adamantium_greatsword"
+display_name = "Adamantium Greatsword"
+description = "A massive mythic blade forged from six rare components. Stat-gated so any hero with enough STR can wield it."
+rarity = "titan_set"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "weapon"
+set_id = "adamantium_set"
+visual_mesh_id = "mesh_wpn_adamantium_greatsword"
+
+[items.requirements]
+min_level = 45
+min_strength = 110
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 145.0
+
+[[items.stat_modifiers]]
+stat = "strength"
+op = "flat"
+value = 35.0
+
+[[items]]
+id = "adamantium_cuirass"
+display_name = "Adamantium Cuirass"
+description = "Heavy chestplate forged by master Armorsmiths."
+rarity = "titan_set"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "chest"
+set_id = "adamantium_set"
+visual_mesh_id = "mesh_chest_adamantium"
+
+[items.requirements]
+min_level = 45
+min_strength = 90
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 85.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 650.0
+
+[[items]]
+id = "adamantium_helm"
+display_name = "Adamantium Helm"
+description = "Crested war helm dropped in the Titan Sanctum."
+rarity = "titan_set"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "helm"
+set_id = "adamantium_set"
+visual_mesh_id = "mesh_helm_adamantium"
+
+[items.requirements]
+min_level = 45
+min_strength = 75
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 45.0
+
+[[items.stat_modifiers]]
+stat = "strength"
+op = "flat"
+value = 22.0
+
+[[items]]
+id = "adamantium_greaves"
+display_name = "Adamantium Greaves"
+description = "Reinforced greaves providing steady footing against Titan shockwaves."
+rarity = "titan_set"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "boots"
+set_id = "adamantium_set"
+visual_mesh_id = "mesh_boots_adamantium"
+
+[items.requirements]
+min_level = 45
+min_strength = 75
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 40.0
+
+[[items.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = 0.08

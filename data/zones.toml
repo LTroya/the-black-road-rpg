@@ -1,0 +1,72 @@
+# Interconnected Zones + Waypoints World Graph (Diablo 2 / PoE style with TBR journey feel)
+
+[[zones]]
+id = "sanctuary_town"
+display_name = "Sanctuary Outpost"
+is_safe_town = true
+has_waypoint = true
+recommended_level_min = 1
+recommended_level_max = 100
+navmesh_asset = "assets/navmeshes/sanctuary_town.nav"
+client_scene_id = "res://scenes/zones/sanctuary_town.tscn"
+connected_zones = ["ashen_road"]
+
+[[zones]]
+id = "ashen_road"
+display_name = "The Ashen Road"
+is_safe_town = false
+has_waypoint = true
+recommended_level_min = 1
+recommended_level_max = 25
+navmesh_asset = "assets/navmeshes/ashen_road.nav"
+client_scene_id = "res://scenes/zones/ashen_road.tscn"
+connected_zones = ["sanctuary_town", "sunken_temple"]
+
+[[zones]]
+id = "sunken_temple"
+display_name = "Sunken Temple of Echoes"
+is_safe_town = false
+has_waypoint = true
+recommended_level_min = 25
+recommended_level_max = 45
+navmesh_asset = "assets/navmeshes/sunken_temple.nav"
+client_scene_id = "res://scenes/zones/sunken_temple.tscn"
+connected_zones = ["ashen_road", "titan_sanctum"]
+
+[[zones]]
+id = "titan_sanctum"
+display_name = "Sanctum of the First Titan"
+is_safe_town = false
+has_waypoint = true
+recommended_level_min = 45
+recommended_level_max = 60
+navmesh_asset = "assets/navmeshes/titan_sanctum.nav"
+client_scene_id = "res://scenes/zones/titan_sanctum.tscn"
+connected_zones = ["sunken_temple"]
+
+[[zones.bosses]]
+id = "boss_shattered_colossus"
+display_name = "The Shattered Colossus"
+is_titan = true
+level = 50
+base_hp = 180000.0
+base_damage = 420.0
+summoning_item_id = "stone_kronos_echo"
+
+[[zones.bosses.personal_loot_table]]
+item_template_id = "mat_titan_core_shard"
+drop_chance = 1.0
+min_quantity = 1
+max_quantity = 2
+
+[[zones.bosses.personal_loot_table]]
+item_template_id = "adamantium_helm"
+drop_chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+[[zones.bosses.personal_loot_table]]
+item_template_id = "adamantium_greaves"
+drop_chance = 0.25
+min_quantity = 1
+max_quantity = 1

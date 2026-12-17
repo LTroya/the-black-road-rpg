@@ -1,0 +1,27 @@
+# Multi-piece TBR-style Item Sets
+
+[[sets]]
+id = "adamantium_set"
+display_name = "Adamantium Battleplate"
+
+[[sets.tiers]]
+pieces_required = 2
+
+[[sets.tiers.stat_modifiers]]
+stat = "strength"
+op = "flat"
+value = 30.0
+
+[[sets.tiers.stat_modifiers]]
+stat = "block_value"
+op = "flat"
+value = 45.0
+
+[[sets.tiers]]
+pieces_required = 4
+granted_passive = "adamantium_unyielding"
+
+[[sets.tiers.stat_modifiers]]
+stat = "crit_multiplier"
+op = "flat"
+value = 0.25

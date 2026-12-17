@@ -1,0 +1,60 @@
+# Profession Recipes (usable directly by the crafter OR via Scam-Proof Craft Commissions / Work Orders)
+
+[[recipes]]
+id = "forge_adamantium_greatsword"
+display_name = "Forge Adamantium Greatsword"
+profession = "blacksmith"
+required_profession_level = 45
+profession_xp_gain = 1200
+output_item_id = "adamantium_greatsword"
+output_quantity = 1
+output_bind_policy = { type = "soulbound" }
+
+# All 6 materials supplied by the requester (including Soulbound Titan Core Shards!)
+[[recipes.ingredients]]
+item_template_id = "mat_adamantium_ingot"
+quantity = 6
+
+[[recipes.ingredients]]
+item_template_id = "mat_titan_core_shard"
+quantity = 2
+
+[[recipes.ingredients]]
+item_template_id = "mat_obsidian_hilt"
+quantity = 1
+
+[[recipes.ingredients]]
+item_template_id = "mat_phoenix_ash"
+quantity = 3
+
+[[recipes.ingredients]]
+item_template_id = "mat_runed_whetstone"
+quantity = 2
+
+[[recipes.ingredients]]
+item_template_id = "mat_quicksilver_vial"
+quantity = 2
+
+# -----------------------------------------------------------------------------
+
+[[recipes]]
+id = "forge_adamantium_cuirass"
+display_name = "Forge Adamantium Cuirass"
+profession = "armorsmith"
+required_profession_level = 45
+profession_xp_gain = 1200
+output_item_id = "adamantium_cuirass"
+output_quantity = 1
+output_bind_policy = { type = "bind_on_equip" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_adamantium_ingot"
+quantity = 8
+
+[[recipes.ingredients]]
+item_template_id = "mat_titan_core_shard"
+quantity = 1
+
+[[recipes.ingredients]]
+item_template_id = "mat_phoenix_ash"
+quantity = 2
