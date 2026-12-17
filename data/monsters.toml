@@ -1,0 +1,68 @@
+# Data-driven monsters. Rigs live in client-godot/assets/models/characters/<visual_rig_id>.glb
+# (built from assets/characters/<name>/character.py). Placement: [[zones.spawns]] / [[zones.bosses]]
+# in zones.toml. Tuned against level 1 heroes (~320-570 HP, ~35-60 attack power).
+
+[[monsters]]
+id = "grovekin"
+display_name = "Grovekin"
+visual_rig_id = "rig_grovekin"
+rank = "normal"
+level = 2
+max_hp = 240.0
+damage = 18.0
+armor = 15.0
+magic_resist = 10.0
+attack_range = 1.6
+attack_interval_secs = 1.8
+move_speed = 4.2            # slower than heroes (5.5): you can always walk away
+aggro_radius = 8.0
+leash_radius = 20.0
+respawn_secs = 25.0
+
+[[monsters]]
+id = "grovekin_elite"
+display_name = "Ashblight Grovekin"
+visual_rig_id = "rig_grovekin_elite"
+rank = "elite"
+level = 4
+max_hp = 820.0
+damage = 34.0
+armor = 30.0
+magic_resist = 20.0
+attack_range = 1.9
+attack_interval_secs = 2.0
+move_speed = 4.4
+aggro_radius = 9.0
+leash_radius = 22.0
+respawn_secs = 45.0
+
+# Stats of the boss encounter (HP by party size, damage, level) live in zones.toml
+# ([[zones.bosses]] boss_mossback_golem); the numbers below are its solo fallback.
+[[monsters]]
+id = "mossback_golem"
+display_name = "Mossback Golem"
+visual_rig_id = "rig_mossback_golem"
+rank = "boss"
+level = 6
+max_hp = 1800.0
+damage = 50.0
+armor = 45.0
+magic_resist = 25.0
+attack_range = 3.0
+attack_interval_secs = 2.6
+move_speed = 3.6
+aggro_radius = 12.0
+leash_radius = 18.0
+respawn_secs = 90.0
+corpse_secs = 6.0
+
+[[monsters.skills]]
+id = "mossback_ground_slam"
+display_name = "Ground Slam"
+cooldown_secs = 10.0
+windup_secs = 1.6
+radius = 4.0
+forward_offset = 2.5
+trigger_range = 6.0
+damage_multiplier = 2.2
+vfx_id = "vfx_ground_slam"

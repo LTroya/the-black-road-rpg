@@ -1,9 +1,11 @@
 pub mod abilities;
+pub mod casting;
 pub mod classes;
 pub mod combat;
 pub mod crafting;
 pub mod ids;
 pub mod items;
+pub mod monsters;
 pub mod protocol;
 pub mod registry;
 pub mod stats;

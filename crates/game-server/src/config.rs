@@ -6,7 +6,8 @@ use rpg_core::ids::ZoneId;
 
 pub const DEFAULT_TICK_RATE_HZ: u16 = 30;
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8100";
-pub const DEFAULT_ZONE_ID: &str = "sanctuary_town";
+/// The shared sandbox room opens in the first combat biome (monsters + boss; see `data/zones.toml`).
+pub const DEFAULT_ZONE_ID: &str = "ashen_road";
 pub const DEFAULT_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_OUTBOUND_QUEUE_CAP: usize = 64;
 pub const DEFAULT_DEV_JOIN_SECRET: &str = "black-road-rpg-dev-join-secret";

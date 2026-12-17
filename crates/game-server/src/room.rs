@@ -41,6 +41,7 @@ impl RoomError {
             Self::Sim(SimError::InvalidPosition) => "invalid_position",
             Self::Sim(SimError::InvalidAttackTarget(_)) => "invalid_attack_target",
             Self::Sim(SimError::IntentNotImplemented(_)) => "not_implemented",
+            Self::Sim(SimError::Cast(err)) => err.code(),
             Self::TooManyRooms { .. } => "too_many_rooms",
             Self::RoomClosed => "room_closed",
         }
@@ -286,8 +287,21 @@ async fn run_room_loop(
             }
             _ = ticker.tick() => {
                 let snapshot = sim.step(dt_secs);
+                // Always drained (even with nobody connected) so the queues never grow.
+                let (spawned, despawned) = sim.take_lifecycle();
                 if clients.is_empty() {
                     continue;
+                }
+                // Lifecycle first: a snapshot must never mention an entity the client has no
+                // descriptor for (it would render as a placeholder).
+                let lifecycle = spawned
+                    .into_iter()
+                    .map(|entity| ServerMessage::EntitySpawned { entity })
+                    .chain(despawned.into_iter().map(|entity_id| ServerMessage::EntityDespawned { entity_id }));
+                for lifecycle_msg in lifecycle {
+                    for dead_id in broadcast_message(&clients, Arc::new(lifecycle_msg)) {
+                        remove_client(&mut sim, &mut clients, dead_id);
+                    }
                 }
                 let msg = Arc::new(ServerMessage::Snapshot(snapshot));
                 let dead_clients = broadcast_message(&clients, msg);

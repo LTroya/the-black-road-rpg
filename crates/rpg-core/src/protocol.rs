@@ -5,11 +5,12 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use thiserror::Error;
 
-use crate::abilities::HotkeySlot;
+use crate::abilities::{AbilityDef, HotkeySlot, TargetType};
 use crate::ids::{
     AbilityId, AccountId, BossId, CharacterId, ClassId, CraftOrderId, EntityId, ItemInstanceId,
-    LobbyId, RecipeId, StatusId, ZoneId,
+    LobbyId, MonsterId, RecipeId, StatusId, ZoneId,
 };
+use crate::monsters::MonsterRank;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -220,9 +221,45 @@ pub enum EntityKind {
     },
     TrainingDummy,
     Enemy {
+        monster_id: MonsterId,
+        visual_rig_id: String,
+        rank: MonsterRank,
         boss_id: Option<BossId>,
         level: u8,
     },
+}
+
+/// One castable hotbar entry, so thin clients can label Q/W/E/R/D and show cooldowns
+/// without bundling `data/abilities.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AbilitySlotInfo {
+    pub slot: HotkeySlot,
+    pub ability_id: AbilityId,
+    pub display_name: String,
+    pub target_type: TargetType,
+    pub range: f32,
+    pub radius: f32,
+    pub cast_time_secs: f32,
+    pub cooldown_secs: f32,
+    pub resource_cost: f32,
+    pub vfx_id: String,
+}
+
+impl AbilitySlotInfo {
+    pub fn from_def(def: &AbilityDef) -> Self {
+        Self {
+            slot: def.slot,
+            ability_id: def.id.clone(),
+            display_name: def.display_name.clone(),
+            target_type: def.target_type,
+            range: def.range,
+            radius: def.radius,
+            cast_time_secs: def.cast_time_secs,
+            cooldown_secs: def.cooldown_secs,
+            resource_cost: def.resource_cost,
+            vfx_id: def.vfx_id.clone(),
+        }
+    }
 }
 
 /// Full entity spawn descriptor sent on `Welcome` and `EntitySpawned`.
@@ -239,6 +276,9 @@ pub struct EntityDescriptor {
     pub max_resource: f32,
     pub attack_range: f32,
     pub move_speed: f32,
+    /// Castable hotbar (players only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abilities: Vec<AbilitySlotInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -246,6 +286,23 @@ pub struct ActiveStatusSnapshot {
     pub status_id: StatusId,
     pub stacks: u8,
     pub remaining_secs: f32,
+    /// Remaining damage-absorb pool for shield statuses (0 otherwise).
+    #[serde(default)]
+    pub shield: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AbilityCooldownSnapshot {
+    pub slot: HotkeySlot,
+    pub remaining_secs: f32,
+}
+
+/// An in-progress cast-time ability (drives the client cast bar).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CastingSnapshot {
+    pub ability_id: AbilityId,
+    pub remaining_secs: f32,
+    pub total_secs: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,6 +316,11 @@ pub struct EntitySnapshot {
     pub resource: f32,
     pub max_resource: f32,
     pub active_statuses: Vec<ActiveStatusSnapshot>,
+    /// Hotbar slots still cooling down (players only; empty = all ready).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cooldowns: Vec<AbilityCooldownSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub casting: Option<CastingSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -270,22 +332,48 @@ pub enum CombatEvent {
         amount: f32,
         is_crit: bool,
         blocked: f32,
+        /// Damage soaked by shields before reaching HP.
+        #[serde(default)]
+        absorbed: f32,
     },
     HealingDone {
         source: EntityId,
         target: EntityId,
         amount: f32,
     },
+    /// A cast began. `target` is the server-resolved target; `cast_time_secs == 0` means it
+    /// resolves in the same tick (an `AbilityResolved` follows).
     AbilityCastStarted {
         caster: EntityId,
         ability_id: AbilityId,
         target: CastTarget,
+        #[serde(default)]
+        cast_time_secs: f32,
     },
+    /// An ability landed: where (for VFX placement) and on whom.
+    AbilityResolved {
+        caster: EntityId,
+        ability_id: AbilityId,
+        vfx_id: String,
+        origin: Vec2,
+        pos: Vec2,
+        radius: f32,
+        targets: Vec<EntityId>,
+    },
+    /// A cast-time ability was cancelled (movement) before resolving; cost and cooldown refunded.
+    CastInterrupted {
+        caster: EntityId,
+        ability_id: AbilityId,
+    },
+    /// A monster winds up an area attack: warning circle now, damage in `detonate_in_secs`
+    /// (an `AbilityResolved` with `ability_id == skill_id` follows when it lands).
     BossTelegraph {
         boss: EntityId,
         pos: Vec2,
         radius: f32,
         detonate_in_secs: f32,
+        #[serde(default)]
+        skill_id: String,
     },
     PersonalLootDropped {
         recipient: CharacterId,

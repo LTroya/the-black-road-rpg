@@ -22,6 +22,49 @@ navmesh_asset = "assets/navmeshes/ashen_road.nav"
 client_scene_id = "res://scenes/zones/ashen_road.tscn"
 connected_zones = ["sanctuary_town", "sunken_temple"]
 
+# Players enter at (0, 0); +Z is "north". Packs sit outside aggro range of the entrance.
+[[zones.spawns]]
+monster_id = "grovekin"
+pos = { x = -11.0, z = 12.0 }
+count = 3
+spread = 2.2
+
+[[zones.spawns]]
+monster_id = "grovekin"
+pos = { x = -15.0, z = -10.0 }
+count = 3
+spread = 2.4
+
+[[zones.spawns]]
+monster_id = "grovekin"
+pos = { x = 11.0, z = 13.0 }
+count = 2
+spread = 2.2
+
+[[zones.spawns]]
+monster_id = "grovekin_elite"
+pos = { x = 14.0, z = 14.5 }
+
+[[zones.spawns]]
+monster_id = "grovekin_elite"
+pos = { x = 16.5, z = -14.0 }
+
+[[zones.spawns]]
+monster_id = "grovekin"
+pos = { x = 13.5, z = -11.0 }
+count = 3
+spread = 2.4
+
+[[zones.bosses]]
+id = "boss_mossback_golem"
+display_name = "Mossback Golem"
+is_titan = false
+level = 6
+base_hp = 4000.0          # 4-player baseline; solo = 0.45x (1800)
+base_damage = 50.0
+monster_id = "mossback_golem"
+spawn_pos = { x = 0.0, z = 30.0 }
+
 [[zones]]
 id = "sunken_temple"
 display_name = "Sunken Temple of Echoes"

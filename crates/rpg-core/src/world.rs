@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::ids::{AccountId, BossId, CharacterId, ClassId, ItemTemplateId, LobbyId, ZoneId};
+use crate::ids::{
+    AccountId, BossId, CharacterId, ClassId, ItemTemplateId, LobbyId, MonsterId, ZoneId,
+};
+use crate::protocol::Vec2;
 
 pub const DEFAULT_MAX_LOBBY_PLAYERS: u8 = 8;
 
@@ -144,6 +147,29 @@ pub struct BossEncounterDef {
     pub summoning_item_id: Option<ItemTemplateId>,
     #[serde(default)]
     pub personal_loot_table: Vec<LootDropEntry>,
+    /// Monster archetype (rig, AI, skills) that embodies this encounter. Its HP, damage and
+    /// level come from this encounter (`scaled_hp`, `base_damage`, `level`).
+    #[serde(default)]
+    pub monster_id: Option<MonsterId>,
+    /// Where the boss stands when the room opens. `None` = must be summoned (Titans).
+    #[serde(default)]
+    pub spawn_pos: Option<Vec2>,
+}
+
+/// A group of identical monsters placed around `pos` when a room opens; each respawns on its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MonsterSpawnDef {
+    pub monster_id: MonsterId,
+    pub pos: Vec2,
+    #[serde(default = "default_spawn_count")]
+    pub count: u8,
+    /// Radius of the ring the rest of the group stands on (first one at `pos`).
+    #[serde(default)]
+    pub spread: f32,
+}
+
+fn default_spawn_count() -> u8 {
+    1
 }
 
 impl BossEncounterDef {
@@ -188,4 +214,7 @@ pub struct ZoneDef {
     pub connected_zones: Vec<ZoneId>,
     #[serde(default)]
     pub bosses: Vec<BossEncounterDef>,
+    /// Ambient monster groups (never in safe towns; see `GameRegistry::validate`).
+    #[serde(default)]
+    pub spawns: Vec<MonsterSpawnDef>,
 }

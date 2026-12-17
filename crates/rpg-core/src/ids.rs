@@ -60,6 +60,7 @@ string_id!(SetId);
 string_id!(RecipeId);
 string_id!(ZoneId);
 string_id!(BossId);
+string_id!(MonsterId);
 
 // Persistent database / runtime instance IDs
 uuid_id!(AccountId);

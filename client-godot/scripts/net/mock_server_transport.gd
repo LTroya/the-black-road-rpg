@@ -34,6 +34,16 @@ var _hero_max_hp: float = 1200.0
 var _hero_resource: float = 35.0
 var _hero_max_resource: float = 100.0
 var _hero_attack_cd: float = 0.0
+## Offline sandbox hotbar (generic stand-ins, not class abilities: real rules live in game-server).
+## `vfx_id`s reuse the live styles so the sandbox exercises the same effects.
+const MOCK_HOTBAR := [
+	{"slot": "q", "ability_id": "mock_q_strike", "display_name": "Strike", "target_type": "single_enemy", "range": 4.5, "radius": 0.0, "cast_time_secs": 0.0, "cooldown_secs": 4.0, "resource_cost": 0.0, "vfx_id": "vfx_shield_bash"},
+	{"slot": "w", "ability_id": "mock_w_cleave", "display_name": "Cleave", "target_type": "single_enemy", "range": 5.5, "radius": 0.0, "cast_time_secs": 0.0, "cooldown_secs": 6.0, "resource_cost": 0.0, "vfx_id": "vfx_eviscerate"},
+	{"slot": "e", "ability_id": "mock_e_rally", "display_name": "Rally", "target_type": "self_only", "range": 0.0, "radius": 0.0, "cast_time_secs": 0.0, "cooldown_secs": 8.0, "resource_cost": 0.0, "vfx_id": "vfx_holy_mend"},
+	{"slot": "r", "ability_id": "mock_r_cataclysm", "display_name": "Cataclysm", "target_type": "ground_aoe", "range": 12.0, "radius": 4.2, "cast_time_secs": 0.0, "cooldown_secs": 10.0, "resource_cost": 0.0, "vfx_id": "vfx_frost_nova"},
+	{"slot": "d", "ability_id": "mock_d_dash", "display_name": "Dash", "target_type": "ground_aoe", "range": 5.0, "radius": 0.0, "cast_time_secs": 0.0, "cooldown_secs": 5.0, "resource_cost": 0.0, "vfx_id": "vfx_shadowstep"},
+]
+
 var _hero_ability_cds := {"q": 0.0, "w": 0.0, "e": 0.0, "r": 0.0, "d": 0.0}
 
 var _dummies: Dictionary = {}
@@ -75,6 +85,7 @@ func connect_to_endpoint(
 			"attack_range": HERO_ATTACK_RANGE,
 			"move_speed": HERO_MOVE_SPEED,
 			"active_statuses": [],
+			"abilities": MOCK_HOTBAR.duplicate(true),
 		}
 	]
 	for id in _dummies.keys():
@@ -229,6 +240,39 @@ func _perform_auto_attack(target_id: int) -> void:
 
 
 func _handle_mock_ability(slot: String, target: Variant) -> void:
+	var origin := _hero_pos
+	var events_before := _pending_events.size()
+	_run_mock_ability(slot, target)
+	for i in range(events_before, _pending_events.size()):
+		var ev: Dictionary = _pending_events[i]
+		if str(ev.get("type", "")) != "ability_cast_started":
+			continue
+		var cast_target: Dictionary = ev.get("target", {})
+		var pos := _hero_pos
+		var targets: Array = []
+		if str(cast_target.get("kind", "")) == "entity" and _dummies.has(int(cast_target.get("entity_id", 0))):
+			pos = _dummies[int(cast_target["entity_id"])]["pos"]
+			targets.append(int(cast_target["entity_id"]))
+		elif str(cast_target.get("kind", "")) == "point":
+			pos = Protocol.vec2_from_dict(cast_target.get("pos", {}))
+		var info: Dictionary = {}
+		for entry in MOCK_HOTBAR:
+			if entry["slot"] == slot:
+				info = entry
+		_pending_events.append({
+			"type": "ability_resolved",
+			"caster": HERO_ID,
+			"ability_id": str(ev.get("ability_id", "")),
+			"vfx_id": str(info.get("vfx_id", "")),
+			"origin": Protocol.vec2_dict(origin),
+			"pos": Protocol.vec2_dict(pos),
+			"radius": float(info.get("radius", 0.0)),
+			"targets": targets,
+		})
+		break
+
+
+func _run_mock_ability(slot: String, target: Variant) -> void:
 	if not _hero_ability_cds.has(slot) or float(_hero_ability_cds[slot]) > 0.0:
 		return
 
@@ -385,6 +429,8 @@ func _emit_snapshot() -> void:
 			"resource": _hero_resource,
 			"max_resource": _hero_max_resource,
 			"active_statuses": [],
+			"cooldowns": _active_cooldowns(),
+			"casting": {},
 		}
 	]
 	for id in _dummies.keys():
@@ -409,6 +455,14 @@ func _emit_snapshot() -> void:
 		"entities": entities,
 		"events": events,
 	})
+
+
+func _active_cooldowns() -> Dictionary:
+	var out := {}
+	for slot in _hero_ability_cds.keys():
+		if float(_hero_ability_cds[slot]) > 0.0:
+			out[slot] = float(_hero_ability_cds[slot])
+	return out
 
 
 func _reset_world() -> void:

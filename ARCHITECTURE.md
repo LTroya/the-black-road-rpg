@@ -27,7 +27,8 @@ A standalone, server-authoritative co-op RPG inspired by *Warcraft III: The Blac
 │   ├── items.toml             # Materials, summoning stones, stat-gated gear
 │   ├── sets.toml              # Multi-piece Set Bonuses (2pc/4pc/6pc)
 │   ├── recipes.toml           # Profession recipes (e.g., 6-mat weapons)
-│   └── zones.toml             # Interconnected Zones + Waypoints + Titans
+│   ├── monsters.toml          # Monster stat blocks, ranks (normal/elite/boss), boss skills
+│   └── zones.toml             # Interconnected Zones + Waypoints + Titans + monster spawn camps
 ├── db/                        # Initial SQL blueprint (migrated into control-plane)
 │   └── 001_initial_schema.sql
 ├── crates/
@@ -69,8 +70,10 @@ A standalone, server-authoritative co-op RPG inspired by *Warcraft III: The Blac
 Pure Rust library imported by **both** `control-plane` and `game-server` so there is never drift between API validation and live combat:
 - Typed IDs (`ClassId`, `CharacterId`, `ItemInstanceId`, `CraftOrderId`, etc.)
 - Deterministic stat pipeline (`compute_derived_stats`) and combat damage/mitigation resolution (`combat::resolve_damage`, `auto_attack_raw_damage`, `auto_attack_interval_secs`)
+- Ability casting & status rules (`casting::ability_for_slot`, `class_hotbar`, `validate_cast_readiness`, range/cone/line geometry, `apply_status` stacking, shields via `absorb_damage`, `dispel_debuffs`, `synergy_condition_met`)
 - Equipment requirement checks (`can_equip`), Personal Loot trade rules (`can_trade_to`), 2-profession cap (`validate_learn_profession`), and Craft Order validation (`validate_fulfill_craft_order`)
 - Boss/Titan scaling curves (`BossEncounterDef::scaled_hp`)
+- Monster rules (`monsters`): `MonsterDef` stat blocks → stat modifiers on the shared stat pipeline, threat from damage/heals, taunt threat, 110% target-switch rule (`pick_threat_target`), leash check, and spawn-camp layout
 - Client-agnostic network protocol (`ClientMessage` / `ClientIntent`, `ServerMessage` / `ServerSnapshot`, `EntityDescriptor`)
 - Boot-time `GameRegistry` TOML loader with cross-reference validation
 
@@ -111,7 +114,9 @@ Pure Rust library imported by **both** `control-plane` and `game-server` so ther
 - Verifies Layer 1 HMAC-SHA256 `JoinTokenClaims` on `ClientMessage::Hello` (`RPG_JOIN_TOKEN_SECRET`, optional `GAME_SERVER_REQUIRE_JOIN_TOKEN=true`), routing authenticated clients into their signed `lobby_id` room while keeping local sandbox prototyping frictionless.
 - Milestone 1 sandbox room spawns a self-resetting `TrainingDummy`, enforces `LobbyConfig` player cap & class rules from `GameRegistry`, runs click-to-move (`MoveTo` / `Stop`), chase-and-auto-attack (`AttackEntity`) with `rpg-core` damage/crit/block mitigation and TBR level-scaled auto-attack resource return.
 - *(Next)* Loads exported zone navmeshes (`data/zones.toml` → `.nav` files) for authoritative movement, collision, and pathfinding.
-- *(Next)* Executes abilities, cast times, cooldowns, status effects/synergies, threat/aggro tables, boss AI phases/telegraphs, and Personal Loot rolls.
+- Executes data-driven abilities (`sim/abilities.rs`): server-side target resolution (clicked entity → point → current target → nearest enemy), walk-into-range queuing, cast times interrupted (and refunded) by movement, cooldowns, damage/heal/chain-heal/shield/status/dispel/resurrect/dash/resource effects, and status synergies (Sundered, Chilled → Meteor shatter, Exposed → guaranteed crit, Sanctuary Mark → chain heal). Emits `AbilityCastStarted` / `AbilityResolved` (with `vfx_id`, origin, pos, radius, targets) / `CastInterrupted`, and per-player hotbar, cooldowns and cast progress in descriptors/snapshots.
+- Monster AI (`sim/ai.rs`): spawns zone camps and the boss from `data/zones.toml` + `data/monsters.toml`, per-monster threat tables (damage × ability `threat_multiplier`, heals at 50%, War Cry taunt), proximity and social aggro, leash/evade back home at full HP, telegraphed boss skills (`BossTelegraph` → windup → radius damage + `AbilityResolved`), corpses + slot respawn timers, player death/respawn and out-of-combat regen. Boss HP rescales with player count while idle. `EntitySpawned` / `EntityDespawned` are broadcast before the snapshot that first contains them. The sandbox default zone is `ashen_road` (`GAME_SERVER_DEFAULT_ZONE`).
+- *(Next)* Multi-phase Titan AI and Personal Loot rolls.
 - *(Next)* Flushes character XP, gold, waypoints, and loot snapshots back to `control-plane` at checkpoints, boss kills, and disconnect/match end.
 - Consumes uniform `ClientIntent` events so **optional AI Party Bots** can be plugged in later as a server-side controller with zero client or combat rewrites.
 
@@ -138,7 +143,11 @@ Pure Rust library imported by **both** `control-plane` and `game-server` so ther
 - [x] **Milestone 1 — "Walking & Hitting a Dummy":**
   - [x] `crates/game-server`: 30 Hz fixed-tick room simulation (`RoomSim`), WebSocket server (`/ws` with JSON + MessagePack framing, `/health`, `/rooms`), click-to-move, chase & auto-attack vs. self-resetting training dummy, resource generation, and integration tests.
   - [x] `client-godot`: Thin Godot 4 stylized low-poly 3D client (`sanctuary_town.tscn`, click-to-move/attack/stop, 60–144 FPS snapshot interpolation, floating damage/crit/block numbers, isometric camera, dual JSON + pure-GDScript MessagePack WebSocket client, local 30 Hz mock sandbox, and headless E2E tests against `game-server`).
-- [ ] **Milestone 2 — "First Boss Fight":** Ability/status/synergy execution engine, threat/aggro, telegraphed boss AoEs, 4 core classes vs. 1 multi-phase Titan.
+- [ ] **Milestone 2 — "First Boss Fight":**
+  - [x] Ability/status/synergy execution engine in `game-server` (all 4 classes' active abilities from `data/abilities.toml`), with rules in `rpg_core::casting`.
+  - [x] `client-godot`: rigged class heroes (`CharacterRig`), server-driven hotbar with cooldowns/cast bar, `vfx_id`-keyed ability effects (`AbilityVfx`) and status visuals.
+  - [x] Threat/aggro, monster camps (Grovekin + Ashblight elite) and the Mossback Golem boss with a telegraphed Ground Slam in `ashen_road`; client `ashen_road.tscn`, rank-tinted nameplates, model-height overhead UI and telegraph-synced boss animation.
+  - [ ] 1 multi-phase Titan (model + AI).
 - [ ] **Milestone 3 — "The Loot & Save Loop":**
   - [x] `crates/control-plane`: Laravel Rust scaffold, PostgreSQL migrations (`accounts`, `api_tokens`, `characters`, `character_professions`, `item_instances`, `lobbies`, `lobby_members`, `trade_ledger`, `craft_orders`), stateless bearer auth, character CRUD + stat allocation/respec, locked 1–8 player lobby lifecycle, HMAC-signed Layer 2 join tokens, and HTTP feature tests.
   - [ ] Inventory / Paper-Doll gear API, professions (2-cap), Personal Loot checkpoint saves, ACID direct trades, and live Craft Commissions.

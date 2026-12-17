@@ -16,6 +16,7 @@ Conventions: character faces -Y, +Z up, character Right = -X, Left = +X, 1 unit 
 
 import math
 import os
+import random
 import sys
 
 import bpy
@@ -335,6 +336,107 @@ def basic_head(mats, skin_mat="skin", hood_mat=None):
 
 
 # ---------------------------------------------------------------------------
+# Organic / creature building blocks (rocks, leaves, moss, glowing runes).
+# Every function takes the material slot index `mat` of the mesh being built.
+# ---------------------------------------------------------------------------
+
+def faces_of(verts):
+    """Faces touching the given verts (to set material_index on freshly created primitives)."""
+    return {f for v in verts for f in v.link_faces}
+
+
+def add_rock(bm, center, radii, seed, mat=0, jitter=0.12, box=0.32, rot=(0.0, 0.0, 0.0), subdiv=1, floor=None):
+    """Faceted boulder: icosphere pushed toward a cube (box 0..1) with per-vertex radial noise.
+    box=0, jitter~0.03, subdiv=2 gives a smooth pebble; floor clamps world Z (flat soles)."""
+    rng = random.Random(seed)
+    verts = bmesh.ops.create_icosphere(bm, subdivisions=subdiv, radius=1.0)["verts"]
+    xf = Matrix.Translation(center) @ Euler([math.radians(a) for a in rot], 'XYZ').to_matrix().to_4x4()
+    for v in verts:
+        d = v.co.normalized()
+        m = max(abs(d.x), abs(d.y), abs(d.z))
+        p = d.lerp(d / m * 0.84, box) * (1.0 + rng.uniform(-jitter, jitter))
+        w = xf @ Vector((p.x * radii[0], p.y * radii[1], p.z * radii[2]))
+        if floor is not None and w.z < floor:
+            w.z = floor
+        v.co = w
+    for f in faces_of(verts):
+        f.material_index = mat
+
+
+def rock_face_distance(radius, box):
+    """Distance from an add_rock center to its (flattened) face along an axis: put decals there."""
+    return radius * (1.0 - 0.16 * box)
+
+
+def add_leaf(bm, base, direction, length, width, mat=0, droop=0.25, face_normal=None):
+    """Rounded, slightly drooping leaf (or petal) from base along direction (thin two-sided slab).
+    face_normal: lay the leaf flat on a surface with that normal (plastered leaves, petals)."""
+    b = Vector(base)
+    d = Vector(direction).normalized()
+    if face_normal is not None:
+        side = Vector(face_normal).cross(d).normalized() * width
+    else:
+        ref = Vector((0.0, 0.0, 1.0)) if abs(d.z) < 0.9 else Vector((1.0, 0.0, 0.0))
+        side = d.cross(ref).normalized() * width
+    n = d.cross(side).normalized() * 0.006
+    sag = Vector((0.0, 0.0, -droop * length))
+    q1, q2 = b + d * length * 0.28, b + d * length * 0.64 + sag * 0.4
+    ring = [b, q1 + side * 0.8, q2 + side * 0.85, b + d * length + sag, q2 - side * 0.85, q1 - side * 0.8]
+    top = [bm.verts.new(p + n) for p in ring]
+    bot = [bm.verts.new(p - n) for p in ring]
+    bm.faces.new(top).material_index = mat
+    bm.faces.new(list(reversed(bot))).material_index = mat
+
+
+def _ellipsoid_dir(rng, min_up):
+    while True:
+        d = Vector((rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1)))
+        if d.length > 1e-6:
+            d.normalize()
+            if d.z >= min_up:
+                return d
+
+
+def scatter_moss(bm, rng, center, radii, count, size=(0.06, 0.12), min_up=0.25, sink=0.45, mat=0):
+    """Lumpy moss clumps over the part of an ellipsoid whose normal.z >= min_up."""
+    c = Vector(center)
+    for _ in range(count):
+        d = _ellipsoid_dir(rng, min_up)
+        p = c + Vector((d.x * radii[0], d.y * radii[1], d.z * radii[2]))
+        r = rng.uniform(*size)
+        add_rock(bm, p - d * r * sink, (r * 1.15, r * 1.15, r * 0.8), rng.randrange(1 << 30), mat=mat,
+                 jitter=0.25, box=0.0)
+
+
+def scatter_leaves(bm, rng, center, radii, count, min_up=0.2, length=(0.12, 0.22), mat=0, width_ratio=0.30):
+    """Leaves sprouting outward/upward from the surface of an ellipsoid."""
+    c = Vector(center)
+    for _ in range(count):
+        d = _ellipsoid_dir(rng, min_up)
+        p = c + Vector((d.x * radii[0], d.y * radii[1], d.z * radii[2]))
+        tilt = Vector((rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5), rng.uniform(-0.1, 0.5)))
+        L = rng.uniform(*length)
+        add_leaf(bm, p - d * 0.02, d + tilt, L, L * width_ratio, mat=mat)
+
+
+def add_glow_line(bm, pts, normal, width=0.026, depth=0.05, mat=0):
+    """Chain of flat boxes through pts lying on a surface with the given outward normal
+    (runes, glowing cracks, seams). Unlike add_polyline_trim the strip never twists."""
+    n = Vector(normal).normalized()
+    for a, b in zip(pts, pts[1:]):
+        a, b = Vector(a), Vector(b)
+        x = b - a
+        length = x.length
+        x.normalize()
+        z = x.cross(n).normalized()
+        y = z.cross(x)
+        basis = Matrix((x, y, z)).transposed().to_4x4()
+        mtx = Matrix.Translation((a + b) * 0.5) @ basis @ Matrix.Diagonal((length + width * 0.8, depth, width, 1.0))
+        for f in faces_of(bmesh.ops.create_cube(bm, size=1.0, matrix=mtx)["verts"]):
+            f.material_index = mat
+
+
+# ---------------------------------------------------------------------------
 # Shared humanoid rig (~26 bones). Same bone names for every character so Godot
 # can share/retarget animations and attach equipment to Socket_* bones.
 # ---------------------------------------------------------------------------
@@ -536,9 +638,10 @@ ANIM_BONES = [
 class Poser:
     """Passed to character.animate(P). Build poses with set_rot/set_loc, then key_all(frame)."""
 
-    def __init__(self, arm_obj):
+    def __init__(self, arm_obj, scale=1.0):
         self.arm = arm_obj
         self.anim_bones = list(ANIM_BONES)
+        self.scale = scale  # character SCALE: bone locations (Pelvis drops/steps) are authored at 1.0
 
     def clear_pose(self):
         for pb in self.arm.pose.bones:
@@ -549,7 +652,8 @@ class Poser:
         self.arm.pose.bones[name].rotation_euler = (math.radians(rx), math.radians(ry), math.radians(rz))
 
     def set_loc(self, name, x=0.0, y=0.0, z=0.0):
-        self.arm.pose.bones[name].location = (x, y, z)
+        k = self.scale
+        self.arm.pose.bones[name].location = (x * k, y * k, z * k)
 
     def pose(self, rots=None, locs=None):
         """Clear, then apply {bone: (rx, ry, rz)} and {bone: (x, y, z)} in one call."""
@@ -648,7 +752,7 @@ def default_animations(P, style="one_hand"):
     ])
 
 
-def run_animations(arm_obj, animate_fn):
+def run_animations(arm_obj, animate_fn, scale=1.0):
     bpy.context.scene.render.fps = 30
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.mode_set(mode='POSE')
@@ -656,7 +760,7 @@ def run_animations(arm_obj, animate_fn):
         pb.rotation_mode = 'XYZ'
     if arm_obj.animation_data is None:
         arm_obj.animation_data_create()
-    P = Poser(arm_obj)
+    P = Poser(arm_obj, scale)
     animate_fn(P)
     P.clear_pose()
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -868,15 +972,31 @@ def build_character(spec, char_dir, quick=False, out_dir=None):
 
     rig = default_rig()
     rig.update(getattr(spec, "RIG", {}))
+    skin = {**DEFAULT_SKIN, **getattr(spec, "SKIN", {})}
+    studio = {**DEFAULT_STUDIO, **getattr(spec, "STUDIO", {})}
+    # SCALE (optional): uniform size multiplier baked into meshes, rig, skin bands, props,
+    # animation offsets and cameras. Variants (elites, bosses) reuse a design at another size.
+    scale = getattr(spec, "SCALE", 1.0)
+    if scale != 1.0:
+        sm = Matrix.Scale(scale, 4)
+        for obj, _role in parts.values():
+            obj.data.transform(sm)
+        for p in props:
+            p.obj.data.transform(sm)
+            p.location = tuple(c * scale for c in p.location)
+        rig = {n: (tuple(c * scale for c in h), tuple(c * scale for c in t), par, con, al)
+               for n, (h, t, par, con, al) in rig.items()}
+        skin = {k: tuple(v * scale for v in vals) for k, vals in skin.items()}
+        studio["views"] = [(tag_, tuple(c * scale for c in loc), tuple(c * scale for c in tgt), lens, fov)
+                           for tag_, loc, tgt, lens, fov in studio["views"]]
     arm_obj = create_armature(getattr(spec, "RIG_NAME", f"Rig_{name}"), rig)
-    bind_parts(arm_obj, parts, getattr(spec, "SKIN", None))
+    bind_parts(arm_obj, parts, skin)
     attach_props(arm_obj, props)
 
     animate = getattr(spec, "animate", None) or (lambda P: default_animations(P, getattr(spec, "ANIM_STYLE", "one_hand")))
-    run_animations(arm_obj, animate)
+    run_animations(arm_obj, animate, scale)
     print(f"[{tag}] Total character + gear triangles: {count_tris()}")
 
-    studio = {**DEFAULT_STUDIO, **getattr(spec, "STUDIO", {})}
     studio_col, paths = setup_studio_and_render(arm_obj, studio, renders_dir, prefix, quick=quick)
     if quick:
         print(f"[{tag}] QUICK preview: {paths[0]}  ({time.time() - t0:.1f}s)")

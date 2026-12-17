@@ -9,6 +9,15 @@ extends Node3D
 ##   `Pong`, `Error`) to interpolated `WorldEntity` visuals, VFX, and HUD.
 
 const ENTITY_SCENE: PackedScene = preload("res://scenes/entities/world_entity.tscn")
+## Short player-facing text for `rpg_core::casting::CastError` codes.
+const CAST_ERROR_TEXT := {
+	"on_cooldown": "Not ready yet",
+	"not_enough_resource": "Not enough resource",
+	"no_valid_target": "No valid target",
+	"already_casting": "Already casting",
+	"unknown_ability_slot": "No ability on that key",
+	"caster_dead": "You are dead",
+}
 const PRODUCTION_WS_URL := "wss://blackroad.brokenbutfine.xyz/ws"
 const DEFAULT_LOCAL_WS_URL := "ws://127.0.0.1:8100/ws"
 
@@ -28,6 +37,7 @@ var _descriptors: Dictionary = {} # int -> EntityDescriptor dict
 var _local_entity_id: int = 0
 var _selected_entity_id: int = 0
 var _hovered_entity_id: int = 0
+var _cast_vfx: Dictionary = {} # caster id -> AbilityVfx wind-up shown during a cast time
 
 var _last_tick: int = 0
 var _last_rtt_ms: int = -1
@@ -163,6 +173,12 @@ func _on_transport_error(message: String, transport: GameTransport) -> void:
 func _on_server_error(code: String, message: String, transport: GameTransport) -> void:
 	if transport != _active_transport:
 		return
+	if CAST_ERROR_TEXT.has(code):
+		var hero: WorldEntity = _entities.get(_local_entity_id, null)
+		if hero != null:
+			hud.spawn_floating_text(iso_camera.get_camera(), hero.get_head_world_position() + Vector3.UP * 0.4, CAST_ERROR_TEXT[code], Color(1.0, 0.45, 0.4), false)
+		hud.push_combat_log("[color=#ff8a7a]%s[/color]" % CAST_ERROR_TEXT[code])
+		return
 	hud.push_combat_log("[color=#ff6464]Server error [%s]:[/color] %s" % [code, message])
 
 
@@ -272,7 +288,7 @@ func _get_or_spawn_entity(eid: int, raw_ent: Dictionary) -> WorldEntity:
 	var desc: Dictionary = _descriptors.get(eid, raw_ent)
 	var role := _resolve_visual_role(eid, desc)
 	var label := str(desc.get("display_name", ""))
-	node.configure(eid, role, label, str(desc.get("visual_rig_id", "")))
+	node.configure(eid, role, label, str(desc.get("visual_rig_id", "")), str(desc.get("rank", "")))
 	_entities[eid] = node
 	return node
 
@@ -327,6 +343,9 @@ func _handle_combat_event(ev: Dictionary) -> void:
 				var popup_txt := ("CRIT %d!" % roundi(amount)) if is_crit else ("-%d" % roundi(amount))
 				if blocked > 0.5:
 					popup_txt += " (%d blk)" % roundi(blocked)
+				var absorbed := float(ev.get("absorbed", 0.0))
+				if absorbed > 0.5:
+					popup_txt += " (%d absorbed)" % roundi(absorbed)
 				var col := Color(1.0, 0.78, 0.22) if is_crit else Color(1.0, 0.34, 0.28)
 				hud.spawn_floating_text(cam, tgt_ent.get_head_world_position(), popup_txt, col, is_crit)
 
@@ -347,9 +366,41 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var caster_id := int(ev.get("caster", 0))
 			var ability_id := str(ev.get("ability_id", ""))
 			var caster: WorldEntity = _entities.get(caster_id, null)
+			var info: Dictionary = caster.ability_by_id(ability_id) if caster != null else {}
 			if caster != null:
 				caster.trigger_cast_feedback(ability_id)
-			hud.push_combat_log("[color=#c5a3ff]Cast %s[/color]" % ability_id)
+			var cast_time := float(ev.get("cast_time_secs", 0.0))
+			if cast_time > 0.0 and not info.is_empty():
+				_clear_cast_vfx(caster_id, false)
+				var at := _cast_target_world_pos(ev.get("target", {}), caster)
+				_cast_vfx[caster_id] = AbilityVfx.spawn_cast(vfx_root, str(info.get("vfx_id", "")), at, float(info.get("radius", 0.0)), cast_time)
+			hud.push_combat_log("[color=#c5a3ff]Cast %s[/color]" % str(info.get("display_name", ability_id)))
+
+		"ability_resolved":
+			var caster_id := int(ev.get("caster", 0))
+			_clear_cast_vfx(caster_id, false)
+			var target_positions: Array = []
+			for tid in ev.get("targets", []):
+				var t: WorldEntity = _entities.get(int(tid), null)
+				if t != null:
+					target_positions.append(t.global_position)
+			AbilityVfx.spawn_resolved(
+				vfx_root,
+				str(ev.get("vfx_id", "")),
+				Protocol.vec2_from_dict(ev.get("origin", {})),
+				Protocol.vec2_from_dict(ev.get("pos", {})),
+				float(ev.get("radius", 0.0)),
+				target_positions
+			)
+
+		"cast_interrupted":
+			var caster_id := int(ev.get("caster", 0))
+			_clear_cast_vfx(caster_id, true)
+			var caster: WorldEntity = _entities.get(caster_id, null)
+			if caster != null:
+				caster.trigger_cast_interrupted()
+			if caster_id == _local_entity_id:
+				hud.push_combat_log("[color=#a0a0b0]Cast interrupted[/color]")
 
 		"boss_telegraph":
 			var pos := Protocol.vec2_from_dict(ev.get("pos", {}))
@@ -358,7 +409,14 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var ring := TelegraphRing.new()
 			vfx_root.add_child(ring)
 			ring.setup(pos, radius, detonate)
-			hud.push_combat_log("[color=#ff5c5c]Warning: AoE telegraph (%.1fs)![/color]" % detonate)
+			# The server owns the timing; the boss only plays its windup so the impact pose
+			# lands when the ring detonates.
+			var boss: WorldEntity = _entities.get(int(ev.get("boss", 0)), null)
+			var skill_id := str(ev.get("skill_id", ""))
+			if boss != null and not skill_id.is_empty():
+				boss.trigger_telegraph_windup(skill_id, detonate)
+			var who := boss.display_name if boss != null else "Enemy"
+			hud.push_combat_log("[color=#ff5c5c]%s is winding up an attack (%.1fs)![/color]" % [who, detonate])
 
 		"personal_loot_dropped":
 			var item_id := str(ev.get("item_instance_id", ""))
@@ -421,13 +479,16 @@ func _on_hover_entity_changed(entity_id: int) -> void:
 func _on_cast_ability_requested(slot: String, hovered_entity_id: int, ground_pos: Vector3) -> void:
 	if _active_transport == null or not _active_transport.is_transport_connected():
 		return
+	# Only *what the player pointed at* is sent; the server resolves the real target.
+	# Area/direction abilities aim at the cursor, single-target ones prefer the selection.
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	var info: Dictionary = hero.ability_for_slot(slot) if hero != null else {}
+	var aims_at_ground := str(info.get("target_type", "")) in ["ground_aoe", "cone", "skillshot_line"]
 	var target: Dictionary
 	if hovered_entity_id > 0 and hovered_entity_id != _local_entity_id:
 		target = Protocol.cast_target_entity(hovered_entity_id)
-	elif _selected_entity_id > 0 and _selected_entity_id != _local_entity_id and (slot == "q" or slot == "w"):
+	elif not aims_at_ground and _selected_entity_id > 0 and _selected_entity_id != _local_entity_id:
 		target = Protocol.cast_target_entity(_selected_entity_id)
-	elif slot == "e":
-		target = Protocol.cast_target_self()
 	else:
 		target = Protocol.cast_target_point(ground_pos)
 
@@ -440,7 +501,31 @@ func _spawn_click_indicator(world_pos: Vector3, color: Color) -> void:
 	ind.setup(world_pos, color)
 
 
+func _cast_target_world_pos(target: Variant, caster: WorldEntity) -> Vector3:
+	var t: Dictionary = target if typeof(target) == TYPE_DICTIONARY else {}
+	match str(t.get("kind", "")):
+		"entity":
+			var ent: WorldEntity = _entities.get(int(t.get("entity_id", 0)), null)
+			if ent != null:
+				return ent.global_position
+		"point":
+			return Protocol.vec2_from_dict(t.get("pos", {}))
+	return caster.global_position if caster != null else Vector3.ZERO
+
+
+func _clear_cast_vfx(caster_id: int, animate: bool) -> void:
+	var fx = _cast_vfx.get(caster_id, null) # untyped: the effect may already be freed
+	_cast_vfx.erase(caster_id)
+	if fx != null and is_instance_valid(fx):
+		if animate:
+			fx.cancel()
+		else:
+			fx.queue_free()
+
+
 func _clear_world_entities() -> void:
+	for caster_id in _cast_vfx.keys():
+		_clear_cast_vfx(caster_id, false)
 	for ent in _entities.values():
 		if is_instance_valid(ent):
 			ent.queue_free()

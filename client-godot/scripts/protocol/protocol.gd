@@ -212,6 +212,8 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"visual_rig_id": str(kind_dict.get("visual_rig_id", "")),
 		"level": int(kind_dict.get("level", 1)),
 		"boss_id": str(kind_dict.get("boss_id", "") if kind_dict.get("boss_id") != null else ""),
+		"monster_id": str(kind_dict.get("monster_id", "")),
+		"rank": str(kind_dict.get("rank", "")),
 		"pos": vec2_from_dict(raw.get("pos", {})),
 		"facing_radians": float(raw.get("facing_radians", 0.0)),
 		"hp": float(raw.get("hp", 100.0)),
@@ -221,7 +223,32 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"attack_range": float(raw.get("attack_range", 2.4)),
 		"move_speed": float(raw.get("move_speed", 6.5)),
 		"active_statuses": [],
+		"abilities": normalize_hotbar(raw.get("abilities", [])),
 	}
+
+
+## Server-provided hotbar (`AbilitySlotInfo`), so the HUD never needs local ability data.
+static func normalize_hotbar(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		out.append({
+			"slot": str(d.get("slot", "")).to_lower(),
+			"ability_id": str(d.get("ability_id", "")),
+			"display_name": str(d.get("display_name", "")),
+			"target_type": str(d.get("target_type", "")),
+			"range": float(d.get("range", 0.0)),
+			"radius": float(d.get("radius", 0.0)),
+			"cast_time_secs": float(d.get("cast_time_secs", 0.0)),
+			"cooldown_secs": float(d.get("cooldown_secs", 0.0)),
+			"resource_cost": float(d.get("resource_cost", 0.0)),
+			"vfx_id": str(d.get("vfx_id", "")),
+		})
+	return out
 
 
 static func _parse_snapshot_dict(dict: Dictionary) -> ParsedServerMessage:
@@ -263,7 +290,20 @@ static func normalize_entity_snapshot(raw: Dictionary) -> Dictionary:
 		"resource": float(raw.get("resource", 0.0)),
 		"max_resource": maxf(1.0, float(raw.get("max_resource", 100.0))),
 		"active_statuses": statuses,
+		"cooldowns": _normalize_cooldowns(raw.get("cooldowns", [])),
+		"casting": raw.get("casting", {}) if typeof(raw.get("casting")) == TYPE_DICTIONARY else {},
 	}
+
+
+## `[{slot, remaining_secs}]` -> `{"q": 3.2, ...}` (absent slot = ready).
+static func _normalize_cooldowns(raw: Variant) -> Dictionary:
+	var out := {}
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) == TYPE_DICTIONARY:
+			out[str(entry.get("slot", "")).to_lower()] = float(entry.get("remaining_secs", 0.0))
+	return out
 
 
 static func vec2_from_dict(d: Variant) -> Vector3:

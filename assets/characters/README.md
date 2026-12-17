@@ -38,6 +38,7 @@ blender -b --factory-startup --python assets/characters/_kit/build.py -- <name> 
 | `RIG` | no | per-bone overrides `{bone: (head, tail, parent, connect, align_roll)}` (proportions, sockets, asymmetric cape chain) |
 | `SKIN` | no | torso / cape weight-band heights if proportions change a lot |
 | `STUDIO` | no | lights, views, world strength, resolution |
+| `SCALE` | no | uniform size multiplier (meshes, rig, skin bands, props, animation offsets, cameras): variants / elites |
 | `RENDER_PREFIX`, `LOG_TAG`, `RIG_NAME` | no | naming |
 
 Roles: `torso`, `cape` (blended weights), and rigid `head`, `neck`, `chest`, `spine`, `pelvis`,
@@ -46,6 +47,9 @@ Roles: `torso`, `cape` (blended weights), and rigid `head`, `neck`, `chest`, `sp
 Kit building blocks: `add_loft`, `ellipse_ring`, `add_strap_segment`, `add_polyline_trim`,
 `cloth_panel` (capes/tabards/loincloths with torn hems), `basic_torso`, `basic_limbs`,
 `basic_head`, `make_material`, `make_gradient_cloth_material`, `mirror_sides`.
+Creatures / organic: `add_rock` (faceted boulder, or smooth pebble with `box=0, subdiv=2`), `rock_face_distance`
+(where to put decals on a rock), `add_leaf` (leaves / petals, `face_normal` lays them flat), `scatter_moss`,
+`scatter_leaves`, `add_glow_line` (runes, glowing cracks, seams that never twist), `faces_of`.
 Animation: `P.keyframes(name, [(frame, {bone: (rx, ry, rz)}, {bone: (x, y, z)}), ...])`
 or the imperative `P.set_rot / P.set_loc / P.key_all / P.push_action`.
 
@@ -55,8 +59,15 @@ shin -X folds the knee, cape -X flares back). Pelvis location is bone-local `(x,
 Check that actions really move: a character's `.blend` should have animated channels in every action. All characters share bone
 names, so Godot can reuse animations and attach items to `Socket_Hand_R/L`, `Socket_Back`, `Socket_Head`.
 
+## Variants (elites)
+
+A variant is a folder whose `character.py` loads the base one and changes only what differs:
+`grovekin_elite/character.py` reuses `grovekin`'s `build` / `animate` / `RIG`, sets `SCALE = 1.2` and picks
+another palette. Keep palettes as data (`PALETTES` dict) in the base character so variants stay ~20 lines.
+
 ## Reference
 
+Monsters: `grovekin` (+ `grovekin_elite`) is the chibi common mob of the first biome, `mossback_golem` its boss.
 All four heroes (`spartan_warlord`, `assassin`, `cleric`, `magician`) are built only through the
 kit. The Spartan and Assassin were ported from their original standalone scripts (since removed)
 with identical geometry; use any of them as a reference `character.py`.

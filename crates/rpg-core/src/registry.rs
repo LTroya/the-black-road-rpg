@@ -9,9 +9,10 @@ use crate::abilities::{AbilityDef, StatusEffectDef};
 use crate::classes::ClassDef;
 use crate::crafting::RecipeDef;
 use crate::ids::{
-    AbilityId, ClassId, ItemTemplateId, RecipeId, SetId, StatusId, ZoneId,
+    AbilityId, ClassId, ItemTemplateId, MonsterId, RecipeId, SetId, StatusId, ZoneId,
 };
 use crate::items::{ItemTemplate, SetDef};
+use crate::monsters::{MonsterDef, MonsterRank};
 use crate::world::ZoneDef;
 
 #[derive(Debug, Error)]
@@ -30,6 +31,8 @@ pub enum RegistryError {
     },
     #[error("duplicate id '{id}' in {kind}")]
     DuplicateId { kind: &'static str, id: String },
+    #[error("invalid data: {0}")]
+    InvalidData(String),
     #[error("broken reference: {context} references unknown {target_kind} '{target_id}'")]
     BrokenReference {
         context: String,
@@ -67,6 +70,11 @@ struct RecipesFile {
 }
 
 #[derive(Debug, Deserialize)]
+struct MonstersFile {
+    monsters: Vec<MonsterDef>,
+}
+
+#[derive(Debug, Deserialize)]
 struct ZonesFile {
     zones: Vec<ZoneDef>,
 }
@@ -82,6 +90,7 @@ pub struct GameRegistry {
     pub sets: HashMap<SetId, SetDef>,
     pub recipes: HashMap<RecipeId, RecipeDef>,
     pub zones: HashMap<ZoneId, ZoneDef>,
+    pub monsters: HashMap<MonsterId, MonsterDef>,
 }
 
 impl GameRegistry {
@@ -92,6 +101,7 @@ impl GameRegistry {
         let sets_file: SetsFile = read_toml(&dir.join("sets.toml"))?;
         let recipes_file: RecipesFile = read_toml(&dir.join("recipes.toml"))?;
         let zones_file: ZonesFile = read_toml(&dir.join("zones.toml"))?;
+        let monsters_file: MonstersFile = read_toml(&dir.join("monsters.toml"))?;
 
         let mut registry = Self::default();
 
@@ -115,6 +125,9 @@ impl GameRegistry {
         }
         for z in zones_file.zones {
             insert_unique(&mut registry.zones, z.id.clone(), z, "zone")?;
+        }
+        for m in monsters_file.monsters {
+            insert_unique(&mut registry.monsters, m.id.clone(), m, "monster")?;
         }
 
         registry.validate()?;
@@ -209,6 +222,21 @@ impl GameRegistry {
                         target_id: stone.to_string(),
                     });
                 }
+                if let Some(monster_id) = &boss.monster_id
+                    && !self.monsters.contains_key(monster_id)
+                {
+                    return Err(RegistryError::BrokenReference {
+                        context: format!("boss '{}'", boss.id),
+                        target_kind: "monster",
+                        target_id: monster_id.to_string(),
+                    });
+                }
+                if boss.spawn_pos.is_some() && boss.monster_id.is_none() {
+                    return Err(RegistryError::InvalidData(format!(
+                        "boss '{}' has a spawn_pos but no monster_id to spawn",
+                        boss.id
+                    )));
+                }
                 for drop in &boss.personal_loot_table {
                     if !self.items.contains_key(&drop.item_template_id) {
                         return Err(RegistryError::BrokenReference {
@@ -217,6 +245,51 @@ impl GameRegistry {
                             target_id: drop.item_template_id.to_string(),
                         });
                     }
+                }
+            }
+        }
+
+        for zone in self.zones.values() {
+            if zone.is_safe_town && !zone.spawns.is_empty() {
+                return Err(RegistryError::InvalidData(format!(
+                    "safe town '{}' cannot spawn monsters",
+                    zone.id
+                )));
+            }
+            for spawn in &zone.spawns {
+                match self.monsters.get(&spawn.monster_id) {
+                    None => {
+                        return Err(RegistryError::BrokenReference {
+                            context: format!("zone '{}' spawn", zone.id),
+                            target_kind: "monster",
+                            target_id: spawn.monster_id.to_string(),
+                        });
+                    }
+                    Some(m) if m.rank == MonsterRank::Boss => {
+                        return Err(RegistryError::InvalidData(format!(
+                            "zone '{}' spawns boss monster '{}' as ambient; use [[zones.bosses]]",
+                            zone.id, m.id
+                        )));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+
+        for m in self.monsters.values() {
+            let positive = [m.max_hp, m.damage, m.attack_range, m.attack_interval_secs, m.move_speed];
+            if m.visual_rig_id.trim().is_empty() || positive.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+                return Err(RegistryError::InvalidData(format!(
+                    "monster '{}' needs a visual_rig_id and positive hp/damage/range/interval/speed",
+                    m.id
+                )));
+            }
+            for skill in &m.skills {
+                if skill.windup_secs < 0.0 || skill.radius <= 0.0 || skill.cooldown_secs <= 0.0 {
+                    return Err(RegistryError::InvalidData(format!(
+                        "monster '{}' skill '{}' needs windup >= 0, radius > 0, cooldown > 0",
+                        m.id, skill.id
+                    )));
                 }
             }
         }

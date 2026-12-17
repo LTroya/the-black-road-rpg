@@ -97,7 +97,16 @@ async fn json_client_can_walk_attack_dummy_and_ping() {
             ..
         } => {
             assert_eq!(tick_rate_hz, 60);
-            assert_eq!(zone_id.as_str(), "sanctuary_town");
+            assert_eq!(zone_id.as_str(), "ashen_road");
+            let monster_rigs: Vec<&str> = entities
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    EntityKind::Enemy { visual_rig_id, .. } => Some(visual_rig_id.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(monster_rigs.contains(&"rig_grovekin"), "zone monsters arrive in Welcome");
+            assert!(monster_rigs.contains(&"rig_mossback_golem"), "the biome boss arrives in Welcome");
             let dummy = entities
                 .iter()
                 .find(|e| matches!(e.kind, EntityKind::TrainingDummy))
@@ -243,8 +252,12 @@ async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
             entities,
             ..
         } => {
-            // Dummy + Client A + Client B = 3 entities
-            assert_eq!(entities.len(), 3);
+            // Dummy + Client A + Client B (+ the zone's monsters)
+            let non_monsters = entities
+                .iter()
+                .filter(|e| !matches!(e.kind, EntityKind::Enemy { .. }))
+                .count();
+            assert_eq!(non_monsters, 3);
             your_entity_id
         }
         other => panic!("expected MessagePack Welcome, got {other:?}"),
@@ -477,4 +490,73 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
         }
         other => panic!("expected Welcome in signed lobby room, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn magician_casts_frost_nova_over_json_and_sees_cast_resolve_and_chill() {
+    let addr = spawn_test_server().await;
+    let (mut ws, _) = connect_async(format!("ws://{addr}/ws")).await.expect("ws connect");
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Merlin".into(),
+            class_id: ClassId::from("magician"),
+            level: Some(1),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+
+    let (hero_id, dummy_id) = match recv_json(&mut ws).await {
+        ServerMessage::Welcome { your_entity_id, entities, .. } => {
+            let me = entities.iter().find(|e| e.id == your_entity_id).unwrap();
+            assert_eq!(me.abilities[0].ability_id.as_str(), "magician_frost_nova");
+            assert_eq!(me.abilities[0].vfx_id, "vfx_frost_nova");
+            let dummy = entities
+                .iter()
+                .find(|e| matches!(e.kind, EntityKind::TrainingDummy))
+                .unwrap();
+            (your_entity_id, dummy.id)
+        }
+        other => panic!("expected Welcome, got {other:?}"),
+    };
+
+    send_json(
+        &mut ws,
+        &ClientMessage::Intent {
+            intent: ClientIntent::CastAbility {
+                slot: rpg_core::abilities::HotkeySlot::Q,
+                target: rpg_core::protocol::CastTarget::Entity { entity_id: dummy_id },
+            },
+        },
+    )
+    .await;
+
+    let (mut started, mut resolved, mut chilled, mut on_cooldown) = (false, false, false, false);
+    for _ in 0..60 {
+        if let ServerMessage::Snapshot(snap) = recv_json(&mut ws).await {
+            for ev in &snap.events {
+                match ev {
+                    CombatEvent::AbilityCastStarted { caster, .. } if *caster == hero_id => started = true,
+                    CombatEvent::AbilityResolved { caster, targets, .. } if *caster == hero_id => {
+                        resolved = targets.contains(&dummy_id);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(d) = snap.entities.iter().find(|e| e.id == dummy_id) {
+                chilled |= d.active_statuses.iter().any(|s| s.status_id.as_str() == "chilled");
+            }
+            if let Some(me) = snap.entities.iter().find(|e| e.id == hero_id) {
+                on_cooldown |= !me.cooldowns.is_empty();
+            }
+            if started && resolved && chilled && on_cooldown {
+                break;
+            }
+        }
+    }
+    assert!(started && resolved, "cast should start and resolve on the dummy");
+    assert!(chilled, "dummy snapshot should carry the Chilled status");
+    assert!(on_cooldown, "hero snapshot should report the Q cooldown");
 }

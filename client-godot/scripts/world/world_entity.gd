@@ -13,6 +13,8 @@ extends Node3D
 const INTERPOLATION_DELAY_SECS := 0.075
 const TELEPORT_SNAP_DISTANCE := 8.0
 const MAX_SNAPSHOT_BUFFER := 16
+const DEFAULT_MODEL_HEIGHT := 2.1
+const DEFAULT_FOOTPRINT := 0.8
 
 enum VisualRole {
 	LOCAL_PLAYER,
@@ -25,12 +27,18 @@ var entity_id: int = 0
 var display_name: String = ""
 var visual_role: VisualRole = VisualRole.HOSTILE
 var visual_rig_id: String = ""
+## Monster rank from the server descriptor ("normal" / "elite" / "boss"; empty for players).
+var rank: String = ""
 
 var hp: float = 100.0
 var max_hp: float = 100.0
 var resource: float = 0.0
 var max_resource: float = 100.0
 var active_statuses: Array = []
+## Server hotbar (`Protocol.normalize_hotbar`), slot -> remaining cooldown, and current cast.
+var abilities: Array = []
+var cooldowns: Dictionary = {}
+var casting: Dictionary = {}
 
 var _snapshots: Array[Dictionary] = []
 var _clock_secs: float = 0.0
@@ -43,6 +51,9 @@ var _visual_built: bool = false
 var _rig: CharacterRig = null
 var _last_pos: Vector3 = Vector3.ZERO
 var _move_speed: float = 0.0
+## Model height (m) and footprint radius (m); from the rig bounds, or the placeholder defaults.
+var _model_height: float = DEFAULT_MODEL_HEIGHT
+var _footprint: float = DEFAULT_FOOTPRINT
 
 var _model_root: Node3D = null
 var _body_meshes: Array[MeshInstance3D] = []
@@ -55,6 +66,9 @@ var _res_fill_mesh: MeshInstance3D = null
 var _name_label: Label3D = null
 var _status_label: Label3D = null
 var _hit_flash_mat: StandardMaterial3D = null
+var _status_overlay: StandardMaterial3D = null
+var _shield_bubble: MeshInstance3D = null
+var _status_markers: Dictionary = {}
 
 
 func _ready() -> void:
@@ -66,11 +80,12 @@ func _ready() -> void:
 	_ensure_nodes()
 
 
-func configure(id: int, role: VisualRole, label: String, rig_id: String = "") -> void:
+func configure(id: int, role: VisualRole, label: String, rig_id: String = "", entity_rank: String = "") -> void:
 	entity_id = id
 	var role_changed := (visual_role != role) or (visual_rig_id != rig_id)
 	visual_role = role
 	visual_rig_id = rig_id
+	rank = entity_rank
 	display_name = label if not label.is_empty() else _default_label(id, role)
 	_ensure_nodes()
 	if role_changed or not _visual_built:
@@ -91,6 +106,11 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 	resource = float(snap.get("resource", resource))
 	max_resource = maxf(1.0, float(snap.get("max_resource", max_resource)))
 	active_statuses = snap.get("active_statuses", [])
+	var hotbar: Array = snap.get("abilities", [])
+	if not hotbar.is_empty():
+		abilities = hotbar
+	cooldowns = snap.get("cooldowns", {})
+	casting = snap.get("casting", {})
 
 	var maybe_name := str(snap.get("display_name", ""))
 	if not maybe_name.is_empty():
@@ -122,6 +142,21 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 			_snapshots.pop_front()
 
 	_update_overhead_ui()
+	_update_status_visuals()
+
+
+func ability_for_slot(slot: String) -> Dictionary:
+	for a in abilities:
+		if str(a.get("slot", "")) == slot:
+			return a
+	return {}
+
+
+func ability_by_id(ability_id: String) -> Dictionary:
+	for a in abilities:
+		if str(a.get("ability_id", "")) == ability_id:
+			return a
+	return {}
 
 
 func set_selected(selected: bool) -> void:
@@ -156,6 +191,17 @@ func trigger_cast_feedback(ability_id: String) -> void:
 		_lunge_timer = 0.16
 
 
+## Boss telegraph: play the matching signature clip timed so its impact lands on detonation.
+func trigger_telegraph_windup(skill_id: String, impact_in_secs: float) -> void:
+	if _rig != null:
+		_rig.play_cast_timed(skill_id, impact_in_secs)
+
+
+func trigger_cast_interrupted() -> void:
+	if _rig != null:
+		_rig.cancel_oneshot()
+
+
 func has_rig() -> bool:
 	return _rig != null
 
@@ -184,7 +230,21 @@ func sample_interpolated_pose(render_time: float) -> Dictionary:
 
 
 func get_head_world_position() -> Vector3:
-	return global_position + Vector3(0.0, 2.35, 0.0)
+	return global_position + Vector3(0.0, _model_height + 0.15, 0.0)
+
+
+func get_model_height() -> float:
+	return _model_height
+
+
+## Nameplate tint by monster rank; players and plain monsters keep the default white.
+static func rank_color(entity_rank: String) -> Color:
+	match entity_rank:
+		"elite":
+			return Color(1.0, 0.72, 0.28)
+		"boss":
+			return Color(1.0, 0.36, 0.42)
+	return Color(1, 1, 1)
 
 
 func _process(delta: float) -> void:
@@ -215,7 +275,7 @@ func _animate_feedback(delta: float) -> void:
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
 		for mi in _body_meshes:
-			mi.material_overlay = _hit_flash_mat if _hit_flash_timer > 0.0 else null
+			mi.material_overlay = _hit_flash_mat if _hit_flash_timer > 0.0 else _status_overlay
 
 	var offset := Vector3.ZERO
 	var tilt := Vector3.ZERO
@@ -353,13 +413,18 @@ func _rebuild_low_poly_mesh() -> void:
 		child.queue_free()
 	_body_meshes.clear()
 	_rig = null
+	_model_height = DEFAULT_MODEL_HEIGHT
+	_footprint = DEFAULT_FOOTPRINT
 
 	if visual_role != VisualRole.DUMMY:
 		_rig = CharacterRig.create(visual_rig_id)
 		if _rig != null:
 			_model_root.add_child(_rig)
 			_body_meshes.append_array(_rig.meshes)
+			_model_height = clampf(_rig.height(), 0.8, 8.0)
+			_footprint = clampf(_rig.footprint_radius(), 0.4, 4.0)
 			_visual_built = true
+			_fit_to_model()
 			return
 
 	match visual_role:
@@ -407,6 +472,26 @@ func _rebuild_low_poly_mesh() -> void:
 			_add_part(BoxMesh.new(), Vector3(0.32, 0.12, 0.12), Vector3(0.0, 1.76, 0.24), ember)
 
 	_visual_built = true
+	_fit_to_model()
+
+
+## Places the overhead UI just above the model and sizes the selection ring and click capsule
+## to its footprint, so a 3 m boss is as easy to read and click as a 1.5 m grovekin.
+func _fit_to_model() -> void:
+	if _overhead_root != null:
+		_overhead_root.position = Vector3(0.0, _model_height + 0.3, 0.0)
+		var plate := 1.35 if rank == "boss" else 1.0
+		_overhead_root.scale = Vector3.ONE * plate
+	if _selection_ring != null:
+		var ring := maxf(1.0, _footprint / 0.8)
+		_selection_ring.scale = Vector3(ring, 0.2, ring)
+	var click_shape := get_node_or_null("ClickBody/ClickShape") as CollisionShape3D
+	if click_shape != null and click_shape.shape is CapsuleShape3D:
+		var capsule := (click_shape.shape as CapsuleShape3D).duplicate() as CapsuleShape3D
+		capsule.radius = clampf(_footprint * 0.75, 0.5, 2.5)
+		capsule.height = maxf(capsule.radius * 2.0, _model_height)
+		click_shape.shape = capsule
+		click_shape.position = Vector3(0.0, _model_height * 0.5, 0.0)
 
 
 func _add_part(mesh: PrimitiveMesh, dims: Vector3, pos: Vector3, color: Color) -> void:
@@ -450,6 +535,7 @@ func _update_overhead_ui() -> void:
 		_res_fill_mesh.scale.x = maxf(0.001, res_ratio)
 
 	_name_label.text = display_name
+	_name_label.modulate = rank_color(rank)
 	if active_statuses.is_empty():
 		_status_label.text = ""
 	else:
@@ -461,6 +547,99 @@ func _update_overhead_ui() -> void:
 				var rem := float(st.get("remaining_secs", 0.0))
 				parts.append("%s x%d (%.1fs)" % [sid, stacks, rem])
 		_status_label.text = " | ".join(parts)
+
+
+## Status look comes from `AbilityVfx.STATUS_STYLES`; shields show as a bubble while they hold.
+func _update_status_visuals() -> void:
+	if _model_root == null:
+		return
+	var tint := Color(0, 0, 0, 0)
+	var shield := 0.0
+	var present := {}
+	for st in active_statuses:
+		if typeof(st) != TYPE_DICTIONARY:
+			continue
+		var sid := str(st.get("status_id", ""))
+		shield += float(st.get("shield", 0.0))
+		var style: Dictionary = AbilityVfx.STATUS_STYLES.get(sid, {})
+		if style.has("tint") and tint.a == 0.0:
+			tint = style["tint"]
+		if style.has("marker") or style.has("halo"):
+			present[sid] = style
+
+	var current_tint := _status_overlay.albedo_color if _status_overlay != null else Color(0, 0, 0, 0)
+	if tint != current_tint:
+		_status_overlay = null
+		if tint.a > 0.0:
+			_status_overlay = StandardMaterial3D.new()
+			_status_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_status_overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_status_overlay.albedo_color = tint
+		if _hit_flash_timer <= 0.0:
+			for mi in _body_meshes:
+				if is_instance_valid(mi):
+					mi.material_overlay = _status_overlay
+
+	_set_shield_bubble(shield > 0.0)
+
+	for sid in _status_markers.keys():
+		if not present.has(sid):
+			(_status_markers[sid] as Node3D).queue_free()
+			_status_markers.erase(sid)
+	var i := 0
+	for sid in present.keys():
+		if not _status_markers.has(sid):
+			_status_markers[sid] = _make_status_marker(present[sid])
+			add_child(_status_markers[sid])
+		var marker: Node3D = _status_markers[sid]
+		if not present[sid].has("halo"):
+			marker.position = Vector3(-0.3 + 0.3 * i, _model_height, 0.0)
+			i += 1
+
+
+func _set_shield_bubble(visible_now: bool) -> void:
+	if visible_now and _shield_bubble == null:
+		_shield_bubble = MeshInstance3D.new()
+		var sphere := SphereMesh.new()
+		sphere.radius = 1.05
+		sphere.height = 2.3
+		_shield_bubble.mesh = sphere
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = Color(1.0, 0.82, 0.35, 0.22)
+		_shield_bubble.material_override = mat
+		_shield_bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_shield_bubble.position = Vector3(0, 1.05, 0)
+		add_child(_shield_bubble)
+	elif not visible_now and _shield_bubble != null:
+		_shield_bubble.queue_free()
+		_shield_bubble = null
+
+
+static func _make_status_marker(style: Dictionary) -> Node3D:
+	var mi := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.no_depth_test = true
+	if style.has("halo"):
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.26
+		torus.outer_radius = 0.33
+		mi.mesh = torus
+		mat.albedo_color = style["halo"]
+		mi.position = Vector3(0, 2.02, 0)
+	else:
+		var prism := PrismMesh.new()
+		prism.size = Vector3(0.2, 0.24, 0.06)
+		mi.mesh = prism
+		mi.rotation = Vector3(0, 0, PI)
+		mat.albedo_color = style["marker"]
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
 
 
 func _update_ring_visual() -> void:

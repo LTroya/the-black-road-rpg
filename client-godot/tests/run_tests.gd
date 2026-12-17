@@ -20,6 +20,9 @@ func _process(_delta: float) -> bool:
 	_test_protocol_server_messages()
 	_test_entity_snapshot_interpolation()
 	_test_character_rigs()
+	_test_monsters_and_ashen_road()
+	_test_ability_protocol_and_hotbar()
+	_test_ability_vfx_and_status_visuals()
 	_test_mock_server_30hz_loop()
 	_test_main_scene_instantiation()
 
@@ -241,6 +244,138 @@ func _test_character_rigs() -> void:
 	ent.free()
 
 
+func _test_monsters_and_ashen_road() -> void:
+	var desc := Protocol.normalize_entity_descriptor({
+		"id": 40, "display_name": "Mossback Golem",
+		"kind": {"kind": "enemy", "monster_id": "mossback_golem", "visual_rig_id": "rig_mossback_golem",
+			"rank": "boss", "boss_id": "boss_mossback_golem", "level": 6},
+		"pos": {"x": 0.0, "z": 30.0}, "hp": 1800.0, "max_hp": 1800.0,
+	})
+	_assert(desc["kind"] == "enemy" and desc["rank"] == "boss" and desc["monster_id"] == "mossback_golem", "Enemy descriptor keeps kind, rank and monster_id")
+	_assert(desc["boss_id"] == "boss_mossback_golem" and int(desc["level"]) == 6, "Enemy descriptor keeps boss_id and level")
+
+	var heights := {}
+	for rig_id in ["rig_grovekin", "rig_grovekin_elite", "rig_mossback_golem", "rig_spartan_warlord"]:
+		var rig := CharacterRig.create(rig_id)
+		_assert(rig != null, "CharacterRig loads %s.glb" % rig_id)
+		if rig == null:
+			continue
+		var has_base := true
+		for clip in CharacterRig.BASE_CLIPS:
+			has_base = has_base and rig.clips().has(clip)
+		_assert(has_base, "%s ships Idle/Run/Attack_Slash/Hit/Death" % rig_id)
+		heights[rig_id] = rig.height()
+		rig.free()
+	_assert(float(heights.get("rig_grovekin", 0.0)) > 1.2 and float(heights.get("rig_grovekin", 0.0)) < float(heights.get("rig_grovekin_elite", 0.0)), "Elite grovekin is taller than the normal one")
+	_assert(float(heights.get("rig_mossback_golem", 0.0)) > float(heights.get("rig_spartan_warlord", 9.0)) + 0.5, "Mossback Golem towers over a hero")
+
+	var golem := CharacterRig.create("rig_mossback_golem")
+	root.add_child(golem)
+	golem.play_cast_timed("mossback_ground_slam", 1.6)
+	_assert(golem.current_clip() == "Ground_Slam", "Boss telegraph skill maps to the Ground_Slam clip")
+	_assert(golem._player.speed_scale < 1.0, "Ground_Slam is slowed so its impact lands on the telegraph detonation")
+	golem.cancel_oneshot()
+	_assert(is_equal_approx(golem._player.speed_scale, 1.0), "Cancelling a timed one-shot restores normal playback speed")
+	golem.free()
+
+	var boss := (load("res://scenes/entities/world_entity.tscn") as PackedScene).instantiate() as WorldEntity
+	root.add_child(boss)
+	boss.configure(40, WorldEntity.VisualRole.HOSTILE, "Mossback Golem", "rig_mossback_golem", "boss")
+	_assert(boss.has_rig() and boss.get_model_height() > 2.5, "Boss entity sizes itself from the golem rig")
+	_assert(boss.get_head_world_position().y > boss.get_model_height(), "Floating combat text spawns above the boss head")
+	var overhead := boss.get_node("OverheadUI") as Node3D
+	_assert(overhead.position.y > boss.get_model_height(), "Boss nameplate and HP bar sit above the model")
+	var shape := (boss.get_node("ClickBody/ClickShape") as CollisionShape3D).shape as CapsuleShape3D
+	_assert(shape.height >= boss.get_model_height() - 0.01, "Boss click capsule covers the whole model")
+	boss.free()
+	_assert(WorldEntity.rank_color("elite") != WorldEntity.rank_color("") and WorldEntity.rank_color("boss") != WorldEntity.rank_color("elite"), "Elite and boss nameplates are tinted differently")
+	_assert(AbilityVfx.STYLES.has("vfx_ground_slam"), "Golem slam has its own VFX style")
+
+	var zone_scene := load("res://scenes/zones/ashen_road.tscn") as PackedScene
+	_assert(zone_scene != null, "ashen_road zone scene exists")
+	if zone_scene != null:
+		var zone := zone_scene.instantiate() as Node3D
+		root.add_child(zone)
+		var ground := zone.get_node("GroundBody/GroundMesh") as MeshInstance3D
+		var size := (ground.mesh as PlaneMesh).size
+		_assert(size.x >= 84.0 and size.y >= 84.0, "Ashen Road ground covers the server's ±40 m arena")
+		_assert(zone.get_node("GroundBody").is_in_group("walkable_ground"), "Ashen Road ground is clickable for movement")
+		_assert(zone.get_node_or_null("GeneratedProps") != null, "Ashen Road builds its props")
+		zone.free()
+
+
+func _test_ability_protocol_and_hotbar() -> void:
+	var desc := Protocol.normalize_entity_descriptor({
+		"id": 3, "display_name": "Merlin",
+		"kind": {"kind": "player", "class_id": "magician", "visual_rig_id": "rig_magician", "level": 1},
+		"pos": {"x": 0, "z": 0},
+		"abilities": [
+			{"slot": "q", "ability_id": "magician_frost_nova", "display_name": "Frost Nova", "target_type": "ground_aoe", "range": 11.0, "radius": 4.5, "cast_time_secs": 0.0, "cooldown_secs": 8.0, "resource_cost": 50.0, "vfx_id": "vfx_frost_nova"},
+			{"slot": "w", "ability_id": "magician_meteor_strike", "display_name": "Meteor Strike", "target_type": "ground_aoe", "range": 12.0, "radius": 5.0, "cast_time_secs": 1.1, "cooldown_secs": 14.0, "resource_cost": 90.0, "vfx_id": "vfx_meteor_strike"},
+		],
+	})
+	_assert(desc["abilities"].size() == 2 and desc["abilities"][1]["display_name"] == "Meteor Strike", "Normalizes the server hotbar on entity descriptors")
+	var snap := Protocol.normalize_entity_snapshot({
+		"id": 3, "pos": {"x": 0, "z": 0},
+		"cooldowns": [{"slot": "q", "remaining_secs": 6.5}],
+		"casting": {"ability_id": "magician_meteor_strike", "remaining_secs": 0.4, "total_secs": 1.1},
+		"active_statuses": [{"status_id": "chilled", "stacks": 1, "remaining_secs": 5.0, "shield": 0.0}],
+	})
+	_assert(is_equal_approx(float(snap["cooldowns"]["q"]), 6.5), "Normalizes per-slot cooldowns")
+	_assert(str(snap["casting"]["ability_id"]) == "magician_meteor_strike", "Keeps the in-progress cast for the cast bar")
+
+	var hud: GameHUD = (load("res://scenes/ui/hud.tscn") as PackedScene).instantiate() if ResourceLoader.exists("res://scenes/ui/hud.tscn") else GameHUD.new()
+	root.add_child(hud)
+	var ent := WorldEntity.new()
+	root.add_child(ent)
+	ent.configure(3, WorldEntity.VisualRole.LOCAL_PLAYER, "Merlin")
+	ent.push_snapshot(desc, 1.0)
+	snap["resource"] = 60.0
+	snap["max_resource"] = 400.0
+	ent.push_snapshot(snap, 1.1)
+	hud.update_player_vitals(ent)
+	var q: Button = hud._ability_buttons["q"]
+	var w: Button = hud._ability_buttons["w"]
+	var e: Button = hud._ability_buttons["e"]
+	_assert(q.disabled and q.text.contains("6.5s"), "HUD shows the Q cooldown countdown")
+	_assert(w.text.contains("Meteor Strike") and w.modulate.g < 1.0, "HUD labels W and flags it as unaffordable (60 < 90)")
+	_assert(e.disabled, "HUD disables slots the class has no ability for")
+	_assert(hud._cast_bar.visible, "Cast bar shows while casting")
+	ent.free()
+	hud.free()
+
+
+func _test_ability_vfx_and_status_visuals() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var ids: Array = AbilityVfx.STYLES.keys()
+	ids.append("vfx_unknown_future_ability")
+	var built := 0
+	for vfx_id in ids:
+		var fx := AbilityVfx.spawn_resolved(holder, str(vfx_id), Vector3.ZERO, Vector3(4, 0, 0), 3.0, [Vector3(4, 0, 0)])
+		if fx.get_child_count() > 0:
+			built += 1
+	_assert(built == ids.size(), "Every vfx style (and the fallback) builds an effect")
+	var wind_up := AbilityVfx.spawn_cast(holder, "vfx_meteor_strike", Vector3(4, 0, 0), 5.0, 1.1)
+	_assert(wind_up.get_child_count() > 0, "Cast-time wind-up (falling meteor) builds")
+	holder.free()
+
+	var ent := WorldEntity.new()
+	root.add_child(ent)
+	ent.configure(9, WorldEntity.VisualRole.DUMMY, "Dummy")
+	ent.push_snapshot({"id": 9, "pos": Vector3.ZERO, "hp": 100.0, "max_hp": 100.0, "active_statuses": [
+		{"status_id": "chilled", "stacks": 1, "remaining_secs": 5.0, "shield": 0.0},
+		{"status_id": "exposed", "stacks": 1, "remaining_secs": 5.0, "shield": 0.0},
+		{"status_id": "aegis_barrier", "stacks": 1, "remaining_secs": 5.0, "shield": 300.0},
+	]}, 1.0)
+	_assert(ent._status_overlay != null, "Chilled tints the entity")
+	_assert(ent._shield_bubble != null, "A shield status shows a bubble")
+	_assert(ent._status_markers.has("exposed"), "Exposed shows a marker")
+	ent.push_snapshot({"id": 9, "pos": Vector3.ZERO, "hp": 100.0, "max_hp": 100.0, "active_statuses": []}, 1.1)
+	_assert(ent._status_overlay == null and ent._shield_bubble == null and ent._status_markers.is_empty(), "Status visuals clear when statuses expire")
+	ent.free()
+
+
 func _test_mock_server_30hz_loop() -> void:
 	var mock := MockServerTransport.new()
 	var snapshots: Array = []
@@ -356,6 +491,12 @@ func _test_live_game_server_roundtrip(url: String, fmt: GameTransport.WireFormat
 	_assert(bool(state["pong_ok"]), "Live %s WS Ping/Pong succeeded" % label)
 	_assert(int(state["snapshots"]) >= 3, "Live %s WS streamed 30Hz ServerSnapshots (%d received)" % [label, int(state["snapshots"])])
 	_assert(int(state["damage_events"]) >= 1, "Live %s WS resolved authoritative AttackEntity -> DamageDealt" % label)
+	if str(state["welcome"].get("zone_id", "")) == "ashen_road":
+		var ranks := {}
+		for ent in state["welcome"].get("entities", []):
+			if str(ent.get("kind", "")) == "enemy" and CharacterRig.has_rig(str(ent.get("visual_rig_id", ""))):
+				ranks[str(ent.get("rank", ""))] = true
+		_assert(ranks.has("normal") and ranks.has("elite") and ranks.has("boss"), "Live %s WS Ashen Road sends normal, elite and boss monsters with client rigs" % label)
 
 	ws.disconnect_transport()
 	ws.free()

@@ -1,3 +1,5 @@
+mod abilities;
+mod ai;
 pub mod entity;
 pub mod prng;
 
@@ -6,9 +8,8 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use rpg_core::abilities::DamageSchool;
-use rpg_core::combat::{
-    auto_attack_interval_secs, auto_attack_raw_damage, resolve_damage, CombatRolls, DamageRequest,
-};
+use rpg_core::casting::{tick_statuses, CastError};
+use rpg_core::combat::{auto_attack_interval_secs, auto_attack_raw_damage, DamageRequest};
 use rpg_core::ids::{ClassId, EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{
     ClientIntent, CombatEvent, EntityDescriptor, ServerSnapshot, Vec2,
@@ -17,6 +18,7 @@ use rpg_core::registry::GameRegistry;
 use rpg_core::world::LobbyConfig;
 use thiserror::Error;
 
+use self::ai::SpawnSlot;
 use self::entity::{EntityArchetype, SimEntity, DUMMY_IDLE_RESET_SECS};
 use self::prng::RoomRng;
 
@@ -44,6 +46,8 @@ pub enum SimError {
     InvalidAttackTarget(EntityId),
     #[error("intent '{0}' is not implemented in Milestone 1")]
     IntentNotImplemented(&'static str),
+    #[error(transparent)]
+    Cast(#[from] CastError),
 }
 
 /// Pure, synchronous, deterministic 30 Hz world simulation for a single locked 1–8 player room.
@@ -60,6 +64,10 @@ pub struct RoomSim {
     entities: BTreeMap<EntityId, SimEntity>,
     pending_events: Vec<CombatEvent>,
     rng: RoomRng,
+    spawn_slots: Vec<SpawnSlot>,
+    /// Entities created / removed during ticks, for `EntitySpawned` / `EntityDespawned`.
+    pending_spawned: Vec<EntityDescriptor>,
+    pending_despawned: Vec<EntityId>,
 }
 
 impl RoomSim {
@@ -85,10 +93,16 @@ impl RoomSim {
             entities: BTreeMap::new(),
             pending_events: Vec::new(),
             rng: RoomRng::from_seed(rng_seed),
+            spawn_slots: Vec::new(),
+            pending_spawned: Vec::new(),
+            pending_despawned: Vec::new(),
         };
 
         // Spawn a training dummy for Milestone 1 ("Walking & Hitting a Dummy").
         sim.spawn_training_dummy("Training Dummy".into(), DUMMY_DEFAULT_POS);
+        // Zone monsters + bosses (initial ones reach clients through `Welcome`).
+        sim.populate_zone_spawns();
+        sim.pending_spawned.clear();
 
         Ok(sim)
     }
@@ -154,22 +168,41 @@ impl RoomSim {
             SimEntity::new_player(id, clean_name, &class_def, level, spawn_pos, &self.registry);
         player.facing_radians = spawn_pos.facing_angle_to(DUMMY_DEFAULT_POS);
 
-        let desc = player.to_descriptor();
         self.entities.insert(id, player);
-        Ok(desc)
+        self.rescale_idle_bosses();
+        Ok(self.entities[&id].to_descriptor())
+    }
+
+    /// Drains entities spawned / despawned by the simulation since the last call, so the room
+    /// can broadcast `EntitySpawned` / `EntityDespawned` before the next snapshot.
+    pub fn take_lifecycle(&mut self) -> (Vec<EntityDescriptor>, Vec<EntityId>) {
+        (
+            std::mem::take(&mut self.pending_spawned),
+            std::mem::take(&mut self.pending_despawned),
+        )
     }
 
     pub fn despawn_entity(&mut self, id: EntityId) -> bool {
-        let removed = self.entities.remove(&id).is_some();
-        if removed {
-            // Clear any targeting references to the removed entity.
-            for entity in self.entities.values_mut() {
-                if entity.attack_target == Some(id) {
-                    entity.attack_target = None;
+        let removed = self.entities.remove(&id);
+        let Some(removed) = removed else {
+            return false;
+        };
+        // Clear any targeting / threat references to the removed entity.
+        for entity in self.entities.values_mut() {
+            if entity.attack_target == Some(id) {
+                entity.attack_target = None;
+            }
+            if let Some(state) = entity.enemy_mut() {
+                state.threat.retain(|(who, _)| *who != id);
+                if state.taunt.is_some_and(|(who, _)| who == id) {
+                    state.taunt = None;
                 }
             }
         }
-        removed
+        if removed.is_player() {
+            self.rescale_idle_bosses();
+        }
+        true
     }
 
     /// Processes a single uniform `ClientIntent` for an entity.
@@ -190,6 +223,7 @@ impl RoomSim {
                     .ok_or(SimError::UnknownEntity(actor_id))?;
                 actor.move_target = Some(dest);
                 actor.attack_target = None;
+                self.interrupt_cast(actor_id);
                 Ok(())
             }
             ClientIntent::AttackEntity { target } => {
@@ -209,6 +243,8 @@ impl RoomSim {
                     .ok_or(SimError::UnknownEntity(actor_id))?;
                 actor.attack_target = Some(target);
                 actor.move_target = None;
+                // Picking a new auto-attack target abandons a cast still walking into range.
+                actor.queued_cast = None;
                 Ok(())
             }
             ClientIntent::Stop => {
@@ -218,9 +254,10 @@ impl RoomSim {
                     .ok_or(SimError::UnknownEntity(actor_id))?;
                 actor.move_target = None;
                 actor.attack_target = None;
+                self.interrupt_cast(actor_id);
                 Ok(())
             }
-            ClientIntent::CastAbility { .. } => Err(SimError::IntentNotImplemented("cast_ability")),
+            ClientIntent::CastAbility { slot, target } => self.request_cast(actor_id, slot, target),
             ClientIntent::UseConsumable { .. } => {
                 Err(SimError::IntentNotImplemented("use_consumable"))
             }
@@ -246,10 +283,26 @@ impl RoomSim {
 
         let entity_ids: Vec<EntityId> = self.entities.keys().copied().collect();
 
+        // Advance cooldowns and status durations for every entity.
+        let registry = Arc::clone(&self.registry);
+        for entity in self.entities.values_mut() {
+            entity.attack_cooldown_secs = (entity.attack_cooldown_secs - dt).max(0.0);
+            entity.ability_cooldowns.retain(|_, remaining| {
+                *remaining -= dt;
+                *remaining > 0.0
+            });
+            if tick_statuses(&mut entity.statuses, &registry, dt) {
+                entity.refresh_stats(&registry);
+            }
+        }
+
+        // Monster brains pick targets / skills before everyone moves and swings.
+        self.run_monster_ai(dt);
+
         for actor_id in entity_ids {
-            // Advance cooldowns for every entity.
-            if let Some(actor) = self.entities.get_mut(&actor_id) {
-                actor.attack_cooldown_secs = (actor.attack_cooldown_secs - dt).max(0.0);
+            let alive = self.entities.get(&actor_id).is_some_and(|e| e.is_alive());
+            if alive && (self.advance_cast(actor_id, dt) || self.advance_queued_cast(actor_id, dt)) {
+                continue;
             }
 
             let Some(actor_snapshot) = self.entities.get(&actor_id).map(|e| {
@@ -277,10 +330,10 @@ impl RoomSim {
                 let target_info = self
                     .entities
                     .get(&target_id)
-                    .filter(|t| t.is_alive() && t.is_attackable_by_player())
-                    .map(|t| (t.pos, t.stats));
+                    .filter(|t| t.is_alive() && self.entities[&actor_id].can_attack(t))
+                    .map(|t| t.pos);
 
-                let Some((target_pos, defender_stats)) = target_info else {
+                let Some(target_pos) = target_info else {
                     if let Some(actor) = self.entities.get_mut(&actor_id) {
                         actor.attack_target = None;
                     }
@@ -311,32 +364,17 @@ impl RoomSim {
                     }
 
                     if cooldown <= 0.0 {
-                        let raw = auto_attack_raw_damage(&attacker_stats);
-                        let resolution = resolve_damage(
+                        self.deal_damage(
+                            actor_id,
+                            target_id,
                             DamageRequest {
-                                raw_damage: raw,
+                                raw_damage: auto_attack_raw_damage(&attacker_stats),
                                 school: DamageSchool::Physical,
                                 can_crit: true,
                                 guaranteed_crit: false,
                             },
-                            &attacker_stats,
-                            &defender_stats,
-                            CombatRolls {
-                                crit_roll: self.rng.next_unit_f32(),
-                                block_roll: self.rng.next_unit_f32(),
-                            },
+                            1.0,
                         );
-
-                        // Apply damage to target
-                        if let Some(target) = self.entities.get_mut(&target_id) {
-                            target.hp = (target.hp - resolution.final_damage).max(0.0);
-                            if let EntityArchetype::TrainingDummy {
-                                idle_since_damaged_secs,
-                            } = &mut target.archetype
-                            {
-                                *idle_since_damaged_secs = 0.0;
-                            }
-                        }
 
                         // Reset attack swing timer & apply TBR auto-attack resource return
                         if let Some(actor) = self.entities.get_mut(&actor_id) {
@@ -352,14 +390,6 @@ impl RoomSim {
                                     (actor.resource + gain).min(actor.stats.max_resource);
                             }
                         }
-
-                        self.pending_events.push(CombatEvent::DamageDealt {
-                            source: actor_id,
-                            target: target_id,
-                            amount: resolution.final_damage,
-                            is_crit: resolution.is_crit,
-                            blocked: resolution.blocked,
-                        });
                     }
                 }
                 continue;
@@ -404,14 +434,19 @@ impl RoomSim {
                 if entity.hp < entity.stats.max_hp {
                     *idle_since_damaged_secs += dt;
                     if entity.hp <= 0.0 || *idle_since_damaged_secs >= DUMMY_IDLE_RESET_SECS {
-                        entity.hp = entity.stats.max_hp;
                         *idle_since_damaged_secs = 0.0;
+                        entity.statuses.clear();
+                        entity.refresh_stats(&registry);
+                        entity.hp = entity.stats.max_hp;
                     }
                 } else {
                     *idle_since_damaged_secs = 0.0;
                 }
             }
         }
+
+        // 4. Corpses, respawns, player death/respawn and out-of-combat regeneration.
+        self.update_lifecycle(dt);
 
         ServerSnapshot {
             tick: self.tick,

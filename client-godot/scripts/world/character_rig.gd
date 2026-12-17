@@ -17,6 +17,9 @@ const BLEND_SECS := 0.12
 
 var rig_id: String = ""
 var meshes: Array[MeshInstance3D] = []
+## Rest-pose bounds of the model in rig space (feet at y = 0). Drives nameplate height,
+## selection ring and click shape so a 3 m boss and a 1.5 m grovekin both read correctly.
+var bounds: AABB = AABB(Vector3(-0.5, 0.0, -0.5), Vector3(1.0, 2.0, 1.0))
 
 var _player: AnimationPlayer = null
 var _oneshot: String = ""
@@ -51,8 +54,16 @@ static func create(id: String) -> CharacterRig:
 
 
 func _bind(model: Node) -> void:
+	var merged := AABB()
+	var has_bounds := false
 	for node in model.find_children("*", "MeshInstance3D", true, false):
-		meshes.append(node as MeshInstance3D)
+		var mi := node as MeshInstance3D
+		meshes.append(mi)
+		var box := _transform_to_rig(mi) * mi.get_aabb()
+		merged = box if not has_bounds else merged.merge(box)
+		has_bounds = true
+	if has_bounds and merged.size.y > 0.1:
+		bounds = merged
 	var players := model.find_children("*", "AnimationPlayer", true, false)
 	if players.is_empty():
 		return
@@ -63,6 +74,26 @@ func _bind(model: Node) -> void:
 	_player.animation_finished.connect(_on_animation_finished)
 	if _player.has_animation("Idle"):
 		_player.play("Idle")
+
+
+## Model height in metres (top of the rest-pose bounds).
+func height() -> float:
+	return bounds.end.y
+
+
+## Horizontal footprint radius in metres.
+func footprint_radius() -> float:
+	return maxf(bounds.size.x, bounds.size.z) * 0.5
+
+
+func _transform_to_rig(node: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var current: Node = node
+	while current != null and current != self:
+		if current is Node3D:
+			xf = (current as Node3D).transform * xf
+		current = current.get_parent()
+	return xf
 
 
 func clips() -> PackedStringArray:
@@ -103,13 +134,13 @@ func update_locomotion(speed: float) -> void:
 
 ## Plays a non-looping clip, then returns to locomotion. Without `interrupt` it will not cut
 ## an already-running one-shot (so a hit reaction never swallows an attack swing).
-func play_oneshot(clip: String, interrupt: bool = false) -> bool:
+func play_oneshot(clip: String, interrupt: bool = false, speed: float = 1.0) -> bool:
 	if _player == null or _dead or not _player.has_animation(clip):
 		return false
 	if not _oneshot.is_empty() and not interrupt:
 		return false
 	_oneshot = clip
-	_player.speed_scale = 1.0
+	_player.speed_scale = speed
 	_player.play(clip, BLEND_SECS)
 	_player.seek(0.0, true)
 	return true
@@ -126,9 +157,23 @@ func play_hit() -> bool:
 ## Picks the signature clip whose name shares the most words with `ability_id`
 ## (`magician_frost_nova` -> `Cast_FrostNova`); otherwise rotates through signature clips.
 func play_cast(ability_id: String) -> bool:
+	return play_oneshot(cast_clip_for(ability_id), true)
+
+
+## Plays the cast clip slowed or sped up so its midpoint (the kit's impact pose) lands when
+## the server detonates a telegraphed skill `impact_in_secs` from now.
+func play_cast_timed(ability_id: String, impact_in_secs: float) -> bool:
+	var clip := cast_clip_for(ability_id)
+	var speed := 1.0
+	if impact_in_secs > 0.05:
+		speed = clampf(clip_length(clip) * 0.5 / impact_in_secs, 0.4, 1.6)
+	return play_oneshot(clip, true, speed)
+
+
+func cast_clip_for(ability_id: String) -> String:
 	var sigs := signature_clips()
 	if sigs.is_empty():
-		return play_oneshot("Attack_Slash", true)
+		return "Attack_Slash"
 	var wanted := _words(ability_id)
 	var best := ""
 	var best_score := 0
@@ -143,7 +188,17 @@ func play_cast(ability_id: String) -> bool:
 	if best.is_empty():
 		best = sigs[_signature_cursor % sigs.size()]
 		_signature_cursor += 1
-	return play_oneshot(best, true)
+	return best
+
+
+## Drops the current one-shot (e.g. an interrupted cast) and returns to Idle.
+func cancel_oneshot() -> void:
+	if _player == null or _oneshot.is_empty() or _dead:
+		return
+	_oneshot = ""
+	_player.speed_scale = 1.0
+	if _player.has_animation("Idle"):
+		_player.play("Idle", BLEND_SECS)
 
 
 func set_dead(dead: bool) -> void:
@@ -173,6 +228,7 @@ func _on_animation_finished(clip: StringName) -> void:
 	if String(clip) != _oneshot:
 		return
 	_oneshot = ""
+	_player.speed_scale = 1.0
 	if not _dead and _player.has_animation("Idle"):
 		_player.play("Idle", BLEND_SECS)
 

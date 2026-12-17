@@ -35,6 +35,10 @@ var _player_hp_text: Label = null
 var _player_res_bar: ProgressBar = null
 var _player_res_text: Label = null
 
+var _ability_buttons: Dictionary = {}
+var _cast_bar: ProgressBar = null
+var _cast_label: Label = null
+
 var _log_label: RichTextLabel = null
 var _log_entries: Array[String] = []
 
@@ -132,6 +136,37 @@ func update_player_vitals(entity: WorldEntity) -> void:
 	_player_res_bar.max_value = maxf(1.0, entity.max_resource)
 	_player_res_bar.value = clampf(entity.resource, 0.0, entity.max_resource)
 	_player_res_text.text = "RES %d / %d" % [roundi(entity.resource), roundi(entity.max_resource)]
+	update_hotbar(entity)
+
+
+## Labels Q/W/E/R/D from the server hotbar and shows cooldowns / missing resource / cast bar.
+func update_hotbar(entity: WorldEntity) -> void:
+	for slot in _ability_buttons.keys():
+		var btn: Button = _ability_buttons[slot]
+		var info: Dictionary = entity.ability_for_slot(slot) if entity != null else {}
+		if info.is_empty():
+			btn.text = "%s\n—" % slot.to_upper()
+			btn.disabled = true
+			btn.modulate = Color(1, 1, 1, 0.45)
+			btn.tooltip_text = ""
+			continue
+		var remaining := float(entity.cooldowns.get(slot, 0.0))
+		var affordable := entity.resource + 0.01 >= float(info.get("resource_cost", 0.0))
+		var name_text := str(info.get("display_name", ""))
+		btn.text = "%s\n%s" % [slot.to_upper(), ("%.1fs" % remaining) if remaining > 0.0 else name_text]
+		btn.disabled = remaining > 0.0
+		btn.modulate = Color(1, 1, 1) if affordable else Color(1.0, 0.55, 0.55)
+		btn.tooltip_text = "%s · cost %d · cd %.0fs" % [name_text, roundi(float(info.get("resource_cost", 0.0))), float(info.get("cooldown_secs", 0.0))]
+
+	var cast: Dictionary = entity.casting if entity != null else {}
+	_cast_bar.visible = not cast.is_empty()
+	if not cast.is_empty():
+		var total := maxf(0.01, float(cast.get("total_secs", 1.0)))
+		var left := float(cast.get("remaining_secs", 0.0))
+		_cast_bar.max_value = total
+		_cast_bar.value = total - left
+		var info := entity.ability_by_id(str(cast.get("ability_id", "")))
+		_cast_label.text = "%s  %.1fs" % [str(info.get("display_name", cast.get("ability_id", ""))), left]
 
 
 func update_target_vitals(entity: WorldEntity) -> void:
@@ -340,7 +375,7 @@ func _build_bottom_action_bar(root: Control) -> void:
 	panel.anchor_bottom = 1.0
 	panel.offset_left = -225
 	panel.offset_right = 225
-	panel.offset_top = -132
+	panel.offset_top = -146
 	panel.offset_bottom = -12
 	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.09, 0.13, 0.90), Color(0.72, 0.56, 0.26, 0.85)))
 	root.add_child(panel)
@@ -392,12 +427,34 @@ func _build_bottom_action_bar(root: Control) -> void:
 
 	for slot in Protocol.HOTKEY_SLOTS:
 		var btn := Button.new()
-		btn.text = "[%s]" % slot.to_upper()
-		btn.custom_minimum_size = Vector2(68, 36)
+		btn.text = "%s\n—" % slot.to_upper()
+		btn.custom_minimum_size = Vector2(80, 44)
 		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.clip_text = true
 		var captured_slot: String = slot
 		btn.pressed.connect(func() -> void: ability_slot_clicked.emit(captured_slot))
 		skills.add_child(btn)
+		_ability_buttons[slot] = btn
+
+	# Cast bar floats just above the action bar while a cast-time ability charges.
+	_cast_bar = _make_bar(Color(0.62, 0.48, 1.0), Color(0.12, 0.10, 0.2))
+	_cast_bar.anchor_left = 0.5
+	_cast_bar.anchor_right = 0.5
+	_cast_bar.anchor_top = 1.0
+	_cast_bar.anchor_bottom = 1.0
+	_cast_bar.offset_left = -150
+	_cast_bar.offset_right = 150
+	_cast_bar.offset_top = -176
+	_cast_bar.offset_bottom = -156
+	_cast_bar.visible = false
+	root.add_child(_cast_bar)
+	_cast_label = Label.new()
+	_cast_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_cast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_cast_label.add_theme_font_size_override("font_size", 12)
+	_cast_bar.add_child(_cast_label)
 
 
 func _build_combat_log(root: Control) -> void:
