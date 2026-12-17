@@ -724,7 +724,7 @@ async fn travelling_by_waypoint_resends_welcome_for_the_new_zone() {
             assert_eq!(zone_id.as_str(), "ashen_road");
             let stone = waypoint.expect("the Ashen Road has a waypoint stone");
             let destinations: Vec<&str> = stone.destinations.iter().map(|d| d.zone_id.as_str()).collect();
-            assert_eq!(destinations, ["sanctuary_town", "sunken_temple"]);
+            assert_eq!(destinations, ["sanctuary_town", "cinderwood"]);
             your_entity_id
         }
         other => panic!("expected Welcome, got {other:?}"),

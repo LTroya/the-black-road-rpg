@@ -40,11 +40,52 @@ objectives = [{ kind = "kill", monster_id = "mossback_golem", count = 1 }]
 rewards = { xp = 800, gold = 150, items = [{ item_template_id = "mossheart_amulet" }] }
 
 [[quests]]
-id = "q_echoes_below"
-display_name = "Echoes Below"
-summary = "With the golem gone, the road leads on. Find the Sunken Temple of Echoes."
+id = "q_into_the_cinderwood"
+display_name = "Into the Cinderwood"
+summary = "With the golem gone, the road leads on into a forest that burnt and never stopped burning. Reach the Cinderwood."
 min_level = 5
 prerequisites = ["q_heart_of_the_road"]
+objectives = [{ kind = "reach_zone", zone_id = "cinderwood" }]
+rewards = { xp = 400, gold = 60 }
+
+# --- The Cinderwood ----------------------------------------------------------------------------
+
+[[quests]]
+id = "q_embers_underfoot"
+display_name = "Embers Underfoot"
+summary = "The forest floor crawls with living coals. Stamp out ten Cinderlings before they set the road alight."
+min_level = 10
+prerequisites = ["q_into_the_cinderwood"]
+objectives = [{ kind = "kill", monster_id = "cinderling", count = 10 }]
+rewards = { xp = 2500, gold = 90, items = [{ item_template_id = "mat_amber_resin", quantity = 3 }] }
+
+[[quests]]
+id = "q_clip_the_ashwings"
+display_name = "Clip the Ashwings"
+summary = "Harpies dive on every traveller from the burnt canopy. Bring down eight Ashwing Harpies and one of their Broodmothers."
+min_level = 14
+prerequisites = ["q_embers_underfoot"]
+objectives = [
+    { kind = "kill", monster_id = "ashwing_harpy", count = 8 },
+    { kind = "kill", monster_id = "ashwing_broodmother", count = 1 },
+]
+rewards = { xp = 6000, gold = 180, items = [{ item_template_id = "cinderborn_greaves" }] }
+
+[[quests]]
+id = "q_the_last_pyre"
+display_name = "The Last Pyre"
+summary = "At the top of the trail the Cinder Phoenix burns on its pyre, and it will rise again from its own ashes. Put it out for good and gather what it leaves behind."
+min_level = 18
+prerequisites = ["q_clip_the_ashwings"]
+objectives = [{ kind = "kill", monster_id = "cinder_phoenix", count = 1 }]
+rewards = { xp = 12000, gold = 320, items = [{ item_template_id = "mat_phoenix_ash", quantity = 2 }, { item_template_id = "phoenix_heart_pendant" }] }
+
+[[quests]]
+id = "q_echoes_below"
+display_name = "Echoes Below"
+summary = "Past the burnt wood the road sinks under water. Find the Sunken Temple of Echoes."
+min_level = 20
+prerequisites = ["q_the_last_pyre"]
 objectives = [{ kind = "reach_zone", zone_id = "sunken_temple" }]
 # The temple's keeper hands over the stone that wakes the First Titan.
 rewards = { xp = 400, gold = 80, items = [{ item_template_id = "stone_kronos_echo", quantity = 1 }] }

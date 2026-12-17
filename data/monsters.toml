@@ -279,6 +279,343 @@ chance = 0.25
 min_quantity = 1
 max_quantity = 1
 
+# --- The Cinderwood (levels 10-24) -----------------------------------------------------------
+
+# Coals that crawled out of the burnt forest floor. Small, quick and many.
+[[monsters]]
+id = "cinderling"
+display_name = "Cinderling"
+visual_rig_id = "rig_cinderling"
+rank = "normal"
+level = 12
+max_hp = 620.0
+damage = 30.0
+armor = 35.0
+magic_resist = 25.0
+attack_range = 1.7
+attack_interval_secs = 1.6
+move_speed = 4.6
+aggro_radius = 8.5
+leash_radius = 20.0
+respawn_secs = 25.0
+
+[monsters.loot]
+gold_min = 4
+gold_max = 10
+
+[[monsters.loot.drops]]
+item_template_id = "mat_amber_resin"
+chance = 0.35
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "cinderborn_greaves"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "ashwing_band"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
+# Ash-feathered harpies that nest in the burnt canopy and dive on anything that walks below.
+[[monsters]]
+id = "ashwing_harpy"
+display_name = "Ashwing Harpy"
+visual_rig_id = "rig_ashwing_harpy"
+rank = "normal"
+level = 17
+max_hp = 900.0
+damage = 40.0
+armor = 45.0
+magic_resist = 40.0
+attack_range = 2.0
+attack_interval_secs = 1.7
+move_speed = 4.8
+aggro_radius = 9.0
+leash_radius = 22.0
+respawn_secs = 28.0
+
+[monsters.loot]
+gold_min = 6
+gold_max = 14
+
+[[monsters.loot.drops]]
+item_template_id = "mat_runed_whetstone"
+chance = 0.12
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "cinderborn_talon"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "cinderborn_mantle"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "ashwing_band"
+chance = 0.03
+min_quantity = 1
+max_quantity = 1
+
+# The brood's mothers: bigger, crimson and gold, and they drop out of the sky onto their prey.
+[[monsters]]
+id = "ashwing_broodmother"
+display_name = "Ashwing Broodmother"
+visual_rig_id = "rig_ashwing_broodmother"
+rank = "elite"
+level = 20
+max_hp = 3000.0
+damage = 62.0
+armor = 65.0
+magic_resist = 55.0
+attack_range = 2.3
+attack_interval_secs = 1.9
+move_speed = 4.8
+aggro_radius = 10.0
+leash_radius = 24.0
+respawn_secs = 55.0
+
+# `*_cinder_dive` -> the harpy rig's Cinder_Dive clip. The circle lands on her target.
+[[monsters.skills]]
+id = "broodmother_cinder_dive"
+display_name = "Cinder Dive"
+cooldown_secs = 10.0
+windup_secs = 1.3
+radius = 2.6
+aim = "target"
+trigger_range = 9.0
+damage_multiplier = 1.7
+vfx_id = "vfx_cinder_dive"
+
+[monsters.loot]
+gold_min = 20
+gold_max = 40
+
+[[monsters.loot.drops]]
+item_template_id = "mat_runed_whetstone"
+chance = 0.5
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_quicksilver_vial"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+# Broodmothers nest in the phoenix's ash: now and then one carries some away.
+[[monsters.loot.drops]]
+item_template_id = "mat_phoenix_ash"
+chance = 0.12
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "cinderborn_talon"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "cinderborn_mantle"
+chance = 0.3
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "cinderborn_greaves"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "ashwing_band"
+chance = 0.15
+min_quantity = 1
+max_quantity = 1
+
+# The firebird whose death-fire burnt the wood. Level, HP (by party size) and damage come from
+# zones.toml ([[zones.bosses]] boss_cinder_phoenix); the numbers below are its solo fallback.
+[[monsters]]
+id = "cinder_phoenix"
+display_name = "The Cinder Phoenix"
+visual_rig_id = "rig_cinder_phoenix"
+rank = "boss"
+level = 24
+max_hp = 9000.0
+damage = 95.0
+armor = 100.0
+magic_resist = 80.0
+attack_range = 3.2
+attack_interval_secs = 2.4
+move_speed = 3.8
+aggro_radius = 14.0
+leash_radius = 22.0
+respawn_secs = 120.0
+corpse_secs = 8.0
+xp_reward = 2600
+
+# Skill ids share words with the rig's clips (`*_flame_rake` -> Flame_Rake,
+# `*_ember_burst` -> Ember_Burst, `*_fire_rain` -> Fire_Rain, `*_pyre_dive` -> Pyre_Dive).
+
+# Its burning talons rake the ground in front of it.
+[[monsters.skills]]
+id = "phoenix_flame_rake"
+display_name = "Flame Rake"
+cooldown_secs = 8.0
+windup_secs = 1.5
+radius = 3.0
+forward_offset = 2.2
+trigger_range = 5.0
+damage_multiplier = 2.0
+vfx_id = "vfx_flame_rake"
+
+# It flares its wings and the fire bursts out around it. Melee steps out.
+[[monsters.skills]]
+id = "phoenix_ember_burst"
+display_name = "Ember Burst"
+cooldown_secs = 13.0
+windup_secs = 1.8
+radius = 5.5
+aim = "caster"
+trigger_range = 4.5
+damage_multiplier = 1.7
+school = "magical"
+vfx_id = "vfx_ember_burst"
+
+# Burning feathers rain under every hero, twice.
+[[monsters.skills]]
+id = "phoenix_fire_rain"
+display_name = "Fire Rain"
+cooldown_secs = 14.0
+windup_secs = 1.8
+radius = 2.6
+aim = "each_player"
+trigger_range = 30.0
+damage_multiplier = 1.5
+school = "magical"
+repeats = 1
+repeat_windup_secs = 1.0
+vfx_id = "vfx_fire_rain"
+
+# Reborn, it dives on its target from above.
+[[monsters.skills]]
+id = "phoenix_pyre_dive"
+display_name = "Pyre Dive"
+cooldown_secs = 10.0
+windup_secs = 1.3
+radius = 3.0
+aim = "target"
+trigger_range = 14.0
+damage_multiplier = 1.9
+school = "magical"
+vfx_id = "vfx_pyre_dive"
+
+# 1 Kindling (100-60%): one readable attack and a long punish window after it.
+# 2 Wildfire ( 60-30%): bursts and fire rain; cinderlings crawl out of the ash.
+# 3 Rebirth  ( 30- 0%): it burns down to ash and rises again at 55% HP, faster, diving on
+#                        its target, and a Broodmother answers its cry.
+[[monsters.phases]]
+name = "Kindling"
+hp_below = 1.0
+skills = ["phoenix_flame_rake"]
+recovery_secs = 2.4
+recovery_status = "staggered"
+
+[[monsters.phases]]
+name = "Wildfire"
+hp_below = 0.6
+skills = ["phoenix_flame_rake", "phoenix_ember_burst", "phoenix_fire_rain"]
+windup_scale = 0.8
+cooldown_scale = 0.85
+attack_speed_bonus = 0.15
+recovery_secs = 1.5
+recovery_status = "staggered"
+transition_secs = 2.0
+
+[[monsters.phases.summons]]
+monster_id = "cinderling"
+count = 3
+every_secs = 20.0
+on_enter = true
+max_alive = 5
+
+[[monsters.phases]]
+name = "Rebirth"
+hp_below = 0.3
+rebirth_hp = 0.55
+skills = ["phoenix_pyre_dive", "phoenix_ember_burst", "phoenix_fire_rain"]
+windup_scale = 0.65
+cooldown_scale = 0.7
+attack_speed_bonus = 0.25
+move_speed_bonus = 0.2
+recovery_secs = 0.8
+recovery_status = "staggered"
+transition_secs = 3.0
+
+[[monsters.phases.summons]]
+monster_id = "ashwing_broodmother"
+count = 1
+on_enter = true
+max_alive = 1
+
+[[monsters.phases.summons]]
+monster_id = "cinderling"
+count = 2
+every_secs = 18.0
+max_alive = 4
+
+[monsters.loot]
+gold_min = 70
+gold_max = 130
+
+# The ash a phoenix leaves when it burns: the catalyst Adamantium smiths need.
+[[monsters.loot.drops]]
+item_template_id = "mat_phoenix_ash"
+chance = 0.75
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_runed_whetstone"
+chance = 0.8
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "mat_quicksilver_vial"
+chance = 0.5
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "plumed_pyre_crown"
+chance = 0.4
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "phoenix_heart_pendant"
+chance = 0.35
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.pick_one]]
+item_template_id = "cinderborn_mantle"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
+
 # --- Sunken Temple of Echoes (levels 25-45) -------------------------------------------------
 
 # Acolytes of the flooded temple who never stopped ringing its bells.

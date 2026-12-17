@@ -153,6 +153,10 @@ pub struct MonsterPhaseDef {
     pub transition_secs: f32,
     #[serde(default)]
     pub summons: Vec<SummonDef>,
+    /// Rebirth: on entering this phase the boss's HP rises back to this fraction of max
+    /// (a phoenix rising from its ashes). 0 = no heal; otherwise above `hp_below`.
+    #[serde(default)]
+    pub rebirth_hp: f32,
 }
 
 fn one() -> f32 {
@@ -477,6 +481,7 @@ mod tests {
             recovery_status: None,
             transition_secs: 0.0,
             summons: Vec::new(),
+            rebirth_hp: 0.0,
         }
     }
 

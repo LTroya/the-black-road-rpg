@@ -271,6 +271,28 @@ func _test_character_rigs() -> void:
 		_assert(shardling.bounds.size.y < 1.8, "Shardlings are small (%.1f m)" % shardling.bounds.size.y)
 		shardling.free()
 
+	var cinderling := CharacterRig.create("rig_cinderling")
+	_assert(cinderling != null and cinderling.clips().has("Attack_Slash"), "CharacterRig loads the Cinderling")
+	if cinderling != null:
+		_assert(cinderling.bounds.size.y < 1.8, "Cinderlings are small (%.1f m)" % cinderling.bounds.size.y)
+		cinderling.free()
+	var harpy := CharacterRig.create("rig_ashwing_harpy")
+	var brood := CharacterRig.create("rig_ashwing_broodmother")
+	_assert(harpy != null and brood != null, "CharacterRig loads the Ashwing Harpy and Broodmother")
+	if harpy != null and brood != null:
+		_assert(brood.cast_clip_for("broodmother_cinder_dive") == "Cinder_Dive", "The Broodmother dives with its signature clip")
+		_assert(brood.bounds.size.y > harpy.bounds.size.y * 1.1, "The Broodmother stands taller (%.2f vs %.2f m)" % [brood.bounds.size.y, harpy.bounds.size.y])
+	for rig in [harpy, brood]:
+		if rig != null:
+			rig.free()
+	var phoenix := CharacterRig.create("rig_cinder_phoenix")
+	_assert(phoenix != null, "CharacterRig loads the Cinder Phoenix")
+	if phoenix != null:
+		_assert(phoenix.cast_clip_for("phoenix_flame_rake") == "Flame_Rake" and phoenix.cast_clip_for("phoenix_ember_burst") == "Ember_Burst", "Phoenix skills map to their signature clips")
+		_assert(phoenix.cast_clip_for("phoenix_fire_rain") == "Fire_Rain" and phoenix.cast_clip_for("phoenix_pyre_dive") == "Pyre_Dive", "The Phoenix rains fire and dives once reborn")
+		_assert(phoenix.bounds.size.x > 3.0, "The Phoenix's wings span over 3 m (%.1f m)" % phoenix.bounds.size.x)
+		phoenix.free()
+
 	var votary := CharacterRig.create("rig_drowned_votary")
 	var abyssal := CharacterRig.create("rig_abyssal_votary")
 	_assert(votary != null and abyssal != null, "CharacterRig loads the Drowned and Abyssal Votaries")
@@ -559,7 +581,7 @@ func _test_main_scene_instantiation() -> void:
 	_assert(main._waypoint_stone == null and not main.travel_menu.visible, "Zones without a waypoint remove the stone and close the menu")
 	_test_synced_bars(main, hud)
 	_test_titan_client(main, hud)
-	for zone in ["sunken_temple", "titan_sanctum"]:
+	for zone in ["cinderwood", "sunken_temple", "titan_sanctum"]:
 		main.zone_manager.ensure_zone_loaded(zone)
 		_assert(main.zone_manager.current_zone_id == zone and ResourceLoader.exists("res://scenes/zones/%s.tscn" % zone), "%s has its own zone scene" % zone)
 	instance.free()
@@ -947,10 +969,10 @@ func _test_live_titan_awakening(url: String) -> void:
 	)
 	ws.connect_to_endpoint(url, GameTransport.WireFormat.JSON, {"display_name": "GodotTitanTest", "class_id": "spartan_warlord", "level": 50})
 
-	var plan := ["sunken_temple", "titan_sanctum"]
+	var plan := ["cinderwood", "sunken_temple", "titan_sanctum"]
 	var handled := 0
 	var start_ms := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - start_ms < 25000 and str(state["error"]).is_empty() and state["awakened"].is_empty():
+	while Time.get_ticks_msec() - start_ms < 32000 and str(state["error"]).is_empty() and state["awakened"].is_empty():
 		ws._process(0.016)
 		var seen: int = state["welcomes"].size()
 		if seen > handled:
@@ -974,7 +996,7 @@ func _test_live_titan_awakening(url: String) -> void:
 	for w in state["welcomes"]:
 		zones.append(str(w.get("zone_id", "")))
 	_assert(str(state["error"]).is_empty(), "Live Titan run had no errors (%s)" % str(state["error"]))
-	_assert(zones == ["ashen_road", "sunken_temple", "titan_sanctum"], "A sandbox hero reaches the Titan Sanctum by road (got %s, %.1fs)" % [str(zones), (Time.get_ticks_msec() - start_ms) / 1000.0])
+	_assert(zones == ["ashen_road", "cinderwood", "sunken_temple", "titan_sanctum"], "A sandbox hero reaches the Titan Sanctum by road (got %s, %.1fs)" % [str(zones), (Time.get_ticks_msec() - start_ms) / 1000.0])
 	var altars: Array = state["welcomes"][-1].get("altars", []) if not state["welcomes"].is_empty() else []
 	_assert(altars.size() == 1 and altars[0]["ready"] and altars[0]["stones_carried"] == -1, "Live Welcome carries the dormant Titan's altar (sandbox: no stone count)")
 	_assert(not state["awakened"].is_empty() and not bool(state["awakened"].get("stone_consumed", true)), "Using the altar awakens the Titan without consuming a stone in the sandbox")

@@ -330,7 +330,7 @@ mod tests {
             .iter()
             .map(|d| d.zone_id.as_str())
             .collect();
-        assert_eq!(back, ["sanctuary_town", "sunken_temple"]);
+        assert_eq!(back, ["sanctuary_town", "cinderwood"]);
         stand_at_stone(&mut sim, hero);
         travel(&mut sim, hero, "sanctuary_town").unwrap();
         assert!(

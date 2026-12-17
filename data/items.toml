@@ -367,6 +367,160 @@ stat = "healing_power"
 op = "flat"
 value = 10.0
 
+# --- The Cinderwood (levels 10-24) ------------------------------------------------------------
+
+[[items]]
+id = "cinderborn_talon"
+display_name = "Cinderborn Talon"
+description = "A harpy's hooked talon bound to a charred haft. It never quite stops smouldering."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "weapon"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 16
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 38.0
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 8.0
+
+[[items]]
+id = "cinderborn_mantle"
+display_name = "Cinderborn Mantle"
+description = "Ash-grey feathers stitched over boiled leather. Sparks slide off it like rain."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "chest"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 16
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 48.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 160.0
+
+[[items]]
+id = "cinderborn_greaves"
+display_name = "Cinderborn Greaves"
+description = "Light greaves with a scorched talon at each heel. They kick up embers when you run."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "boots"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 16
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 8.0
+
+[[items.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = 0.05
+
+[[items]]
+id = "plumed_pyre_crown"
+display_name = "Plumed Pyre Crown"
+description = "A crest of phoenix plumes that still glows at the tips. Dropped by the Cinder Phoenix."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "helm"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 20
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 30.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 10.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 28.0
+
+[[items]]
+id = "phoenix_heart_pendant"
+display_name = "Phoenix-Heart Pendant"
+description = "A coal from the phoenix's breast, warm as a living heart. Dropped by the Cinder Phoenix."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "amulet"
+
+[items.requirements]
+min_level = 22
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 140.0
+
+[[items.stat_modifiers]]
+stat = "healing_power"
+op = "flat"
+value = 20.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 20.0
+
+[[items]]
+id = "ashwing_band"
+display_name = "Ashwing Band"
+description = "A ring of braided ember-feathers. Light enough to forget you wear it."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "unbound" }
+equip_slot = "ring1"
+
+[items.requirements]
+min_level = 14
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 6.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 70.0
+
 # --- Sunken Temple of Echoes (levels 25-45) --------------------------------------------------
 
 [[items]]

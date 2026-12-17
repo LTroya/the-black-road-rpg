@@ -411,6 +411,9 @@ impl GameRegistry {
             {
                 return bad(format!("'{}' needs positive scales and recovery >= 0", phase.name));
             }
+            if phase.rebirth_hp != 0.0 && !(phase.rebirth_hp > phase.hp_below && phase.rebirth_hp <= 1.0) {
+                return bad(format!("'{}' rebirth_hp must be 0 or in (hp_below, 1]", phase.name));
+            }
             if let Some(unknown) = phase
                 .skills
                 .iter()

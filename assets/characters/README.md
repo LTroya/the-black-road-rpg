@@ -76,6 +76,9 @@ another palette. Keep palettes as data (`PALETTES` dict) in the base character s
 ## Reference
 
 Monsters: `grovekin` (+ `grovekin_elite`) is the chibi common mob of the first biome, `mossback_golem` its boss.
+Cinderwood: `cinderling` (reuses `grovekin`'s chibi rig and animations with its own geometry), `ashwing_harpy`
+(+ `ashwing_broodmother`; wings are feathers on the arm parts) and the boss `cinder_phoenix` (custom `RIG`, wings on the
+chest, tail on the Cape chain).
 Sunken Temple: `drowned_votary` (+ `abyssal_votary`, a 1.2x variant with its own palette) and its boss
 `echo_warden` (a bell-bodied construct with a custom `RIG`). Titan: `shattered_colossus` and `colossus_shardling`.
 All four heroes (`spartan_warlord`, `assassin`, `cleric`, `magician`) are built only through the

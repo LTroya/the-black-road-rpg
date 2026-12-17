@@ -474,6 +474,15 @@ impl RoomSim {
             e.hp = (e.stats.max_hp * hp_fraction).min(e.stats.max_hp);
             e.move_target = None;
         }
+        let reborn = e.stats.max_hp * phase.rebirth_hp - e.hp;
+        if e.is_alive() && reborn > 0.0 {
+            e.hp += reborn;
+            self.pending_events.push(CombatEvent::HealingDone {
+                source: id,
+                target: id,
+                amount: reborn,
+            });
+        }
         self.pending_events.push(CombatEvent::BossPhaseChanged {
             boss: id,
             phase: (index + 1).min(u8::MAX as usize) as u8,
@@ -1817,6 +1826,155 @@ mod tests {
             );
             let left = hero.hp / hero.stats.max_hp;
             assert!(left < 0.98, "{class} takes real damage ({left:.2} hp left)");
+        }
+    }
+
+    // --- The Cinderwood ------------------------------------------------------------------------
+
+    fn cinderwood_room() -> RoomSim {
+        let registry = Arc::new(GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap());
+        RoomSim::new(
+            LobbyId::new_v4(),
+            ZoneId::from("cinderwood"),
+            LobbyConfig::default(),
+            registry,
+            13,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_cinderwood_holds_cinderlings_harpies_broodmothers_and_the_phoenix() {
+        let sim = cinderwood_room();
+        assert_eq!(monster_ids(&sim, "cinderling").len(), 9);
+        assert_eq!(monster_ids(&sim, "ashwing_harpy").len(), 7);
+        assert_eq!(monster_ids(&sim, "ashwing_broodmother").len(), 2);
+        let (phoenix, home) = monsters(&sim, MonsterRank::Boss)[0];
+        assert!(home.z < -20.0, "the pyre lies up the trail");
+        let boss = sim.entity(phoenix).unwrap();
+        assert_eq!(boss.enemy().unwrap().monster_id.as_str(), "cinder_phoenix");
+        assert!((boss.stats.max_hp - 9_000.0).abs() < 1.0);
+        let entrance = Vec2::new(0.0, 0.0);
+        let registry = sim.registry();
+        assert!(
+            sim.entities
+                .values()
+                .filter_map(|e| e.enemy().map(|s| (e, s)))
+                .all(|(e, s)| {
+                    e.pos.distance_to(entrance)
+                        > registry.monsters[&s.monster_id].aggro_radius + 2.0
+                }),
+            "nothing aggroes a hero standing at the entrance"
+        );
+    }
+
+    #[test]
+    fn broodmothers_dive_onto_their_target() {
+        let mut sim = cinderwood_room();
+        let hero = hero_at(&mut sim, "magician", 20);
+        let (elite, pos) = monster_ids(&sim, "ashwing_broodmother")[0];
+        teleport(&mut sim, hero, Vec2::new(pos.x, pos.z + 6.0));
+        sim.apply_intent(hero, ClientIntent::AttackEntity { target: elite })
+            .unwrap();
+        let events = run_immortal(&mut sim, 8.0, &[hero]);
+        assert!(
+            events.iter().any(|ev| matches!(ev,
+                CombatEvent::BossTelegraph { boss, skill_id, .. }
+                    if *boss == elite && skill_id == "broodmother_cinder_dive")),
+            "the Broodmother telegraphs its dive"
+        );
+    }
+
+    #[test]
+    fn the_cinder_phoenix_burns_down_and_is_reborn() {
+        let mut sim = cinderwood_room();
+        let tank = hero_at(&mut sim, "spartan_warlord", 24);
+        let (phoenix, home) = monsters(&sim, MonsterRank::Boss)[0];
+        teleport(&mut sim, tank, Vec2::new(home.x, home.z + 2.5));
+
+        let events = run_immortal(&mut sim, 0.5, &[tank]);
+        assert_eq!(
+            phase_events(&events, phoenix),
+            vec![(1, "Kindling".to_owned())]
+        );
+
+        set_hp_fraction(&mut sim, phoenix, 0.59);
+        let events = run_immortal(&mut sim, 0.2, &[tank]);
+        assert_eq!(
+            phase_events(&events, phoenix),
+            vec![(2, "Wildfire".to_owned())]
+        );
+        let adds = summons_of(&sim, phoenix);
+        assert_eq!(adds.len(), 3);
+        assert!(adds.iter().all(|(_, m)| m == "cinderling"));
+
+        set_hp_fraction(&mut sim, phoenix, 0.29);
+        let events = run_immortal(&mut sim, 4.0, &[tank]);
+        assert_eq!(
+            phase_events(&events, phoenix),
+            vec![(3, "Rebirth".to_owned())]
+        );
+        assert!(
+            events.iter().any(|ev| matches!(ev,
+                CombatEvent::HealingDone { source, target, amount }
+                    if *source == phoenix && *target == phoenix && *amount > 2_000.0)),
+            "the rebirth is announced as a heal"
+        );
+        let boss = sim.entity(phoenix).unwrap();
+        let fraction = boss.hp / boss.stats.max_hp;
+        assert!(
+            (0.45..=0.55).contains(&fraction),
+            "it rises again at ~55% HP (now {fraction:.2})"
+        );
+        assert!(
+            summons_of(&sim, phoenix)
+                .iter()
+                .any(|(_, m)| m == "ashwing_broodmother"),
+            "a Broodmother answers the reborn phoenix"
+        );
+
+        // Rebirth happens once: dropping under 30% again does not heal it.
+        set_hp_fraction(&mut sim, phoenix, 0.2);
+        let events = run_immortal(&mut sim, 2.0, &[tank]);
+        assert!(phase_events(&events, phoenix).is_empty());
+        assert!(!events.iter().any(|ev| matches!(ev,
+            CombatEvent::HealingDone { source, .. } if *source == phoenix)));
+    }
+
+    /// Level-band sanity check for the mid-level zone: each class beats a Cinderling at 12 and
+    /// a harpy at 17 in a few hits and survives.
+    #[test]
+    fn cinderwood_monsters_are_tuned_for_their_level_band() {
+        for (monster_id, level) in [("cinderling", 12), ("ashwing_harpy", 17)] {
+            for class in ["spartan_warlord", "assassin", "magician", "cleric"] {
+                let mut sim = cinderwood_room();
+                let p = hero_at(&mut sim, class, level);
+                let (foe, pos) = monster_ids(&sim, monster_id)[0];
+                teleport(&mut sim, p, Vec2::new(pos.x + 1.5, pos.z));
+                sim.apply_intent(p, ClientIntent::AttackEntity { target: foe })
+                    .unwrap();
+                let mut secs = 0.0;
+                while sim.entity(foe).is_some_and(|e| e.is_alive()) && secs < 90.0 {
+                    sim.step(DT);
+                    secs += DT;
+                    for (id, _) in monster_ids(&sim, monster_id) {
+                        if id != foe {
+                            sim.entities.get_mut(&id).unwrap().hp = 0.0;
+                        }
+                    }
+                }
+                let hero = sim.entity(p).unwrap();
+                assert!(hero.is_alive(), "{class} {level} survives a {monster_id}");
+                assert!(
+                    (5.0..60.0).contains(&secs),
+                    "{class} {level} kills a {monster_id} in {secs:.1}s"
+                );
+                let left = hero.hp / hero.stats.max_hp;
+                assert!(
+                    left < 0.98,
+                    "{class} takes real damage from a {monster_id} ({left:.2})"
+                );
+            }
         }
     }
 }
