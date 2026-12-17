@@ -527,12 +527,14 @@ impl SimEntity {
                 visual_rig_id,
                 level,
                 xp,
+                resource_type,
                 ..
             } => EntityKind::Player {
                 class_id: class_id.clone(),
                 visual_rig_id: visual_rig_id.clone(),
                 level: *level,
                 xp: XpProgress::new(*level, *xp),
+                resource_type: Some(*resource_type),
             },
             EntityArchetype::TrainingDummy { .. } => EntityKind::TrainingDummy,
             EntityArchetype::Enemy(state) => EntityKind::Enemy {

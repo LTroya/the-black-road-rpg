@@ -13,7 +13,8 @@ use crate::models::{Character, Container, CraftOrder, CraftOrderStatus, Item, Lo
 
 pub struct CommissionParams {
     pub requester_id: Uuid,
-    pub crafter_id: Uuid,
+    /// `None` posts a public Work Order to the Crafting Board.
+    pub crafter_id: Option<Uuid>,
     pub recipe_id: String,
     pub tip_gold: u64,
 }
@@ -25,6 +26,16 @@ pub struct CraftOrderView {
     pub recipe: Option<RecipeDef>,
     pub escrow_items: Vec<ItemView>,
     pub output_item: Option<ItemView>,
+}
+
+/// A Crafting Board entry as seen by a would-be crafter.
+#[derive(Serialize)]
+pub struct WorkOrderView {
+    #[serde(flatten)]
+    pub order: CraftOrderView,
+    pub requester_name: String,
+    /// Why the chosen crafter cannot fulfill it yet (`None` = ready to craft).
+    pub blocked: Option<String>,
 }
 
 #[derive(db::FromRow)]
@@ -77,39 +88,59 @@ pub async fn create(
     let Some(recipe) = registry.recipes.get(&RecipeId::new(&params.recipe_id)) else {
         invalid!(recipe_id => "The selected recipe does not exist.");
     };
-    if params.crafter_id == params.requester_id {
+    if params.crafter_id == Some(params.requester_id) {
         invalid!(crafter_id => "Commissions are placed with another player's crafter.");
     }
-    if Character::find(params.crafter_id).await?.is_none() {
+    if let Some(crafter_id) = params.crafter_id
+        && Character::find(crafter_id).await?.is_none()
+    {
         invalid!(crafter_id => "The selected crafter does not exist.");
     }
 
     let order = db::transaction(async |_| {
-        let characters = lock_characters(&[params.requester_id, params.crafter_id]).await?;
-        let (mut requester, crafter) = pair(characters, params.requester_id, params.crafter_id)?;
+        let party: Vec<Uuid> = std::iter::once(params.requester_id).chain(params.crafter_id).collect();
+        let mut characters = lock_characters(&party).await?;
+        let Some(index) = characters.iter().position(|c| c.id == params.requester_id) else {
+            laravel::abort!(404);
+        };
+        let mut requester = characters.swap_remove(index);
         if requester.account_id != account_id {
             laravel::abort!(404);
         }
 
-        let Some(lobby_id) = shared_lobby(requester.id, crafter.id).await? else {
-            laravel::abort!(409, "Requester and crafter must share an active lobby.");
+        let lobby_id = match characters.pop() {
+            Some(crafter) => {
+                let Some(lobby_id) = shared_lobby(requester.id, crafter.id).await? else {
+                    laravel::abort!(409, "Requester and crafter must share an active lobby.");
+                };
+                let draft = crafting::CraftOrder {
+                    id: CraftOrderId::new_v4(),
+                    requester_id: CharacterId(requester.id),
+                    crafter_id: Some(CharacterId(crafter.id)),
+                    recipe_id: recipe.id.clone(),
+                    tip_gold: params.tip_gold,
+                    escrowed_item_ids: Vec::new(),
+                    status: crafting::CraftOrderStatus::Open,
+                    created_at: rpg_now(),
+                };
+                let crafter_professions = professions::known(crafter.id).await?;
+                validate_fulfill_craft_order(&draft, recipe, CharacterId(crafter.id), &crafter_professions)
+                    .map_err(profession_conflict)?;
+                Some(lobby_id)
+            }
+            None => {
+                let open = CraftOrder::query()
+                    .filter(
+                        CraftOrder::requester_id.eq(requester.id)
+                            & CraftOrder::lobby_id.is_null()
+                            & CraftOrder::status.eq(CraftOrderStatus::Open),
+                    )
+                    .count()
+                    .await?;
+                crafting::validate_post_work_order(open as usize).map_err(profession_conflict)?;
+                None
+            }
         };
-
-        let draft = crafting::CraftOrder {
-            id: CraftOrderId::new_v4(),
-            requester_id: CharacterId(requester.id),
-            crafter_id: Some(CharacterId(crafter.id)),
-            recipe_id: recipe.id.clone(),
-            tip_gold: params.tip_gold,
-            escrowed_item_ids: Vec::new(),
-            status: crafting::CraftOrderStatus::Open,
-            created_at: rpg_now(),
-        };
-        let crafter_professions = professions::known(crafter.id).await?;
-        if let Err(error) = validate_fulfill_craft_order(&draft, recipe, CharacterId(crafter.id), &crafter_professions)
-        {
-            return Err(profession_conflict(error));
-        }
 
         if params.tip_gold > requester.gold_u64() {
             invalid!(tip_gold => "Your character does not have that much gold.");
@@ -146,8 +177,8 @@ pub async fn create(
 
         let order = create!(CraftOrder {
             requester_id: requester.id,
-            crafter_id: Some(crafter.id),
-            lobby_id: Some(lobby_id),
+            crafter_id: params.crafter_id,
+            lobby_id,
             recipe_id: recipe.id.as_str(),
             tip_gold: params.tip_gold as i64,
         })
@@ -203,12 +234,22 @@ pub async fn create(
 
 /// The crafter consumes the escrow, the requester receives the output, and the crafter gets the
 /// tip and profession XP, all atomically.
-pub async fn fulfill(order_id: Uuid, account_id: Uuid, registry: &GameRegistry) -> laravel::Result<CraftOrderView> {
+/// Work Orders on the board have no assigned crafter: whoever fulfills one first (with
+/// `crafter_id`, any qualified character of theirs) claims it in the same transaction.
+pub async fn fulfill(
+    order_id: Uuid,
+    account_id: Uuid,
+    chosen_crafter: Option<Uuid>,
+    registry: &GameRegistry,
+) -> laravel::Result<CraftOrderView> {
     let order = db::transaction(async |_| {
         let mut order = lock_order(order_id).await?;
-        let Some(crafter_id) = order.crafter_id else {
-            laravel::abort!(409, "This order has no assigned crafter.");
+        let Some(crafter_id) = order.crafter_id.or(chosen_crafter) else {
+            invalid!(crafter_id => "Choose which of your characters crafts this Work Order.");
         };
+        if order.requester_id == crafter_id {
+            return Err(profession_conflict(crafting::ProfessionError::OwnWorkOrder));
+        }
         let characters = lock_characters(&[order.requester_id, crafter_id]).await?;
         let (requester, mut crafter) = pair(characters, order.requester_id, crafter_id)?;
 
@@ -228,7 +269,7 @@ pub async fn fulfill(order_id: Uuid, account_id: Uuid, registry: &GameRegistry) 
         let core_order = crafting::CraftOrder {
             id: CraftOrderId(order.id),
             requester_id: CharacterId(requester.id),
-            crafter_id: Some(CharacterId(crafter.id)),
+            crafter_id: order.crafter_id.map(CharacterId),
             recipe_id: recipe.id.clone(),
             tip_gold: order.tip_gold.max(0) as u64,
             escrowed_item_ids: escrow.iter().map(|r| ItemInstanceId(r.item_instance_id)).collect(),
@@ -240,7 +281,7 @@ pub async fn fulfill(order_id: Uuid, account_id: Uuid, registry: &GameRegistry) 
         {
             return Err(profession_conflict(error));
         }
-        if shared_lobby(requester.id, crafter.id).await? != order.lobby_id || order.lobby_id.is_none() {
+        if order.lobby_id.is_some() && shared_lobby(requester.id, crafter.id).await? != order.lobby_id {
             laravel::abort!(
                 409,
                 "The commission lobby has ended; cancel it to recover the materials."
@@ -295,6 +336,7 @@ pub async fn fulfill(order_id: Uuid, account_id: Uuid, registry: &GameRegistry) 
         }
 
         update!(order {
+            crafter_id: Some(crafter.id),
             status: CraftOrderStatus::Fulfilled,
             output_item_id: granted.last().copied(),
             resolved_at: Some(laravel::now().timestamp()),
@@ -357,6 +399,80 @@ pub async fn cancel(order_id: Uuid, account_id: Uuid, registry: &GameRegistry) -
     .await?;
 
     view(order, registry).await
+}
+
+/// Open Work Orders from other accounts, best tips first. With `crafter_id` (one of the
+/// caller's characters) each entry says whether that character can craft it.
+pub async fn board(
+    account_id: Uuid,
+    crafter_id: Option<Uuid>,
+    registry: &GameRegistry,
+) -> laravel::Result<Vec<WorkOrderView>> {
+    let crafter_professions = match crafter_id {
+        Some(id) => {
+            let owned = Character::query()
+                .filter(Character::id.eq(id) & Character::account_id.eq(account_id))
+                .exists()
+                .await?;
+            if !owned {
+                laravel::abort!(404);
+            }
+            Some((id, professions::known(id).await?))
+        }
+        None => None,
+    };
+    let own_characters = Character::query()
+        .filter(Character::account_id.eq(account_id))
+        .pluck(Character::id)
+        .await?;
+
+    let orders = CraftOrder::query()
+        .filter(
+            CraftOrder::crafter_id.is_null()
+                & CraftOrder::status.eq(CraftOrderStatus::Open)
+                & CraftOrder::requester_id.is_not_in(&own_characters),
+        )
+        .order_by(CraftOrder::tip_gold.desc())
+        .order_by(CraftOrder::created_at.asc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let mut entries = Vec::with_capacity(orders.len());
+    for order in orders {
+        let requester_name = Character::find(order.requester_id)
+            .await?
+            .map(|c| c.name)
+            .unwrap_or_default();
+        let blocked = match (
+            &crafter_professions,
+            registry.recipes.get(&RecipeId::new(&order.recipe_id)),
+        ) {
+            (_, None) => Some("Recipe is no longer in the catalog.".to_owned()),
+            (None, Some(_)) => None,
+            (Some((id, known)), Some(recipe)) => {
+                let draft = crafting::CraftOrder {
+                    id: CraftOrderId(order.id),
+                    requester_id: CharacterId(order.requester_id),
+                    crafter_id: None,
+                    recipe_id: recipe.id.clone(),
+                    tip_gold: order.tip_gold.max(0) as u64,
+                    escrowed_item_ids: Vec::new(),
+                    status: crafting::CraftOrderStatus::Open,
+                    created_at: to_chrono(order.created_at),
+                };
+                validate_fulfill_craft_order(&draft, recipe, CharacterId(*id), known)
+                    .err()
+                    .map(|error| error.to_string())
+            }
+        };
+        entries.push(WorkOrderView {
+            order: view(order, registry).await?,
+            requester_name,
+            blocked,
+        });
+    }
+    Ok(entries)
 }
 
 async fn view(order: CraftOrder, registry: &GameRegistry) -> laravel::Result<CraftOrderView> {

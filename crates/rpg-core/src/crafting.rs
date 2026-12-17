@@ -10,6 +10,8 @@ use crate::items::BindPolicy;
 pub const MAX_PROFESSIONS_PER_CHARACTER: usize = 2;
 pub const PROFESSION_XP_PER_LEVEL: u64 = 1000;
 pub const MAX_PROFESSION_LEVEL: u16 = 100;
+/// Public Crafting Board orders a single character may keep open at once.
+pub const MAX_OPEN_WORK_ORDERS: usize = 5;
 
 /// Level reached after accumulating `xp`; never lowers a level granted some other way.
 pub fn profession_level_after_xp(current_level: u16, xp: u64) -> u16 {
@@ -171,6 +173,20 @@ pub enum ProfessionError {
     OrderNotOpen(CraftOrderStatus),
     #[error("craft order is assigned to a different crafter")]
     CrafterMismatch,
+    #[error(
+        "a character can keep at most {MAX_OPEN_WORK_ORDERS} Work Orders open on the Crafting Board"
+    )]
+    TooManyOpenWorkOrders,
+    #[error("you cannot fulfill your own Work Order with the same character")]
+    OwnWorkOrder,
+}
+
+/// Caps how many public Work Orders a requester keeps on the board (live commissions are exempt).
+pub fn validate_post_work_order(open_work_orders: usize) -> Result<(), ProfessionError> {
+    if open_work_orders >= MAX_OPEN_WORK_ORDERS {
+        return Err(ProfessionError::TooManyOpenWorkOrders);
+    }
+    Ok(())
 }
 
 /// Enforces the 2-profession cap before inserting a new profession row in Layer 1.
@@ -201,6 +217,9 @@ pub fn validate_fulfill_craft_order(
         && assigned != crafter_id
     {
         return Err(ProfessionError::CrafterMismatch);
+    }
+    if order.requester_id == crafter_id {
+        return Err(ProfessionError::OwnWorkOrder);
     }
     let prof = crafter_professions
         .iter()

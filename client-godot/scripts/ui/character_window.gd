@@ -56,7 +56,7 @@ func _ready() -> void:
 	_inv_tab.add_theme_constant_override("separation", 14)
 	_prof_tab = _tab_box("Professions")
 	_trade_tab = _tab_box("Trades")
-	_craft_tab = _tab_box("Commissions")
+	_craft_tab = _tab_box("Crafting")
 	_quest_tab = _tab_box("Quests")
 	_tabs.add_child(_inv_tab)
 	_tabs.add_child(_prof_tab)
@@ -334,7 +334,7 @@ func _render_professions() -> void:
 		_prof_tab.add_child(learn_row)
 
 	_prof_tab.add_child(HSeparator.new())
-	_prof_tab.add_child(UiKit.label("Recipes (crafted through Commissions while in a lobby with the requester)", 13, UiKit.MUTED))
+	_prof_tab.add_child(UiKit.label("Recipes (crafted through live Commissions or Crafting Board Work Orders)", 13, UiKit.MUTED))
 	var lst := UiKit.scroll_list(300)
 	_prof_tab.add_child(lst.scroll)
 	for recipe in _recipes:
@@ -518,13 +518,14 @@ func _render_commissions() -> void:
 	if _recipes.is_empty():
 		var rec := await api.recipes()
 		_recipes = rec.data if rec.ok and rec.data is Array else []
-	var res := await api.craft_orders()
-	UiKit.clear(_craft_tab)
 	var me := str(character.get("id", ""))
-	_craft_tab.add_child(UiKit.label("Craft Commission — your materials go into escrow; the crafter (who must know the profession) turns them into the item for you. Cancel any time before it is crafted to get everything back.", 12, UiKit.MUTED))
+	var res := await api.craft_orders()
+	var board := await api.work_orders(me)
+	UiKit.clear(_craft_tab)
+	_craft_tab.add_child(UiKit.label("Your materials go into escrow; a crafter who knows the profession turns them into the item for you. Pick a lobby partner for a live Commission, or post a Work Order to the Crafting Board for anyone to craft while you are away. Cancel before it is crafted to get everything back.", 12, UiKit.MUTED))
 
 	var crafters := _lobby_partners()
-	crafters.push_front({"character_id": me, "name": "%s (me)" % str(character.get("name", ""))})
+	crafters.push_front({"character_id": "", "name": "Crafting Board (anyone)"})
 	var form := UiKit.row()
 	var recipe_pick := OptionButton.new()
 	for recipe in _recipes:
@@ -538,13 +539,15 @@ func _render_commissions() -> void:
 	form.add_child(crafter_pick)
 	form.add_child(UiKit.label("Tip", 12))
 	form.add_child(tip)
-	var order := UiKit.button("Commission", 120)
+	var order := UiKit.button("Place order", 120)
 	order.pressed.connect(func() -> void:
 		if _recipes.is_empty():
 			return
 		var recipe: Dictionary = _recipes[maxi(0, recipe_pick.selected)]
 		var crafter: Dictionary = crafters[maxi(0, crafter_pick.selected)]
-		_act(func() -> Dictionary: return await api.create_craft_order(me, str(crafter.get("character_id", "")), str(recipe.get("id", "")), int(tip.value)), "Commission placed; materials are in escrow.")
+		var crafter_id := str(crafter.get("character_id", ""))
+		var done := "Work Order posted to the Crafting Board; materials are in escrow." if crafter_id.is_empty() else "Commission placed; materials are in escrow."
+		_act(func() -> Dictionary: return await api.create_craft_order(me, crafter_id, str(recipe.get("id", "")), int(tip.value)), done)
 	)
 	form.add_child(order)
 	_craft_tab.add_child(form)
@@ -556,8 +559,17 @@ func _render_commissions() -> void:
 		_craft_tab.add_child(needs)
 
 	_craft_tab.add_child(HSeparator.new())
-	_craft_tab.add_child(UiKit.label("Commissions", 13, UiKit.MUTED))
-	var lst := UiKit.scroll_list(280)
+	_craft_tab.add_child(UiKit.label("Crafting Board — Work Orders from other players", 13, UiKit.MUTED))
+	var board_list := UiKit.scroll_list(150)
+	_craft_tab.add_child(board_list.scroll)
+	if board.ok and board.data is Array:
+		if board.data.is_empty():
+			board_list.list.add_child(UiKit.label("No open Work Orders right now.", 12, UiKit.MUTED))
+		for o in board.data:
+			board_list.list.add_child(_work_order_row(o, me))
+
+	_craft_tab.add_child(UiKit.label("My orders", 13, UiKit.MUTED))
+	var lst := UiKit.scroll_list(150)
 	_craft_tab.add_child(lst.scroll)
 	if not res.ok:
 		show_status(res.error, true)
@@ -571,7 +583,7 @@ func _render_commissions() -> void:
 			continue
 		var recipe: Dictionary = o.get("recipe", {}) if o.get("recipe", null) is Dictionary else {}
 		var r := UiKit.row()
-		var who := "for me" if as_requester and not as_crafter else ("I craft" if as_crafter and not as_requester else "self-craft")
+		var who := "I craft" if as_crafter else ("on the board" if o.get("crafter_id") == null else "for me")
 		var line := UiKit.label("%s · %s · %s · tip %s" % [str(recipe.get("display_name", o.get("recipe_id", ""))), who, status.to_upper(), UiKit.gold_text(o.get("tip_gold", 0))], 12, UiKit.GOLD if status == "open" else UiKit.MUTED)
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		r.add_child(line)
@@ -585,6 +597,26 @@ func _render_commissions() -> void:
 				cancel.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.cancel_craft_order(order_id), "Commission cancelled; materials returned."))
 				r.add_child(cancel)
 		lst.list.add_child(r)
+
+
+func _work_order_row(o: Dictionary, me: String) -> HBoxContainer:
+	var order_id := str(o.get("id", ""))
+	var recipe: Dictionary = o.get("recipe", {}) if o.get("recipe", null) is Dictionary else {}
+	var blocked = o.get("blocked", null)
+	var r := UiKit.row()
+	var line := UiKit.label("%s · from %s · tip %s" % [str(recipe.get("display_name", o.get("recipe_id", ""))), str(o.get("requester_name", "?")), UiKit.gold_text(o.get("tip_gold", 0))], 12, UiKit.GOLD if blocked == null else UiKit.MUTED)
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r.add_child(line)
+	if blocked == null:
+		var craft := UiKit.button("Craft")
+		craft.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.fulfill_craft_order(order_id, me), "Crafted and delivered; the tip is yours."))
+		r.add_child(craft)
+	else:
+		var why := UiKit.label(str(blocked), 11, UiKit.MUTED)
+		why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		why.custom_minimum_size.x = 240
+		r.add_child(why)
+	return r
 
 
 # --- Helpers -------------------------------------------------------------------------------------

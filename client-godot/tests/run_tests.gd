@@ -512,10 +512,57 @@ func _test_main_scene_instantiation() -> void:
 	_assert(CharacterWindow.quest_reward_text({"xp": 150, "gold": 30, "items": [{"display_name": "Living Bark", "quantity": 3}]}) == "150 XP, 30 g, Living Bark x3", "Quest rewards read as one line")
 	main._set_waypoint({})
 	_assert(main._waypoint_stone == null and not main.travel_menu.visible, "Zones without a waypoint remove the stone and close the menu")
+	_test_synced_bars(main, hud)
 	for zone in ["sunken_temple", "titan_sanctum"]:
 		main.zone_manager.ensure_zone_loaded(zone)
 		_assert(main.zone_manager.current_zone_id == zone and ResourceLoader.exists("res://scenes/zones/%s.tscn" % zone), "%s has its own zone scene" % zone)
 	instance.free()
+
+
+func _test_synced_bars(main: MainClient, hud: GameHUD) -> void:
+	var quad := MeshInstance3D.new()
+	WorldEntity._set_bar_ratio(quad, 0.25)
+	_assert(is_equal_approx(quad.scale.x, 0.25) and is_equal_approx(quad.position.x, -WorldEntity.BAR_WIDTH * 0.375), "Overhead bars shrink toward their left edge")
+	quad.free()
+	_assert(WorldEntity.resource_color("mana") != WorldEntity.resource_color("rage") and WorldEntity.resource_name("energy") == "Energy", "Rage, energy and mana have their own color and name")
+
+	var hero: WorldEntity = main._entities[main._local_entity_id]
+	hero._animate_bars(0.0)
+	hero.hp = hero.max_hp * 0.4
+	hero._animate_bars(0.016)
+	_assert(is_equal_approx(hero.get_shown_hp_ratio(), 0.4), "Damage drops the overhead HP bar at once")
+	hero.hp = hero.max_hp
+	hero._animate_bars(0.1)
+	var mid := hero.get_shown_hp_ratio()
+	_assert(mid > 0.4 and mid < 1.0, "Heals fill the overhead HP bar smoothly (shown %.2f)" % mid)
+	for i in 60:
+		hero._animate_bars(0.05)
+	_assert(is_equal_approx(hero.get_shown_hp_ratio(), 1.0), "The overhead bar settles on the server value")
+
+	var bar := GameHUD._make_bar(Color.RED, Color.BLACK)
+	root.add_child(bar)
+	hud.set_bar(bar, 200.0, 200.0)
+	hud.set_bar(bar, 200.0, 50.0)
+	_assert(is_equal_approx(bar.value, 200.0), "HUD bars ease instead of jumping")
+	for i in 30:
+		hud._process(0.05)
+	_assert(is_equal_approx(bar.value, 50.0), "HUD bars reach the server value")
+	GameHUD.set_bar_color(bar, Color.BLUE)
+	_assert((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color == Color.BLUE, "HUD bars can be recolored by resource type")
+	bar.free()
+
+	var ally := WorldEntity.new()
+	ally.configure(9001, WorldEntity.VisualRole.ALLY, "Ally Cleric", "", "")
+	ally.hp = 120.0
+	ally.max_hp = 300.0
+	ally.resource = 40.0
+	ally.max_resource = 100.0
+	ally.resource_type = "mana"
+	hud.update_party([ally])
+	_assert(hud.get_party_size() == 1 and hud._party_panel.visible, "Allies get a party frame")
+	hud.update_party([])
+	_assert(hud.get_party_size() == 0 and not hud._party_panel.visible, "Party frames leave with the ally")
+	ally.free()
 
 
 func _test_control_plane_api_parsing() -> void:
@@ -599,6 +646,12 @@ func _test_character_window_paper_doll() -> void:
 	var texts := _button_texts(win)
 	_assert(texts.has("Unequip") and texts.has("Bank") and not texts.has("Equip"), "Materials offer Bank/Destroy but not Equip")
 	_assert(CharacterWindow._item_tooltip(cudgel).contains("+18 Attack Power"), "Item tooltip lists stat modifiers")
+	var ready_row := win._work_order_row({"id": "wo-1", "recipe_id": "forge_x", "recipe": {"display_name": "Forge X"}, "requester_name": "Bo", "tip_gold": 250, "blocked": null}, "char-1")
+	_assert(_button_texts(ready_row).has("Craft") and _label_text(ready_row).contains("from Bo"), "A Work Order the crafter qualifies for offers Craft")
+	var blocked_row := win._work_order_row({"id": "wo-2", "recipe_id": "forge_y", "requester_name": "Bo", "tip_gold": 0, "blocked": "crafter does not know required profession Blacksmith"}, "char-1")
+	_assert(not _button_texts(blocked_row).has("Craft") and _label_text(blocked_row).contains("required profession"), "Blocked Work Orders explain why instead of offering Craft")
+	ready_row.free()
+	blocked_row.free()
 	win.free()
 	api.free()
 

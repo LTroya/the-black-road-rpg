@@ -20,3 +20,4 @@ pub mod loot_checkpoints;
 pub mod trade_acceptances;
 pub mod trades;
 pub mod welcome;
+pub mod work_orders;

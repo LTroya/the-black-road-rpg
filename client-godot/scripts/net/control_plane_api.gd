@@ -170,17 +170,27 @@ func craft_orders() -> Dictionary:
 	return await request(HTTPClient.METHOD_GET, "/craft-orders")
 
 
+## An empty `crafter_id` posts a public Work Order to the Crafting Board.
 func create_craft_order(requester_id: String, crafter_id: String, recipe_id: String, tip_gold: int) -> Dictionary:
-	return await request(HTTPClient.METHOD_POST, "/craft-orders", {
+	var body := {
 		"requester_id": requester_id,
-		"crafter_id": crafter_id,
 		"recipe_id": recipe_id,
 		"tip_gold": maxi(0, tip_gold),
-	})
+	}
+	if not crafter_id.is_empty():
+		body["crafter_id"] = crafter_id
+	return await request(HTTPClient.METHOD_POST, "/craft-orders", body)
 
 
-func fulfill_craft_order(order_id: String) -> Dictionary:
-	return await request(HTTPClient.METHOD_POST, "/craft-orders/%s/fulfillment" % order_id)
+## `crafter_id` claims a board Work Order for that character; live commissions ignore it.
+func fulfill_craft_order(order_id: String, crafter_id: String = "") -> Dictionary:
+	var body := {} if crafter_id.is_empty() else {"crafter_id": crafter_id}
+	return await request(HTTPClient.METHOD_POST, "/craft-orders/%s/fulfillment" % order_id, body)
+
+
+## Open Work Orders from other players; each says whether `crafter_id` can craft it.
+func work_orders(crafter_id: String) -> Dictionary:
+	return await request(HTTPClient.METHOD_GET, "/work-orders?crafter_id=%s" % crafter_id)
 
 
 func cancel_craft_order(order_id: String) -> Dictionary:

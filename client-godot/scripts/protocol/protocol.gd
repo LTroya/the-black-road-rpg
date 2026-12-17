@@ -237,6 +237,7 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"visual_rig_id": str(kind_dict.get("visual_rig_id", "")),
 		"level": int(kind_dict.get("level", 1)),
 		"xp": normalize_xp(kind_dict.get("xp", {})),
+		"resource_type": str(kind_dict.get("resource_type", "") if kind_dict.get("resource_type") != null else ""),
 		"boss_id": str(kind_dict.get("boss_id", "") if kind_dict.get("boss_id") != null else ""),
 		"monster_id": str(kind_dict.get("monster_id", "")),
 		"rank": str(kind_dict.get("rank", "")),

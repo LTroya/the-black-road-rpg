@@ -17,6 +17,11 @@ const TELEPORT_SNAP_DISTANCE := 8.0
 const MAX_SNAPSHOT_BUFFER := 16
 const DEFAULT_MODEL_HEIGHT := 2.1
 const DEFAULT_FOOTPRINT := 0.8
+const BAR_WIDTH := 1.4
+## Bar ratio per second when filling (heals, regen) and when the damage trail drains.
+const BAR_FILL_RATE := 1.6
+const TRAIL_DRAIN_RATE := 1.1
+const TRAIL_HOLD_SECS := 0.35
 
 enum VisualRole {
 	LOCAL_PLAYER,
@@ -36,6 +41,8 @@ var hp: float = 100.0
 var max_hp: float = 100.0
 var resource: float = 0.0
 var max_resource: float = 100.0
+## "rage" / "energy" / "mana" for heroes (from the descriptor), empty for monsters.
+var resource_type: String = ""
 ## Auto-attack reach from the descriptor; picks melee vs. ranged presentation.
 var attack_range: float = 2.4
 var active_statuses: Array = []
@@ -66,7 +73,16 @@ var _selection_ring_mat: StandardMaterial3D = null
 var _overhead_root: Node3D = null
 var _hp_fill_mesh: MeshInstance3D = null
 var _hp_fill_mat: StandardMaterial3D = null
+var _hp_trail_mesh: MeshInstance3D = null
 var _res_fill_mesh: MeshInstance3D = null
+var _res_fill_mat: StandardMaterial3D = null
+var _res_bg_mesh: MeshInstance3D = null
+var _bar_bg_mesh: MeshInstance3D = null
+## Displayed bar ratios ease toward the server values; the trail shows recent damage.
+var _hp_shown: float = -1.0
+var _hp_trail: float = -1.0
+var _trail_hold: float = 0.0
+var _res_shown: float = -1.0
 var _name_label: Label3D = null
 var _status_label: Label3D = null
 var _hit_flash_mat: StandardMaterial3D = null
@@ -109,6 +125,9 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 	max_hp = maxf(1.0, float(snap.get("max_hp", max_hp)))
 	resource = float(snap.get("resource", resource))
 	max_resource = maxf(1.0, float(snap.get("max_resource", max_resource)))
+	var maybe_resource := str(snap.get("resource_type", ""))
+	if not maybe_resource.is_empty():
+		resource_type = maybe_resource
 	attack_range = float(snap.get("attack_range", attack_range))
 	active_statuses = snap.get("active_statuses", [])
 	var hotbar: Array = snap.get("abilities", [])
@@ -307,6 +326,7 @@ func _process(delta: float) -> void:
 	_last_pos = position
 
 	_animate_feedback(delta)
+	_animate_bars(delta)
 
 
 func _animate_feedback(delta: float) -> void:
@@ -382,50 +402,13 @@ func _ensure_nodes() -> void:
 func _build_overhead_bars() -> void:
 	for child in _overhead_root.get_children():
 		child.queue_free()
-
-	# Backdrop strip
-	var bg_mat := StandardMaterial3D.new()
-	bg_mat.albedo_color = Color(0.07, 0.08, 0.11, 0.88)
-	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bg_mat.no_depth_test = true
-	var bg := MeshInstance3D.new()
-	var bg_quad := QuadMesh.new()
-	bg_quad.size = Vector2(1.48, 0.24)
-	bg.mesh = bg_quad
-	bg.material_override = bg_mat
-	_overhead_root.add_child(bg)
-
-	# HP Fill
-	_hp_fill_mat = StandardMaterial3D.new()
-	_hp_fill_mat.albedo_color = Color(0.24, 0.82, 0.42)
-	_hp_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_hp_fill_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_hp_fill_mat.no_depth_test = true
-	_hp_fill_mat.render_priority = 1
-	_hp_fill_mesh = MeshInstance3D.new()
-	var hp_quad := QuadMesh.new()
-	hp_quad.size = Vector2(1.4, 0.12)
-	_hp_fill_mesh.mesh = hp_quad
-	_hp_fill_mesh.material_override = _hp_fill_mat
-	_hp_fill_mesh.position = Vector3(0.0, 0.03, 0.0)
-	_overhead_root.add_child(_hp_fill_mesh)
-
-	# Resource Fill
-	var res_mat := StandardMaterial3D.new()
-	res_mat.albedo_color = Color(0.92, 0.62, 0.18)
-	res_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	res_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	res_mat.no_depth_test = true
-	res_mat.render_priority = 1
-	_res_fill_mesh = MeshInstance3D.new()
-	var res_quad := QuadMesh.new()
-	res_quad.size = Vector2(1.4, 0.055)
-	_res_fill_mesh.mesh = res_quad
-	_res_fill_mesh.material_override = res_mat
-	_res_fill_mesh.position = Vector3(0.0, -0.07, 0.0)
-	_overhead_root.add_child(_res_fill_mesh)
+	_bar_bg_mesh = _bar_quad(Vector2(BAR_WIDTH + 0.08, 0.17), Vector3(0.0, 0.03, 0.0), Color(0.05, 0.06, 0.08, 0.9), 1)
+	_hp_trail_mesh = _bar_quad(Vector2(BAR_WIDTH, 0.12), Vector3(0.0, 0.03, 0.0), Color(1.0, 0.86, 0.55), 2)
+	_hp_fill_mesh = _bar_quad(Vector2(BAR_WIDTH, 0.12), Vector3(0.0, 0.03, 0.0), Color(0.24, 0.82, 0.42), 3)
+	_hp_fill_mat = _hp_fill_mesh.material_override
+	_res_bg_mesh = _bar_quad(Vector2(BAR_WIDTH + 0.08, 0.08), Vector3(0.0, -0.085, 0.0), Color(0.05, 0.06, 0.08, 0.9), 1)
+	_res_fill_mesh = _bar_quad(Vector2(BAR_WIDTH, 0.05), Vector3(0.0, -0.085, 0.0), resource_color(resource_type), 3)
+	_res_fill_mat = _res_fill_mesh.material_override
 
 	# Name label above bar
 	_name_label = Label3D.new()
@@ -435,6 +418,7 @@ func _build_overhead_bars() -> void:
 	_name_label.pixel_size = 0.0055
 	_name_label.outline_size = 8
 	_name_label.position = Vector3(0.0, 0.28, 0.0)
+	_name_label.render_priority = 4
 	_overhead_root.add_child(_name_label)
 
 	# Active status badge line
@@ -446,6 +430,7 @@ func _build_overhead_bars() -> void:
 	_status_label.outline_size = 6
 	_status_label.modulate = Color(1.0, 0.84, 0.42)
 	_status_label.position = Vector3(0.0, 0.50, 0.0)
+	_status_label.render_priority = 4
 	_overhead_root.add_child(_status_label)
 
 
@@ -561,19 +546,21 @@ func _add_part(mesh: PrimitiveMesh, dims: Vector3, pos: Vector3, color: Color) -
 func _update_overhead_ui() -> void:
 	if _hp_fill_mesh == null:
 		return
-	var hp_ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
-	_hp_fill_mesh.scale.x = maxf(0.001, hp_ratio)
-
-	if visual_role == VisualRole.LOCAL_PLAYER or visual_role == VisualRole.ALLY:
-		_hp_fill_mat.albedo_color = Color(0.22, 0.84, 0.44)
-	else:
-		_hp_fill_mat.albedo_color = Color(0.88, 0.24, 0.22)
-
-	var show_res := (visual_role == VisualRole.LOCAL_PLAYER or visual_role == VisualRole.ALLY)
+	var friendly := visual_role == VisualRole.LOCAL_PLAYER or visual_role == VisualRole.ALLY
+	_hp_fill_mat.albedo_color = Color(0.22, 0.84, 0.44) if friendly else Color(0.88, 0.24, 0.22)
+	# Corpses keep their name for a moment but lose the bars.
+	var alive := hp > 0.0
+	for mesh in [_bar_bg_mesh, _hp_trail_mesh, _hp_fill_mesh]:
+		mesh.visible = alive
+	var show_res := alive and friendly and max_resource > 1.0
+	_res_bg_mesh.visible = show_res
 	_res_fill_mesh.visible = show_res
-	if show_res:
-		var res_ratio := clampf(resource / maxf(1.0, max_resource), 0.0, 1.0)
-		_res_fill_mesh.scale.x = maxf(0.001, res_ratio)
+	_res_fill_mat.albedo_color = resource_color(resource_type)
+	if _hp_shown < 0.0:
+		_hp_shown = hp_ratio()
+		_hp_trail = _hp_shown
+		_res_shown = resource_ratio()
+		_apply_bar_ratios()
 
 	_name_label.text = display_name
 	_name_label.modulate = rank_color(rank)
@@ -588,6 +575,94 @@ func _update_overhead_ui() -> void:
 				var rem := float(st.get("remaining_secs", 0.0))
 				parts.append("%s x%d (%.1fs)" % [sid, stacks, rem])
 		_status_label.text = " | ".join(parts)
+
+
+func hp_ratio() -> float:
+	return clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
+
+
+func resource_ratio() -> float:
+	return clampf(resource / maxf(1.0, max_resource), 0.0, 1.0)
+
+
+func get_shown_hp_ratio() -> float:
+	return _hp_shown
+
+
+## Bars ease toward the latest server values (never past them): drops show at once with a
+## fading trail, heals and regen fill smoothly.
+func _animate_bars(delta: float) -> void:
+	if _hp_fill_mesh == null or _hp_shown < 0.0:
+		return
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam != null:
+		_overhead_root.global_basis = cam.global_basis
+	var hp_target := hp_ratio()
+	if hp_target < _hp_shown:
+		_hp_shown = hp_target
+		_trail_hold = TRAIL_HOLD_SECS
+	else:
+		_hp_shown = move_toward(_hp_shown, hp_target, delta * BAR_FILL_RATE)
+	if _trail_hold > 0.0:
+		_trail_hold -= delta
+	else:
+		_hp_trail = move_toward(_hp_trail, _hp_shown, delta * TRAIL_DRAIN_RATE)
+	_hp_trail = maxf(_hp_trail, _hp_shown)
+	_res_shown = move_toward(_res_shown, resource_ratio(), delta * BAR_FILL_RATE * 1.5)
+	_apply_bar_ratios()
+
+
+func _apply_bar_ratios() -> void:
+	_set_bar_ratio(_hp_fill_mesh, _hp_shown)
+	_set_bar_ratio(_hp_trail_mesh, _hp_trail)
+	_set_bar_ratio(_res_fill_mesh, _res_shown)
+
+
+## Left-anchored fill: scale the quad and slide it so its left edge stays put.
+static func _set_bar_ratio(mesh: MeshInstance3D, ratio: float) -> void:
+	var r := clampf(ratio, 0.0, 1.0)
+	mesh.scale.x = maxf(0.001, r)
+	mesh.position.x = -BAR_WIDTH * (1.0 - r) * 0.5
+
+
+func _bar_quad(size: Vector2, pos: Vector3, color: Color, priority: int) -> MeshInstance3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Transparent so render_priority orders background < trail < fill without depth testing.
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	mat.render_priority = priority
+	var mi := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = size
+	mi.mesh = quad
+	mi.material_override = mat
+	mi.position = pos
+	_overhead_root.add_child(mi)
+	return mi
+
+
+static func resource_color(kind: String) -> Color:
+	match kind:
+		"rage":
+			return Color(0.9, 0.26, 0.2)
+		"energy":
+			return Color(0.98, 0.84, 0.26)
+		"mana":
+			return Color(0.26, 0.52, 1.0)
+	return Color(0.92, 0.62, 0.18)
+
+
+static func resource_name(kind: String) -> String:
+	match kind:
+		"rage":
+			return "Rage"
+		"energy":
+			return "Energy"
+		"mana":
+			return "Mana"
+	return "Resource"
 
 
 ## Status look comes from `AbilityVfx.STATUS_STYLES`; shields show as a bubble while they hold.

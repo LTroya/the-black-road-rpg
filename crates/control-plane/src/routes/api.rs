@@ -7,7 +7,7 @@ use crate::http::handlers::{
     auth_registrations, auth_tokens, catalog, catalog_recipes, character_equipment, character_inventory,
     character_items, character_professions, character_quest_turn_ins, character_quests, character_stats, characters,
     craft_order_fulfillments, craft_orders, lobbies, lobby_join_tokens, lobby_members,
-    lobby_starts, loot_checkpoints, trade_acceptances, trades,
+    lobby_starts, loot_checkpoints, trade_acceptances, trades, work_orders,
 };
 
 pub fn routes(route: &mut Router) {
@@ -71,6 +71,8 @@ pub fn routes(route: &mut Router) {
                 "/craft-orders/{craft_order}/fulfillment",
                 craft_order_fulfillments::store,
             );
+
+            route.get("/work-orders", work_orders::index);
 
             route.get("/lobbies", lobbies::index);
             route.post("/lobbies", lobbies::store);

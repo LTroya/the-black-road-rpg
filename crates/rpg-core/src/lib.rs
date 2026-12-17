@@ -119,6 +119,25 @@ mod tests {
             validate_fulfill_craft_order(&order, recipe, crafter, &master_bs),
             Ok(())
         );
+
+
+        let board_order = CraftOrder {
+            crafter_id: None,
+            ..order
+        };
+        let anyone = CharacterId::new_v4();
+        let mut anyone_bs = master_bs.clone();
+        anyone_bs[0].character_id = anyone;
+        assert_eq!(validate_fulfill_craft_order(&board_order, recipe, anyone, &anyone_bs), Ok(()));
+        assert_eq!(
+            validate_fulfill_craft_order(&board_order, recipe, requester, &anyone_bs),
+            Err(ProfessionError::OwnWorkOrder)
+        );
+        assert_eq!(crate::crafting::validate_post_work_order(crate::crafting::MAX_OPEN_WORK_ORDERS - 1), Ok(()));
+        assert_eq!(
+            crate::crafting::validate_post_work_order(crate::crafting::MAX_OPEN_WORK_ORDERS),
+            Err(ProfessionError::TooManyOpenWorkOrders)
+        );
     }
 
     #[test]

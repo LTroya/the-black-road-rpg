@@ -10,6 +10,7 @@ use crate::ids::{
     AbilityId, AccountId, BossId, CharacterId, ClassId, CraftOrderId, EntityId, ItemInstanceId,
     ItemTemplateId, LobbyId, MonsterId, RecipeId, StatusId, ZoneId,
 };
+use crate::classes::ResourceType;
 use crate::items::ItemRarity;
 use crate::monsters::MonsterRank;
 use crate::progression::{XpProgress, XP_MAX_PER_AWARD};
@@ -467,6 +468,9 @@ pub enum EntityKind {
         /// Experience bar (presentation copy; the curve lives in `rpg_core::progression`).
         #[serde(default)]
         xp: XpProgress,
+        /// Rage / energy / mana, so clients color and name the resource bar.
+        #[serde(default)]
+        resource_type: Option<ResourceType>,
     },
     TrainingDummy,
     Enemy {

@@ -54,6 +54,19 @@ var _announce_tween: Tween = null
 var _log_entries: Array[String] = []
 var _toast_box: VBoxContainer = null
 var _account_label: Label = null
+## ProgressBar -> server value it eases toward (drops fast, fills smoothly).
+var _bar_targets: Dictionary = {}
+## class id -> resource type, so the offline mock hero shows the right bar.
+var _class_resources: Dictionary = {}
+var _target_res_wrap: Control = null
+var _target_res_bar: ProgressBar = null
+var _target_res_text: Label = null
+var _target_id: int = 0
+var _left_column: VBoxContainer = null
+var _party_panel: PanelContainer = null
+var _party_list: VBoxContainer = null
+## entity id -> {name, hp, res, hp_text}
+var _party_rows: Dictionary = {}
 var _quest_panel: PanelContainer = null
 var _quest_list: VBoxContainer = null
 ## quest_id -> QuestView (server-built; the HUD only renders it).
@@ -75,12 +88,14 @@ func set_available_classes(classes: Array) -> void:
 		return
 	_class_select.clear()
 	_class_ids.clear()
+	_class_resources.clear()
 	for entry in classes:
 		if typeof(entry) == TYPE_DICTIONARY:
 			var cid := str(entry.get("id", ""))
 			var label := str(entry.get("display_name", cid))
 			if not cid.is_empty():
 				_class_ids.append(cid)
+				_class_resources[cid] = str(entry.get("resource_type", ""))
 				_class_select.add_item(label)
 
 
@@ -105,6 +120,7 @@ func get_hello_options() -> Dictionary:
 		"display_name": hero_name,
 		"class_id": class_id,
 		"level": 1,
+		"resource_type": _class_resources.get(class_id, ""),
 	}
 
 
@@ -140,9 +156,9 @@ func update_player_vitals(entity: WorldEntity) -> void:
 		return
 	if entity == null:
 		_player_name_label.text = "No Hero Entity"
-		_player_hp_bar.value = 0.0
+		set_bar(_player_hp_bar, 1.0, 0.0, true)
 		_player_hp_text.text = "0 / 0"
-		_player_res_bar.value = 0.0
+		set_bar(_player_res_bar, 1.0, 0.0, true)
 		_player_res_text.text = "0 / 0"
 		return
 
@@ -150,13 +166,12 @@ func update_player_vitals(entity: WorldEntity) -> void:
 		_player_name_label.text = "%s  ·  Level %d" % [entity.display_name, _player_level]
 	else:
 		_player_name_label.text = "%s (#%d)" % [entity.display_name, entity.entity_id]
-	_player_hp_bar.max_value = maxf(1.0, entity.max_hp)
-	_player_hp_bar.value = clampf(entity.hp, 0.0, entity.max_hp)
+	set_bar(_player_hp_bar, entity.max_hp, entity.hp)
 	_player_hp_text.text = "HP  %d / %d" % [roundi(entity.hp), roundi(entity.max_hp)]
 
-	_player_res_bar.max_value = maxf(1.0, entity.max_resource)
-	_player_res_bar.value = clampf(entity.resource, 0.0, entity.max_resource)
-	_player_res_text.text = "RES %d / %d" % [roundi(entity.resource), roundi(entity.max_resource)]
+	set_bar(_player_res_bar, entity.max_resource, entity.resource)
+	set_bar_color(_player_res_bar, WorldEntity.resource_color(entity.resource_type))
+	_player_res_text.text = "%s  %d / %d" % [WorldEntity.resource_name(entity.resource_type), roundi(entity.resource), roundi(entity.max_resource)]
 	update_hotbar(entity)
 
 
@@ -216,12 +231,23 @@ func update_target_vitals(entity: WorldEntity) -> void:
 		return
 	if entity == null:
 		_target_panel.visible = false
+		_target_id = 0
 		return
 
 	_target_panel.visible = true
-	_target_name_label.text = "%s  (#%d)" % [entity.display_name, entity.entity_id]
-	_target_hp_bar.max_value = maxf(1.0, entity.max_hp)
-	_target_hp_bar.value = clampf(entity.hp, 0.0, entity.max_hp)
+	# A new target snaps its bars instead of easing from the previous one.
+	var fresh := entity.entity_id != _target_id
+	_target_id = entity.entity_id
+	_target_name_label.text = entity.display_name
+	var friendly := entity.visual_role == WorldEntity.VisualRole.LOCAL_PLAYER or entity.visual_role == WorldEntity.VisualRole.ALLY
+	set_bar_color(_target_hp_bar, Color(0.20, 0.76, 0.40) if friendly else Color(0.82, 0.22, 0.20))
+	set_bar(_target_hp_bar, entity.max_hp, entity.hp, fresh)
+	var has_res := friendly and entity.max_resource > 1.0
+	_target_res_wrap.visible = has_res
+	if has_res:
+		set_bar(_target_res_bar, entity.max_resource, entity.resource, fresh)
+		set_bar_color(_target_res_bar, WorldEntity.resource_color(entity.resource_type))
+		_target_res_text.text = "%s  %d / %d" % [WorldEntity.resource_name(entity.resource_type), roundi(entity.resource), roundi(entity.max_resource)]
 	_target_hp_text.text = "%d / %d  (%.0f%%)" % [
 		roundi(entity.hp),
 		roundi(entity.max_hp),
@@ -350,6 +376,92 @@ func get_toast_count() -> int:
 	return _toast_box.get_child_count() if _toast_box != null else 0
 
 
+func _process(delta: float) -> void:
+	for key in _bar_targets.keys():
+		if not is_instance_valid(key):
+			_bar_targets.erase(key)
+			continue
+		var bar := key as ProgressBar
+		var target: float = _bar_targets[key]
+		var rate := bar.max_value * delta * (4.0 if target < bar.value else 1.6)
+		bar.value = move_toward(bar.value, target, rate)
+
+
+## Points a bar at a server value; it eases there in `_process` (`snap` jumps straight to it).
+func set_bar(bar: ProgressBar, max_value: float, value: float, snap: bool = false) -> void:
+	var new_max := maxf(1.0, max_value)
+	var target := clampf(value, 0.0, new_max)
+	if snap or not _bar_targets.has(bar) or absf(bar.max_value - new_max) > 0.5:
+		bar.max_value = new_max
+		bar.value = target
+	_bar_targets[bar] = target
+
+
+static func set_bar_color(bar: ProgressBar, color: Color) -> void:
+	var fill := bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill != null and fill.bg_color != color:
+		fill.bg_color = color
+
+
+## Small frames for every other hero in the room (HP + rage/energy/mana).
+func update_party(allies: Array) -> void:
+	if _party_list == null:
+		return
+	var seen := {}
+	for ally in allies:
+		var ent := ally as WorldEntity
+		if ent == null:
+			continue
+		seen[ent.entity_id] = true
+		if not _party_rows.has(ent.entity_id):
+			_party_rows[ent.entity_id] = _make_party_row()
+		var row: Dictionary = _party_rows[ent.entity_id]
+		row.name.text = ent.display_name + ("  (dead)" if ent.hp <= 0.0 else "")
+		set_bar(row.hp, ent.max_hp, ent.hp)
+		row.hp_text.text = "%d / %d" % [roundi(ent.hp), roundi(ent.max_hp)]
+		set_bar(row.res, ent.max_resource, ent.resource)
+		set_bar_color(row.res, WorldEntity.resource_color(ent.resource_type))
+		row.res.visible = ent.max_resource > 1.0
+	for id in _party_rows.keys():
+		if not seen.has(id):
+			var gone: Dictionary = _party_rows[id]
+			_bar_targets.erase(gone.hp)
+			_bar_targets.erase(gone.res)
+			gone.box.queue_free()
+			_party_rows.erase(id)
+	_party_panel.visible = not _party_rows.is_empty()
+
+
+func get_party_size() -> int:
+	return _party_rows.size()
+
+
+func _make_party_row() -> Dictionary:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 1)
+	_party_list.add_child(box)
+	var name_label := Label.new()
+	name_label.add_theme_font_size_override("font_size", 12)
+	name_label.add_theme_color_override("font_color", Color(0.86, 0.95, 0.88))
+	box.add_child(name_label)
+	var hp_wrap := Control.new()
+	hp_wrap.custom_minimum_size = Vector2(256, 14)
+	box.add_child(hp_wrap)
+	var hp := _make_bar(Color(0.20, 0.76, 0.40), Color(0.09, 0.18, 0.12))
+	hp.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hp_wrap.add_child(hp)
+	var hp_text := Label.new()
+	hp_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hp_text.add_theme_font_size_override("font_size", 9)
+	hp_wrap.add_child(hp_text)
+	var res := _make_bar(Color(0.26, 0.52, 1.0), Color(0.07, 0.09, 0.16))
+	res.custom_minimum_size = Vector2(256, 6)
+	box.add_child(res)
+	return {"box": box, "name": name_label, "hp": hp, "hp_text": hp_text, "res": res}
+
+
 ## Replaces the tracker with the hero's accepted quests (`Welcome.quests`).
 func set_quests(views: Array) -> void:
 	_quests.clear()
@@ -421,15 +533,31 @@ func _render_quests() -> void:
 
 
 func _build_quest_tracker(root: Control) -> void:
+	_left_column = VBoxContainer.new()
+	_left_column.name = "LeftColumn"
+	_left_column.offset_left = 12
+	_left_column.offset_right = 292
+	_left_column.offset_top = 96
+	_left_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_left_column.add_theme_constant_override("separation", 8)
+	root.add_child(_left_column)
+
+	_party_panel = PanelContainer.new()
+	_party_panel.name = "PartyFrames"
+	_party_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_party_panel.visible = false
+	_party_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.07, 0.08, 0.11, 0.78), Color(0.36, 0.62, 0.42, 0.6)))
+	_left_column.add_child(_party_panel)
+	_party_list = VBoxContainer.new()
+	_party_list.add_theme_constant_override("separation", 4)
+	_party_panel.add_child(_party_list)
+
 	_quest_panel = PanelContainer.new()
 	_quest_panel.name = "QuestTracker"
-	_quest_panel.offset_left = 12
-	_quest_panel.offset_right = 292
-	_quest_panel.offset_top = 96
 	_quest_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_quest_panel.visible = false
 	_quest_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.07, 0.08, 0.11, 0.72), Color(0.72, 0.56, 0.26, 0.5)))
-	root.add_child(_quest_panel)
+	_left_column.add_child(_quest_panel)
 	_quest_list = VBoxContainer.new()
 	_quest_list.add_theme_constant_override("separation", 2)
 	_quest_panel.add_child(_quest_list)
@@ -606,7 +734,7 @@ func _build_target_frame(root: Control) -> void:
 	_target_panel.offset_left = -180
 	_target_panel.offset_right = 180
 	_target_panel.offset_top = 94
-	_target_panel.offset_bottom = 168
+	_target_panel.offset_bottom = 184
 	_target_panel.visible = false
 	_target_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.08, 0.10, 0.90), Color(0.84, 0.28, 0.24, 0.85)))
 	root.add_child(_target_panel)
@@ -635,6 +763,19 @@ func _build_target_frame(root: Control) -> void:
 	_target_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_target_hp_text.add_theme_font_size_override("font_size", 12)
 	bar_wrap.add_child(_target_hp_text)
+
+	_target_res_wrap = Control.new()
+	_target_res_wrap.custom_minimum_size = Vector2(330, 12)
+	vbox.add_child(_target_res_wrap)
+	_target_res_bar = _make_bar(Color(0.26, 0.52, 1.0), Color(0.07, 0.09, 0.16))
+	_target_res_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_target_res_wrap.add_child(_target_res_bar)
+	_target_res_text = Label.new()
+	_target_res_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_target_res_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_target_res_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_target_res_text.add_theme_font_size_override("font_size", 9)
+	_target_res_wrap.add_child(_target_res_text)
 
 	_target_status_label = Label.new()
 	_target_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -799,6 +940,7 @@ static func _panel_style(bg: Color, border: Color) -> StyleBoxFlat:
 static func _make_bar(fill_color: Color, bg_color: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
+	bar.step = 0.0
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = bg_color
 	bg.set_corner_radius_all(3)

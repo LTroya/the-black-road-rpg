@@ -93,6 +93,13 @@ func _run() -> void:
 	var third := await host.learn_profession(hero.id, "jewelcrafter")
 	_check(second.ok and not third.ok and third.status in [409, 422], "Third profession is refused by the 2-profession cap (%s)" % third.error)
 
+	var recipes := await host.recipes()
+	var recipe_id := str(recipes.data[0].get("id", "")) if recipes.ok and recipes.data is Array and not recipes.data.is_empty() else ""
+	var no_mats := await host.create_craft_order(hero.id, "", recipe_id, 0)
+	_check(not no_mats.ok and no_mats.status == 422, "Posting a board Work Order without the materials is refused (%s)" % no_mats.error)
+	var board := await guest.work_orders(buddy.id)
+	_check(board.ok and board.data is Array, "Guest can browse the Crafting Board (%s)" % board.error)
+
 	var tradeable: Array = []
 	for item in inv.get("backpack", []):
 		if str(item.get("effective_bind_state", "")) != "soulbound":

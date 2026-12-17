@@ -407,6 +407,7 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 		iso_camera.set_follow_target(local_ent)
 	hud.update_player_vitals(local_ent)
 	hud.update_target_vitals(_entities.get(_selected_entity_id, null))
+	hud.update_party(_party_members())
 
 	var events: Array = snapshot.get("events", [])
 	# Ability damage arrives before its `ability_resolved`; remember those casters so only true
@@ -418,6 +419,15 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	for ev in events:
 		if typeof(ev) == TYPE_DICTIONARY:
 			_handle_combat_event(ev)
+
+
+func _party_members() -> Array:
+	var allies: Array = []
+	for eid in _entities.keys():
+		var ent: WorldEntity = _entities[eid]
+		if is_instance_valid(ent) and ent.visual_role == WorldEntity.VisualRole.ALLY:
+			allies.append(ent)
+	return allies
 
 
 func _spawn_from_descriptor(desc: Dictionary) -> WorldEntity:
@@ -900,6 +910,7 @@ func _clear_world_entities() -> void:
 	_set_waypoint({})
 	hud.update_player_vitals(null)
 	hud.update_target_vitals(null)
+	hud.update_party([])
 
 
 func _record_snapshot_timestamp() -> void:
@@ -940,6 +951,8 @@ static func _load_class_choices() -> Array:
 					current["id"] = _unquote(line.substr(4))
 				elif line.begins_with("display_name ="):
 					current["display_name"] = _unquote(line.substr(14))
+				elif line.begins_with("resource_type ="):
+					current["resource_type"] = _unquote(line.substr(15))
 			if current.has("id"):
 				results.append(current)
 			if not results.is_empty():
@@ -947,10 +960,10 @@ static func _load_class_choices() -> Array:
 
 	# Minimal fallback when exported standalone without `../data/classes.toml`.
 	return [
-		{"id": "spartan_warlord", "display_name": "Spartan Warlord"},
-		{"id": "cleric", "display_name": "Cleric"},
-		{"id": "assassin", "display_name": "Assassin"},
-		{"id": "magician", "display_name": "Magician"},
+		{"id": "spartan_warlord", "display_name": "Spartan Warlord", "resource_type": "rage"},
+		{"id": "cleric", "display_name": "Cleric", "resource_type": "mana"},
+		{"id": "assassin", "display_name": "Assassin", "resource_type": "energy"},
+		{"id": "magician", "display_name": "Magician", "resource_type": "mana"},
 	]
 
 

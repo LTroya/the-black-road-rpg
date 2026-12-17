@@ -34,6 +34,7 @@ var _hero_attack_target_id: int = 0
 var _hero_hp: float = 1200.0
 var _hero_max_hp: float = 1200.0
 var _hero_resource: float = 35.0
+var _hero_resource_type: String = ""
 var _hero_max_resource: float = 100.0
 var _hero_attack_cd: float = 0.0
 ## Offline sandbox hotbar (generic stand-ins, not class abilities: real rules live in game-server).
@@ -70,6 +71,7 @@ func connect_to_endpoint(
 	if _hero_name.is_empty():
 		_hero_name = "Vanguard"
 	_hero_class_id = str(hello_options.get("class_id", "spartan_warlord")).strip_edges()
+	_hero_resource_type = str(hello_options.get("resource_type", ""))
 	_reset_world()
 	_running = true
 	connected.emit("local://mock-30hz")
@@ -80,6 +82,7 @@ func connect_to_endpoint(
 			"display_name": _hero_name,
 			"kind": "player",
 			"class_id": _hero_class_id,
+			"resource_type": _hero_resource_type,
 			"visual_rig_id": "rig_%s" % _hero_class_id,
 			"level": _start_level(hello_options),
 			"xp": _mock_xp_progress(),

@@ -266,3 +266,110 @@ async fn cancelling_a_commission_returns_materials_and_refunds_the_tip(app: Appl
 
     Ok(())
 }
+
+#[laravel::test]
+async fn board_work_orders_are_claimed_by_the_first_qualified_crafter(app: Application) -> laravel::Result<()> {
+    let table = table(45).await?;
+    db::table("lobby_members").delete().await?;
+    let novice = create!(Character::factory() { account: &table.bob }).await?;
+
+    let posted = app
+        .post("/api/craft-orders")
+        .acting_as(&table.alice)
+        .json(json!({ "requester_id": table.requester.id, "recipe_id": RECIPE, "tip_gold": 300 }))
+        .await;
+    posted
+        .assert_created()
+        .assert_json_path("crafter_id", json!(null))
+        .assert_json_path("lobby_id", json!(null));
+    let order_id = posted.json()["id"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(Character::find_or_fail(table.requester.id).await?.gold, 700);
+
+    app.get("/api/work-orders")
+        .acting_as(&table.alice)
+        .await
+        .assert_ok()
+        .assert_json_path("", json!([]));
+
+    let board = app
+        .get(format!("/api/work-orders?crafter_id={}", table.crafter.id))
+        .acting_as(&table.bob)
+        .await;
+    board
+        .assert_ok()
+        .assert_json_path("0.id", order_id.clone())
+        .assert_json_path("0.requester_name", table.requester.name.clone())
+        .assert_json_path("0.blocked", json!(null));
+    app.get(format!("/api/work-orders?crafter_id={}", novice.id))
+        .acting_as(&table.bob)
+        .await
+        .assert_ok()
+        .assert_see("does not know required profession");
+    app.get(format!("/api/work-orders?crafter_id={}", table.requester.id))
+        .acting_as(&table.bob)
+        .await
+        .assert_not_found();
+
+    app.post(format!("/api/craft-orders/{order_id}/fulfillment"))
+        .acting_as(&table.bob)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["crafter_id"]);
+    app.post(format!("/api/craft-orders/{order_id}/fulfillment"))
+        .acting_as(&table.bob)
+        .json(json!({ "crafter_id": novice.id }))
+        .await
+        .assert_status(409);
+
+    app.post(format!("/api/craft-orders/{order_id}/fulfillment"))
+        .acting_as(&table.bob)
+        .json(json!({ "crafter_id": table.crafter.id }))
+        .await
+        .assert_ok()
+        .assert_json_path("status", "fulfilled")
+        .assert_json_path("crafter_id", table.crafter.id.to_string())
+        .assert_json_path("output_item.owner_character_id", table.requester.id.to_string());
+    assert_eq!(Character::find_or_fail(table.crafter.id).await?.gold, 300);
+    app.assert_database_empty("craft_order_escrow_items").await;
+
+    app.post(format!("/api/craft-orders/{order_id}/fulfillment"))
+        .acting_as(&table.bob)
+        .json(json!({ "crafter_id": table.crafter.id }))
+        .await
+        .assert_status(409);
+    app.get("/api/work-orders")
+        .acting_as(&table.bob)
+        .await
+        .assert_json_path("", json!([]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_board_caps_open_work_orders_per_character(app: Application) -> laravel::Result<()> {
+    let table = table(45).await?;
+    for _ in 0..rpg_core::crafting::MAX_OPEN_WORK_ORDERS {
+        create!(CraftOrder {
+            requester_id: table.requester.id,
+            crafter_id: None,
+            lobby_id: None,
+            recipe_id: RECIPE,
+            tip_gold: 0_i64,
+        })
+        .await?;
+    }
+
+    app.post("/api/craft-orders")
+        .acting_as(&table.alice)
+        .json(json!({ "requester_id": table.requester.id, "recipe_id": RECIPE }))
+        .await
+        .assert_status(409)
+        .assert_see("at most");
+    app.post("/api/craft-orders")
+        .acting_as(&table.alice)
+        .json(commission(&table, 0))
+        .await
+        .assert_created();
+
+    Ok(())
+}

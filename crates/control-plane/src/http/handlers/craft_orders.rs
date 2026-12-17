@@ -10,7 +10,9 @@ use crate::models::{Account, CraftOrder};
 #[validate(authenticated)]
 pub struct StoreCraftOrder {
     pub requester_id: Uuid,
-    pub crafter_id: Uuid,
+    /// Leave out to post a public Work Order to the Crafting Board.
+    #[serde(default)]
+    pub crafter_id: Option<Uuid>,
     #[validate(required, max_length(128))]
     pub recipe_id: String,
     #[serde(default)]
