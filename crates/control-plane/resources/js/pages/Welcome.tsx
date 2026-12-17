@@ -1,5 +1,10 @@
 import { Head } from '@inertiajs/react';
 
+// Bump after re-exporting the clients (scripts/export-*.sh) so no cached copy of a fixed filename is served.
+const CLIENT_BUILD = '2026-12-16-class-switch';
+const WINDOWS_CLIENT = `/downloads/BlackRoadRPG-windows-x86_64.zip?v=${CLIENT_BUILD}`;
+const LINUX_CLIENT = `/downloads/BlackRoadRPG-linux-x86_64.tar.gz?v=${CLIENT_BUILD}`;
+
 interface CatalogCounts {
     classes: number;
     abilities: number;
@@ -98,6 +103,20 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
 
                         <div className="flex flex-wrap gap-3 text-sm">
                             <a
+                                href={WINDOWS_CLIENT}
+                                download
+                                className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-4 py-2 font-semibold text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.18)] transition hover:bg-emerald-500/30 hover:text-white"
+                            >
+                                Download Windows Client (.zip)
+                            </a>
+                            <a
+                                href={LINUX_CLIENT}
+                                download
+                                className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-4 py-2 font-semibold text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.18)] transition hover:bg-emerald-500/30 hover:text-white"
+                            >
+                                Download Linux Client (.tar.gz)
+                            </a>
+                            <a
                                 href="/api/catalog"
                                 className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-4 py-2 font-medium text-amber-200 transition hover:bg-amber-500/25"
                             >
@@ -111,6 +130,43 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                             </a>
                         </div>
                     </header>
+
+                    {/* Milestone 1 Playable Client Banner */}
+                    <section
+                        aria-label="Playable Milestone 1 Client"
+                        className="flex flex-col justify-between gap-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-5 sm:flex-row sm:items-center"
+                    >
+                        <div className="space-y-1">
+                            <div className="flex items-center gap-2 text-xs font-semibold tracking-widest text-emerald-300 uppercase">
+                                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                                Milestone 1 Playable Build · Windows x64 · Linux x64
+                            </div>
+                            <p className="text-sm text-zinc-300">
+                                Unzip and run <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-amber-300">BlackRoadRPG.exe</code> (Windows) or extract and run{' '}
+                                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-amber-300">./BlackRoadRPG.x86_64</code> (Linux) — it connects automatically to the live 30 Hz Rust server at{' '}
+                                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-emerald-300">wss://blackroad.brokenbutfine.xyz/ws</code>.
+                            </p>
+                            <p className="text-xs text-zinc-400">
+                                Pick your hero ({classes.map((c) => c.displayName).join(', ')}) in the top bar. Controls: Right-click ground to move · Right-click dummy to auto-attack · <span className="text-zinc-200">S</span> stop · Left-click select · <span className="text-zinc-200">Space</span> center camera · <span className="text-zinc-200">Y</span> toggle lock
+                            </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col gap-2">
+                            <a
+                                href={WINDOWS_CLIENT}
+                                download
+                                className="inline-flex items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-4 py-2.5 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/35"
+                            >
+                                Get BlackRoadRPG-windows-x86_64.zip
+                            </a>
+                            <a
+                                href={LINUX_CLIENT}
+                                download
+                                className="inline-flex items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-4 py-2.5 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/35"
+                            >
+                                Get BlackRoadRPG-linux-x86_64.tar.gz
+                            </a>
+                        </div>
+                    </section>
 
                     {/* Live GameRegistry Counts */}
                     <section aria-label="Loaded RPG Registry">

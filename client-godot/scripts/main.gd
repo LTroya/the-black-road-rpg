@@ -9,7 +9,8 @@ extends Node3D
 ##   `Pong`, `Error`) to interpolated `WorldEntity` visuals, VFX, and HUD.
 
 const ENTITY_SCENE: PackedScene = preload("res://scenes/entities/world_entity.tscn")
-const DEFAULT_WS_URL := "ws://127.0.0.1:8100/ws"
+const PRODUCTION_WS_URL := "wss://blackroad.brokenbutfine.xyz/ws"
+const DEFAULT_LOCAL_WS_URL := "ws://127.0.0.1:8100/ws"
 
 @onready var zone_manager: ZoneManager = $ZoneManager
 @onready var entities_root: Node3D = $EntitiesRoot
@@ -49,14 +50,16 @@ func _ready() -> void:
 	var cli_ws := _get_cli_arg_value("--ws=")
 	var cli_fmt := _get_cli_arg_value("--format=").to_lower()
 	var force_mock := OS.get_cmdline_user_args().has("--mock") or OS.get_cmdline_args().has("--mock")
-	var initial_url := cli_ws if not cli_ws.is_empty() else (env_url if not env_url.is_empty() else DEFAULT_WS_URL)
+	var is_exported_build := OS.has_feature("template")  # Godot 4: "template" = exported build (no "standalone" tag)
+	var default_url := PRODUCTION_WS_URL if is_exported_build else DEFAULT_LOCAL_WS_URL
+	var initial_url := cli_ws if not cli_ws.is_empty() else (env_url if not env_url.is_empty() else default_url)
 	var wire_fmt := GameTransport.WireFormat.MSGPACK if cli_fmt == "msgpack" else GameTransport.WireFormat.JSON
 	hud.set_default_ws_url(initial_url)
 
-	if not force_mock and (not cli_ws.is_empty() or not env_url.is_empty()):
+	if not force_mock and (is_exported_build or not cli_ws.is_empty() or not env_url.is_empty()):
 		_connect_websocket(initial_url, wire_fmt, hud.get_hello_options())
 	else:
-		# Default to Local 30Hz Mock when launched standalone without a game-server URL,
+		# Default to Local 30Hz Mock when launched in editor/headless without a game-server URL,
 		# so Milestone 1 click-to-move & target dummy combat are immediately playable.
 		_start_local_mock(hud.get_hello_options())
 
@@ -98,6 +101,7 @@ func _wire_input() -> void:
 func _wire_hud() -> void:
 	hud.connect_ws_requested.connect(_connect_websocket)
 	hud.start_mock_requested.connect(_start_local_mock)
+	hud.hero_class_changed.connect(_on_hero_class_changed)
 	hud.disconnect_requested.connect(_disconnect_active)
 	hud.ability_slot_clicked.connect(func(slot: String) -> void: input_controller.trigger_ability_slot(slot))
 	hud.toggle_camera_lock_requested.connect(func() -> void: iso_camera.set_camera_locked(not iso_camera.camera_locked))
@@ -109,6 +113,15 @@ func _connect_websocket(url: String, wire_format: GameTransport.WireFormat, hell
 	hud.set_connection_state(false, "Connecting...", false)
 	hud.push_combat_log("[color=#7fb8ff]Connecting to %s (%s)...[/color]" % [url, "MsgPack" if wire_format == GameTransport.WireFormat.MSGPACK else "JSON"])
 	ws_transport.connect_to_endpoint(url, wire_format, hello_options)
+
+
+## The server only learns the hero class in the Hello handshake, so picking another class
+## rejoins on the same transport to spawn the new hero.
+func _on_hero_class_changed(hello_options: Dictionary) -> void:
+	if _active_transport == mock_transport:
+		_start_local_mock(hello_options)
+	elif _active_transport == ws_transport:
+		_connect_websocket(hud.get_ws_url(), hud.get_wire_format(), hello_options)
 
 
 func _start_local_mock(hello_options: Dictionary) -> void:
@@ -259,7 +272,7 @@ func _get_or_spawn_entity(eid: int, raw_ent: Dictionary) -> WorldEntity:
 	var desc: Dictionary = _descriptors.get(eid, raw_ent)
 	var role := _resolve_visual_role(eid, desc)
 	var label := str(desc.get("display_name", ""))
-	node.configure(eid, role, label)
+	node.configure(eid, role, label, str(desc.get("visual_rig_id", "")))
 	_entities[eid] = node
 	return node
 
@@ -335,7 +348,7 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var ability_id := str(ev.get("ability_id", ""))
 			var caster: WorldEntity = _entities.get(caster_id, null)
 			if caster != null:
-				caster.trigger_attack_feedback()
+				caster.trigger_cast_feedback(ability_id)
 			hud.push_combat_log("[color=#c5a3ff]Cast %s[/color]" % ability_id)
 
 		"boss_telegraph":

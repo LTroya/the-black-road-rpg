@@ -19,6 +19,7 @@ func _process(_delta: float) -> bool:
 	_test_protocol_client_messages_and_intents()
 	_test_protocol_server_messages()
 	_test_entity_snapshot_interpolation()
+	_test_character_rigs()
 	_test_mock_server_30hz_loop()
 	_test_main_scene_instantiation()
 
@@ -206,6 +207,40 @@ func _test_entity_snapshot_interpolation() -> void:
 	ent.free()
 
 
+func _test_character_rigs() -> void:
+	for class_id in ["spartan_warlord", "assassin", "cleric", "magician"]:
+		var rig_id := "rig_%s" % class_id
+		var rig := CharacterRig.create(rig_id)
+		_assert(rig != null, "CharacterRig loads %s.glb" % rig_id)
+		if rig == null:
+			continue
+		var clips := rig.clips()
+		var has_base := true
+		for clip in CharacterRig.BASE_CLIPS:
+			has_base = has_base and clips.has(clip)
+		_assert(has_base, "%s ships Idle/Run/Attack_Slash/Hit/Death" % rig_id)
+		_assert(not rig.signature_clips().is_empty(), "%s ships at least one signature clip" % rig_id)
+		_assert(not rig.meshes.is_empty(), "%s has skinned meshes" % rig_id)
+		rig.free()
+
+	var nova := CharacterRig.create("rig_magician")
+	root.add_child(nova)
+	nova.play_cast("magician_frost_nova")
+	_assert(nova.current_clip() == "Cast_FrostNova", "play_cast maps ability id to matching signature clip")
+	_assert(not nova.play_hit(), "Hit reaction does not interrupt a running cast")
+	nova.set_dead(true)
+	_assert(nova.current_clip() == "Death", "set_dead plays Death")
+	nova.free()
+
+	var ent := WorldEntity.new()
+	root.add_child(ent)
+	ent.configure(7, WorldEntity.VisualRole.LOCAL_PLAYER, "Rigged", "rig_cleric")
+	_assert(ent.has_rig(), "WorldEntity uses the class rig when visual_rig_id has a .glb")
+	ent.configure(7, WorldEntity.VisualRole.LOCAL_PLAYER, "Rigged", "rig_missing")
+	_assert(not ent.has_rig(), "WorldEntity falls back to the low-poly silhouette without a rig")
+	ent.free()
+
+
 func _test_mock_server_30hz_loop() -> void:
 	var mock := MockServerTransport.new()
 	var snapshots: Array = []
@@ -241,7 +276,26 @@ func _test_main_scene_instantiation() -> void:
 	_assert(instance.get_node("ZoneManager").current_zone_id == "sanctuary_town", "Loads sanctuary_town zone scene on _ready")
 	var entities_root := instance.get_node("EntitiesRoot")
 	_assert(entities_root.get_child_count() == 3, "Spawns hero + 2 training dummies from initial 30Hz mock snapshot")
+	_assert(_live_rig_ids(entities_root).has("rig_spartan_warlord"), "Default hero spawns with the Spartan Warlord rig")
+
+	var class_select: OptionButton = instance.get_node("HUD")._class_select
+	var magician_idx := -1
+	for i in class_select.item_count:
+		if class_select.get_item_text(i) == "Magician":
+			magician_idx = i
+	class_select.select(magician_idx)
+	class_select.item_selected.emit(magician_idx)
+	var rigs := _live_rig_ids(entities_root)
+	_assert(rigs.has("rig_magician") and not rigs.has("rig_spartan_warlord"), "Picking another class in the HUD respawns the hero with that class rig")
 	instance.free()
+
+
+func _live_rig_ids(entities_root: Node) -> Array:
+	var ids := []
+	for child in entities_root.get_children():
+		if child is WorldEntity and not child.is_queued_for_deletion() and child.has_rig():
+			ids.append(child.visual_rig_id)
+	return ids
 
 
 func _test_live_game_server_roundtrip(url: String, fmt: GameTransport.WireFormat) -> void:

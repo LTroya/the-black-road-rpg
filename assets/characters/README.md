@@ -1,0 +1,62 @@
+# Characters — shared Blender kit
+
+**Do not write a new 1,200-line `build_<name>.py` per character.** Everything common
+(mesh helpers, materials, the shared 26-bone rig, skinning, NLA animations, studio
+renders, 2x2 preview sheet, `.blend` save, Godot `.glb` export) lives in
+`_kit/brkit.py`. A character is one `character.py` with only what makes it unique.
+
+```
+assets/characters/
+  _kit/brkit.py          shared pipeline (edit here once, every character benefits)
+  _kit/build.py          CLI entry point
+  _template/             copy this to start a new character
+  <name>/character.py    palette + unique geometry + sockets (+ optional signature anims)
+  <name>/refs/           reference images
+```
+
+## Workflow
+
+```bash
+cp -r assets/characters/_template assets/characters/<name>   # then set NAME = "<name>"
+# iterate on shapes: one 512px front render, ~4 s
+blender -b --factory-startup --python assets/characters/_kit/build.py -- <name> --quick
+# final: 4 views + <name>_3d_preview.png + <name>.blend + client-godot/.../rig_<name>.glb, ~20 s
+blender -b --factory-startup --python assets/characters/_kit/build.py -- <name>
+# sandbox run that touches nothing in the repo
+blender -b --factory-startup --python assets/characters/_kit/build.py -- <name> --out /tmp/<name>
+```
+
+## `character.py` contract
+
+| Name | Required | What |
+|---|---|---|
+| `NAME` | yes | folder name; output is `rig_<NAME>.glb` |
+| `materials(kit) -> dict` | yes | palette, `{key: material}` |
+| `build(kit, mats) -> {"parts": {...}, "props": [...]}` | yes | `parts = {key: (mesh_obj, role)}`, `props = [Prop(obj, socket, loc, rot_deg)]` |
+| `animate(P)` | no | custom actions; default = `default_animations(P, ANIM_STYLE)` → Idle, Run, Attack_Slash, Hit, Death |
+| `ANIM_STYLE` | no | `one_hand` / `dual_wield` / `two_hand` / `caster` |
+| `RIG` | no | per-bone overrides `{bone: (head, tail, parent, connect, align_roll)}` (proportions, sockets, asymmetric cape chain) |
+| `SKIN` | no | torso / cape weight-band heights if proportions change a lot |
+| `STUDIO` | no | lights, views, world strength, resolution |
+| `RENDER_PREFIX`, `LOG_TAG`, `RIG_NAME` | no | naming |
+
+Roles: `torso`, `cape` (blended weights), and rigid `head`, `neck`, `chest`, `spine`, `pelvis`,
+`upperarm_l/r`, `forearm_l/r`, `hand_l/r`, `thigh_l/r`, `shin_l/r`, `foot_l/r`, or `bone:<BoneName>`.
+
+Kit building blocks: `add_loft`, `ellipse_ring`, `add_strap_segment`, `add_polyline_trim`,
+`cloth_panel` (capes/tabards/loincloths with torn hems), `basic_torso`, `basic_limbs`,
+`basic_head`, `make_material`, `make_gradient_cloth_material`, `mirror_sides`.
+Animation: `P.keyframes(name, [(frame, {bone: (rx, ry, rz)}, {bone: (x, y, z)}), ...])`
+or the imperative `P.set_rot / P.set_loc / P.key_all / P.push_action`.
+
+Conventions: faces -Y, +Z up, Right = -X, Left = +X, meters.
+Pose rotations: +X tilts a bone toward the front on EVERY bone (forearm +X bends the elbow,
+shin -X folds the knee, cape -X flares back). Pelvis location is bone-local `(x, up, forward)`.
+Check that actions really move: a character's `.blend` should have animated channels in every action. All characters share bone
+names, so Godot can reuse animations and attach items to `Socket_Hand_R/L`, `Socket_Back`, `Socket_Head`.
+
+## Reference
+
+All four heroes (`spartan_warlord`, `assassin`, `cleric`, `magician`) are built only through the
+kit. The Spartan and Assassin were ported from their original standalone scripts (since removed)
+with identical geometry; use any of them as a reference `character.py`.

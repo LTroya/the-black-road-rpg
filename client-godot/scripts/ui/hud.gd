@@ -5,6 +5,7 @@ extends CanvasLayer
 
 signal connect_ws_requested(url: String, wire_format: GameTransport.WireFormat, hello_options: Dictionary)
 signal start_mock_requested(hello_options: Dictionary)
+signal hero_class_changed(hello_options: Dictionary)
 signal disconnect_requested()
 signal ability_slot_clicked(slot: String)
 signal toggle_camera_lock_requested()
@@ -59,6 +60,16 @@ func set_available_classes(classes: Array) -> void:
 			if not cid.is_empty():
 				_class_ids.append(cid)
 				_class_select.add_item(label)
+
+
+func get_ws_url() -> String:
+	return _url_input.text if _url_input != null else ""
+
+
+func get_wire_format() -> GameTransport.WireFormat:
+	if _format_select == null:
+		return GameTransport.WireFormat.JSON
+	return _format_select.get_selected_id() as GameTransport.WireFormat
 
 
 func get_hello_options() -> Dictionary:
@@ -237,6 +248,7 @@ func _build_top_bar(root: Control) -> void:
 
 	_class_select = OptionButton.new()
 	_class_select.custom_minimum_size = Vector2(130, 28)
+	_class_select.item_selected.connect(func(_index: int) -> void: hero_class_changed.emit(get_hello_options()))
 	hbox.add_child(_class_select)
 
 	_format_select = OptionButton.new()

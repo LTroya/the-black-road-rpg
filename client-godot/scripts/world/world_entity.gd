@@ -5,8 +5,9 @@ extends Node3D
 ## Features:
 ## - Smooth 60–144 FPS snapshot interpolation from 20–30 Hz server ticks (ring buffer with
 ##   configurable render delay + teleport snap threshold).
-## - Stylized low-poly 3D silhouette (hero vs. training dummy vs. generic actor), driven by
-##   presentation role (never hardcoded class/item rules).
+## - Rigged hero model from `res://assets/models/characters/<visual_rig_id>.glb` (see
+##   `CharacterRig`) with Idle/Run/Attack/Hit/Death + signature clips; falls back to a stylized
+##   low-poly silhouette (hero vs. training dummy vs. generic actor) when no rig exists.
 ## - Selection/hover ground ring, overhead HP/resource bars, hit-flash & attack-lunge feedback.
 
 const INTERPOLATION_DELAY_SECS := 0.075
@@ -23,6 +24,7 @@ enum VisualRole {
 var entity_id: int = 0
 var display_name: String = ""
 var visual_role: VisualRole = VisualRole.HOSTILE
+var visual_rig_id: String = ""
 
 var hp: float = 100.0
 var max_hp: float = 100.0
@@ -38,6 +40,9 @@ var _hit_flash_timer: float = 0.0
 var _wobble_timer: float = 0.0
 var _lunge_timer: float = 0.0
 var _visual_built: bool = false
+var _rig: CharacterRig = null
+var _last_pos: Vector3 = Vector3.ZERO
+var _move_speed: float = 0.0
 
 var _model_root: Node3D = null
 var _body_meshes: Array[MeshInstance3D] = []
@@ -61,10 +66,11 @@ func _ready() -> void:
 	_ensure_nodes()
 
 
-func configure(id: int, role: VisualRole, label: String) -> void:
+func configure(id: int, role: VisualRole, label: String, rig_id: String = "") -> void:
 	entity_id = id
-	var role_changed := (visual_role != role)
+	var role_changed := (visual_role != role) or (visual_rig_id != rig_id)
 	visual_role = role
+	visual_rig_id = rig_id
 	display_name = label if not label.is_empty() else _default_label(id, role)
 	_ensure_nodes()
 	if role_changed or not _visual_built:
@@ -92,6 +98,7 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 
 	if _snapshots.is_empty():
 		position = next_pos
+		_last_pos = next_pos
 		rotation.y = next_facing
 		_snapshots.append({
 			"time": sample_time,
@@ -104,6 +111,7 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 			# Dash or waypoint teleport: clear stale samples and snap cleanly.
 			_snapshots.clear()
 			position = next_pos
+			_last_pos = next_pos
 			rotation.y = next_facing
 		_snapshots.append({
 			"time": sample_time,
@@ -128,11 +136,28 @@ func set_hovered(hovered: bool) -> void:
 
 func trigger_hit_feedback(is_crit: bool = false) -> void:
 	_hit_flash_timer = 0.14 if is_crit else 0.09
-	_wobble_timer = 0.24 if is_crit else 0.16
+	if _rig != null:
+		_rig.play_hit()
+	else:
+		_wobble_timer = 0.24 if is_crit else 0.16
 
 
 func trigger_attack_feedback() -> void:
-	_lunge_timer = 0.16
+	if _rig != null:
+		_rig.play_attack()
+	else:
+		_lunge_timer = 0.16
+
+
+func trigger_cast_feedback(ability_id: String) -> void:
+	if _rig != null:
+		_rig.play_cast(ability_id)
+	else:
+		_lunge_timer = 0.16
+
+
+func has_rig() -> bool:
+	return _rig != null
 
 
 func sample_interpolated_pose(render_time: float) -> Dictionary:
@@ -170,6 +195,15 @@ func _process(delta: float) -> void:
 		var target_facing: float = float(pose["facing"])
 		position = position.lerp(target_pos, clampf(delta * 26.0, 0.0, 1.0))
 		rotation.y = lerp_angle(rotation.y, target_facing, clampf(delta * 22.0, 0.0, 1.0))
+
+	if _rig != null:
+		var step := position - _last_pos
+		step.y = 0.0
+		var instant_speed := minf(step.length() / maxf(delta, 0.0001), 20.0)
+		_move_speed = lerpf(_move_speed, instant_speed, clampf(delta * 10.0, 0.0, 1.0))
+		_rig.set_dead(hp <= 0.0)
+		_rig.update_locomotion(_move_speed)
+	_last_pos = position
 
 	_animate_feedback(delta)
 
@@ -318,6 +352,15 @@ func _rebuild_low_poly_mesh() -> void:
 	for child in _model_root.get_children():
 		child.queue_free()
 	_body_meshes.clear()
+	_rig = null
+
+	if visual_role != VisualRole.DUMMY:
+		_rig = CharacterRig.create(visual_rig_id)
+		if _rig != null:
+			_model_root.add_child(_rig)
+			_body_meshes.append_array(_rig.meshes)
+			_visual_built = true
+			return
 
 	match visual_role:
 		VisualRole.LOCAL_PLAYER, VisualRole.ALLY:

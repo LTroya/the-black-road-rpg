@@ -1,10 +1,14 @@
 # Production & local deployment on ltroya-local-server.
-# Public URL: https://blackroad.brokenbutfine.xyz (Cloudflare Tunnel -> Traefik -> black-road-rpg:8000)
-# Layer 1 Control Plane (Laravel Rust) + PostgreSQL 17.
+# Public URL: https://blackroad.brokenbutfine.xyz (Cloudflare Tunnel -> Traefik)
+#   - /ws*        -> Layer 2 Pure Rust 30 Hz Game Server (black-road-rpg-game-server:8100)
+#   - /*          -> Layer 1 Laravel Rust Control Plane (black-road-rpg:8000)
+#   - /downloads/ -> Exported client builds mounted read-only from ./dist
 # Secrets live in .env (chmod 600, never committed). See .env.example.
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: runtime
     image: black-road-rpg:latest
     container_name: black-road-rpg
     restart: unless-stopped
@@ -21,6 +25,8 @@ services:
       CACHE_STORE: database
       QUEUE_CONNECTION: database
       INERTIA_SSR: "false"
+    volumes:
+      - ./dist:/app/public/downloads:ro
     depends_on:
       db:
         condition: service_healthy
@@ -29,9 +35,42 @@ services:
       - traefik.docker.network=proxy
       - traefik.http.routers.black-road-rpg.rule=Host(`blackroad.brokenbutfine.xyz`)
       - traefik.http.routers.black-road-rpg.entrypoints=web
+      - traefik.http.routers.black-road-rpg.priority=10
       - traefik.http.services.black-road-rpg.loadbalancer.server.port=8000
       - traefik.http.routers.black-road-rpg.middlewares=black-road-rpg-https
       - traefik.http.middlewares.black-road-rpg-https.headers.customrequestheaders.X-Forwarded-Proto=https
+      # /downloads: same app, but tell Cloudflare not to cache client builds (fixed filenames
+      # would otherwise serve a stale .zip for hours after every re-export).
+      - traefik.http.routers.black-road-rpg-dl.rule=Host(`blackroad.brokenbutfine.xyz`) && PathPrefix(`/downloads`)
+      - traefik.http.routers.black-road-rpg-dl.entrypoints=web
+      - traefik.http.routers.black-road-rpg-dl.priority=50
+      - traefik.http.routers.black-road-rpg-dl.service=black-road-rpg
+      - traefik.http.routers.black-road-rpg-dl.middlewares=black-road-rpg-https,black-road-rpg-nocache
+      - traefik.http.middlewares.black-road-rpg-nocache.headers.customresponseheaders.Cache-Control=no-cache
+    networks:
+      - proxy
+      - internal
+
+  game-server:
+    build:
+      context: .
+      target: game-server
+    image: black-road-rpg-game-server:latest
+    container_name: black-road-rpg-game-server
+    restart: unless-stopped
+    environment:
+      GAME_SERVER_BIND: "0.0.0.0:8100"
+      RPG_DATA_DIR: "/app/data"
+      GAME_SERVER_TICK_HZ: "30"
+      RUST_LOG: "game_server=info,rpg_core=info"
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.black-road-rpg-ws.rule=Host(`blackroad.brokenbutfine.xyz`) && PathPrefix(`/ws`)
+      - traefik.http.routers.black-road-rpg-ws.entrypoints=web
+      - traefik.http.routers.black-road-rpg-ws.priority=100
+      - traefik.http.services.black-road-rpg-ws.loadbalancer.server.port=8100
+      - traefik.http.routers.black-road-rpg-ws.middlewares=black-road-rpg-https
     networks:
       - proxy
       - internal
