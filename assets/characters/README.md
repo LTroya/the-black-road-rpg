@@ -34,7 +34,7 @@ blender -b --factory-startup --python assets/characters/_kit/build.py -- <name> 
 | `materials(kit) -> dict` | yes | palette, `{key: material}` |
 | `build(kit, mats) -> {"parts": {...}, "props": [...]}` | yes | `parts = {key: (mesh_obj, role)}`, `props = [Prop(obj, socket, loc, rot_deg)]` |
 | `animate(P)` | no | custom actions; default = `default_animations(P, ANIM_STYLE)` → Idle, Run, Attack_Slash, Hit, Death (+ Attack_Cast for `caster`) |
-| `ANIM_STYLE` | no | `one_hand` / `dual_wield` / `two_hand` / `caster` |
+| `ANIM_STYLE` | no | `one_hand` / `dual_wield` / `two_hand` / `caster` / `archer` (bow in the left hand: ready Idle + an `Attack_Cast` draw-and-loose; `archer_draw_pose` builds custom shots) |
 | `RIG` | no | per-bone overrides `{bone: (head, tail, parent, connect, align_roll)}` (proportions, sockets, asymmetric cape chain) |
 | `SKIN` | no | torso / cape weight-band heights if proportions change a lot |
 | `STUDIO` | no | lights, views, world strength, resolution |
@@ -81,6 +81,6 @@ Cinderwood: `cinderling` (reuses `grovekin`'s chibi rig and animations with its 
 chest, tail on the Cape chain).
 Sunken Temple: `drowned_votary` (+ `abyssal_votary`, a 1.2x variant with its own palette) and its boss
 `echo_warden` (a bell-bodied construct with a custom `RIG`). Titan: `shattered_colossus` and `colossus_shardling`.
-All four heroes (`spartan_warlord`, `assassin`, `cleric`, `magician`) are built only through the
-kit. The Spartan and Assassin were ported from their original standalone scripts (since removed)
+All six heroes (`spartan_warlord`, `assassin`, `cleric`, `magician`, `ranger`, `hexweaver`) are built only through the
+kit. The Ranger holds its bow (modelled along ±Y, string on +Z) in the left hand; the Hexweaver is a `caster` with a crook staff. The Spartan and Assassin were ported from their original standalone scripts (since removed)
 with identical geometry; use any of them as a reference `character.py`.

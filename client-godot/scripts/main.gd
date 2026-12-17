@@ -29,6 +29,8 @@ const CAST_ERROR_TEXT := {
 const BOSS_BAR_RANGE := 45.0
 ## Ranged auto-attack bolt (presentation only; abilities keep their own vfx_id styles).
 const RANGED_BOLT_COLOR := Color(0.62, 0.8, 1.0)
+const DOT_POPUP_COLOR := Color(0.72, 0.5, 1.0)
+const BAKED_CLASSES_PATH := "res://data/classes.json"
 const PRODUCTION_WS_URL := "wss://blackroad.brokenbutfine.xyz/ws"
 const DEFAULT_LOCAL_WS_URL := "ws://127.0.0.1:8100/ws"
 
@@ -537,14 +539,17 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var is_crit := bool(ev.get("is_crit", false))
 			var blocked := float(ev.get("blocked", 0.0))
 
+			var periodic := bool(ev.get("periodic", false))
+
 			var src_ent: WorldEntity = _entities.get(src_id, null)
 			var tgt_ent: WorldEntity = _entities.get(tgt_id, null)
-			if src_ent != null:
+			# A damage-over-time tick is the curse eating the target, not a new swing or shot.
+			if src_ent != null and not periodic:
 				src_ent.trigger_attack_feedback()
 				if tgt_ent != null and src_ent.is_ranged_attacker() and not _ability_casters_this_tick.has(src_id):
 					AbilityVfx.spawn_bolt(vfx_root, src_ent.get_cast_origin(), tgt_ent.get_head_world_position() - Vector3.UP * 0.5, RANGED_BOLT_COLOR)
 			if tgt_ent != null:
-				tgt_ent.trigger_hit_feedback(is_crit)
+				tgt_ent.trigger_hit_feedback(is_crit, not periodic)
 				var popup_txt := ("CRIT %d!" % roundi(amount)) if is_crit else ("-%d" % roundi(amount))
 				if blocked > 0.5:
 					popup_txt += " (%d blk)" % roundi(blocked)
@@ -552,12 +557,15 @@ func _handle_combat_event(ev: Dictionary) -> void:
 				if absorbed > 0.5:
 					popup_txt += " (%d absorbed)" % roundi(absorbed)
 				var col := Color(1.0, 0.78, 0.22) if is_crit else Color(1.0, 0.34, 0.28)
+				if periodic:
+					col = DOT_POPUP_COLOR
 				hud.spawn_floating_text(cam, tgt_ent.get_head_world_position(), popup_txt, col, is_crit)
 
 			var tgt_name := tgt_ent.display_name if tgt_ent != null else "#%d" % tgt_id
 			var crit_tag := " [color=#ffd166](CRIT!)[/color]" if is_crit else ""
 			var blk_tag := (" [color=#9ec5fe](%d blocked)[/color]" % roundi(blocked)) if blocked > 0.5 else ""
-			hud.push_combat_log("[color=#ff756b]Hit %s for %d[/color]%s%s" % [tgt_name, roundi(amount), crit_tag, blk_tag])
+			var verb := "%s withers for" % tgt_name if periodic else "Hit %s for" % tgt_name
+			hud.push_combat_log("[color=#ff756b]%s %d[/color]%s%s" % [verb, roundi(amount), crit_tag, blk_tag])
 
 		"healing_done":
 			var tgt_id := int(ev.get("target", 0))
@@ -1109,41 +1117,65 @@ func _compute_snapshot_hz() -> float:
 
 
 ## Reads available class IDs & display names from `../data/classes.toml` when running from the
-## repo so the lobby/connect selector stays data-driven without hardcoding class rules.
+## repo, or from `res://data/classes.json` (baked by `scripts/bake-client-data.py` at export) in a
+## shipped build, so the lobby/connect selector stays data-driven without hardcoding class rules.
 static func _load_class_choices() -> Array:
-	var results: Array = []
-	var candidate_paths := [
-		ProjectSettings.globalize_path("res://../data/classes.toml"),
-		"data/classes.toml",
-	]
-	for p in candidate_paths:
+	for p in [ProjectSettings.globalize_path("res://../data/classes.toml"), "data/classes.toml"]:
 		if FileAccess.file_exists(p):
-			var text := FileAccess.get_file_as_string(p)
-			var current := {}
-			for raw_line in text.split("\n"):
-				var line := raw_line.strip_edges()
-				if line == "[[classes]]":
-					if current.has("id"):
-						results.append(current)
-					current = {}
-				elif line.begins_with("id ="):
-					current["id"] = _unquote(line.substr(4))
-				elif line.begins_with("display_name ="):
-					current["display_name"] = _unquote(line.substr(14))
-				elif line.begins_with("resource_type ="):
-					current["resource_type"] = _unquote(line.substr(15))
-			if current.has("id"):
-				results.append(current)
-			if not results.is_empty():
-				return results
+			var from_toml := _classes_from_toml(FileAccess.get_file_as_string(p))
+			if not from_toml.is_empty():
+				return from_toml
+	if FileAccess.file_exists(BAKED_CLASSES_PATH):
+		var from_json := _classes_from_json(FileAccess.get_file_as_string(BAKED_CLASSES_PATH))
+		if not from_json.is_empty():
+			return from_json
 
-	# Minimal fallback when exported standalone without `../data/classes.toml`.
+	# Last resort for a build exported without the baked catalog: the server still validates.
 	return [
 		{"id": "spartan_warlord", "display_name": "Spartan Warlord", "resource_type": "rage"},
 		{"id": "cleric", "display_name": "Cleric", "resource_type": "mana"},
 		{"id": "assassin", "display_name": "Assassin", "resource_type": "energy"},
 		{"id": "magician", "display_name": "Magician", "resource_type": "mana"},
 	]
+
+
+static func _classes_from_toml(text: String) -> Array:
+	var results: Array = []
+	var current := {}
+	for raw_line in text.split("\n"):
+		var line := raw_line.strip_edges()
+		if line == "[[classes]]":
+			if current.has("id"):
+				results.append(current)
+			current = {}
+		elif line.begins_with("id ="):
+			current["id"] = _unquote(line.substr(4))
+		elif line.begins_with("display_name ="):
+			current["display_name"] = _unquote(line.substr(14))
+		elif line.begins_with("resource_type ="):
+			current["resource_type"] = _unquote(line.substr(15))
+		elif line.begins_with("attack_range ="):
+			current["attack_range"] = float(line.substr(14).strip_edges())
+	if current.has("id"):
+		results.append(current)
+	return results
+
+
+static func _classes_from_json(text: String) -> Array:
+	var parsed: Variant = JSON.parse_string(text)
+	var results: Array = []
+	if parsed is Array:
+		for c in parsed:
+			if c is Dictionary and c.has("id"):
+				var entry := {
+					"id": str(c["id"]),
+					"display_name": str(c.get("display_name", c["id"])),
+					"resource_type": str(c.get("resource_type", "")),
+				}
+				if c.has("attack_range"):
+					entry["attack_range"] = float(c["attack_range"])
+				results.append(entry)
+	return results
 
 
 static func _unquote(raw: String) -> String:

@@ -623,6 +623,9 @@ pub enum CombatEvent {
         /// Damage soaked by shields before reaching HP.
         #[serde(default)]
         absorbed: f32,
+        /// A damage-over-time tick (no swing or projectile from the source).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        periodic: bool,
     },
     HealingDone {
         source: EntityId,

@@ -12,7 +12,7 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use rpg_core::abilities::DamageSchool;
-use rpg_core::casting::{tick_statuses, CastError};
+use rpg_core::casting::{advance_periodic, tick_statuses, CastError};
 use rpg_core::combat::{auto_attack_interval_secs, auto_attack_raw_damage, DamageRequest};
 use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{
@@ -389,15 +389,25 @@ impl RoomSim {
 
         // Advance cooldowns and status durations for every entity.
         let registry = Arc::clone(&self.registry);
+        let mut periodic = Vec::new();
         for entity in self.entities.values_mut() {
             entity.attack_cooldown_secs = (entity.attack_cooldown_secs - dt).max(0.0);
             entity.ability_cooldowns.retain(|_, remaining| {
                 *remaining -= dt;
                 *remaining > 0.0
             });
+            let ticks = advance_periodic(&mut entity.statuses, &registry, dt);
+            if !ticks.is_empty() {
+                periodic.push((entity.id, ticks));
+            }
             if tick_statuses(&mut entity.statuses, &registry, dt) {
                 entity.refresh_stats(&registry);
             }
+        }
+        // Damage/heal-over-time ticks land in entity-id order so runs stay deterministic.
+        periodic.sort_by_key(|(id, _)| *id);
+        for (target, ticks) in periodic {
+            self.apply_periodic_ticks(target, ticks);
         }
 
         // Monster brains pick targets / skills before everyone moves and swings.

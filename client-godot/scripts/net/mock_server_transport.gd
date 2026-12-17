@@ -35,6 +35,8 @@ var _hero_hp: float = 1200.0
 var _hero_max_hp: float = 1200.0
 var _hero_resource: float = 35.0
 var _hero_resource_type: String = ""
+## Class attack range from the class list (ranged heroes shoot from afar in the sandbox too).
+var _hero_attack_range: float = HERO_ATTACK_RANGE
 var _hero_max_resource: float = 100.0
 var _hero_attack_cd: float = 0.0
 ## Offline sandbox hotbar (generic stand-ins, not class abilities: real rules live in game-server).
@@ -72,6 +74,8 @@ func connect_to_endpoint(
 		_hero_name = "Vanguard"
 	_hero_class_id = str(hello_options.get("class_id", "spartan_warlord")).strip_edges()
 	_hero_resource_type = str(hello_options.get("resource_type", ""))
+	var class_range := float(hello_options.get("attack_range", 0.0))
+	_hero_attack_range = class_range if class_range > 0.0 else HERO_ATTACK_RANGE
 	_reset_world()
 	_running = true
 	connected.emit("local://mock-30hz")
@@ -93,7 +97,7 @@ func connect_to_endpoint(
 			"max_hp": _hero_max_hp,
 			"resource": _hero_resource,
 			"max_resource": _hero_max_resource,
-			"attack_range": HERO_ATTACK_RANGE,
+			"attack_range": _hero_attack_range,
 			"move_speed": HERO_MOVE_SPEED,
 			"active_statuses": [],
 			"abilities": MOCK_HOTBAR.duplicate(true),
@@ -216,8 +220,8 @@ func step_tick(dt: float) -> void:
 		var dist := to_target.length()
 		if dist > 0.001:
 			_hero_facing = atan2(to_target.x, to_target.z)
-		if dist > HERO_ATTACK_RANGE:
-			var step := minf(HERO_MOVE_SPEED * dt, dist - HERO_ATTACK_RANGE + 0.05)
+		if dist > _hero_attack_range:
+			var step := minf(HERO_MOVE_SPEED * dt, dist - _hero_attack_range + 0.05)
 			_hero_pos = _clamp_arena(_hero_pos + to_target.normalized() * step)
 		elif _hero_attack_cd <= 0.0:
 			_perform_auto_attack(_hero_attack_target_id)

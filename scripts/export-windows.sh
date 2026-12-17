@@ -8,6 +8,7 @@ OUT_ZIP="$ROOT_DIR/dist/BlackRoadRPG-windows-x86_64.zip"
 mkdir -p "$DIST_WIN"
 rm -f "$DIST_WIN/BlackRoadRPG.exe" "$DIST_WIN/BlackRoadRPG.pck"
 
+python3 "$ROOT_DIR/scripts/bake-client-data.py"
 godot --headless --path "$ROOT_DIR/client-godot" --export-release "Windows Desktop" "$DIST_WIN/BlackRoadRPG.exe"
 # Godot can fail (e.g. missing export templates) without a non-zero exit: keep the published
 # archive until a new binary really exists.

@@ -48,7 +48,7 @@ mod tests {
         let registry = GameRegistry::load_from_dir(&data_dir)
             .expect("sample data/*.toml files should parse and satisfy referential integrity");
 
-        assert_eq!(registry.classes.len(), 4);
+        assert_eq!(registry.classes.len(), 6);
         assert!(registry.recipes.contains_key(&RecipeId::from("forge_adamantium_greatsword")));
         assert_eq!(registry.economy.respec, crate::economy::RespecPricing::default());
     }

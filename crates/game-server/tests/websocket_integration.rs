@@ -337,7 +337,7 @@ async fn rejects_unknown_class_and_exposes_health_and_rooms_http() {
     let body = response.split("\r\n\r\n").nth(1).unwrap();
     let json: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(json["status"], "ok");
-    assert_eq!(json["classes_loaded"], 4);
+    assert_eq!(json["classes_loaded"], 6);
     assert_eq!(json["active_rooms"], 1);
 }
 

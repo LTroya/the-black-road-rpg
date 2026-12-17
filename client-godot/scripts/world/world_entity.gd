@@ -193,8 +193,11 @@ func set_hovered(hovered: bool) -> void:
 	_update_ring_visual()
 
 
-func trigger_hit_feedback(is_crit: bool = false) -> void:
+## `flinch = false` (damage-over-time ticks) only flashes, so a cursed target keeps moving.
+func trigger_hit_feedback(is_crit: bool = false, flinch: bool = true) -> void:
 	_hit_flash_timer = 0.14 if is_crit else 0.09
+	if not flinch:
+		return
 	if _rig != null:
 		_rig.play_hit()
 	else:

@@ -175,6 +175,17 @@ impl GameRegistry {
             }
         }
 
+        for status in self.statuses.values() {
+            let ticks = status.tick_interval_secs.is_some_and(|i| i > 0.0)
+                && status.tick_formula.is_some();
+            if status.is_periodic() != ticks {
+                return Err(RegistryError::InvalidData(format!(
+                    "status '{}': damage/heal-over-time statuses (and only they) need tick_interval_secs > 0 and a tick_formula",
+                    status.id
+                )));
+            }
+        }
+
         for item in self.items.values() {
             if let Some(set_id) = &item.set_id
                 && !self.sets.contains_key(set_id)

@@ -10,6 +10,7 @@
 # Godot 4 client
 client-godot/.godot/
 client-godot/export_presets.cfg
+client-godot/data/
 dist/
 
 # OS / Editors

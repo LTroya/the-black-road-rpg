@@ -6,7 +6,7 @@ extends Node3D
 ##        R = toggle turntable · 1-9 = jump to clip index
 ## Shots: append `-- --shots=/abs/dir` to save one PNG per step (mid-clip) and quit.
 
-const ROSTER: Array[String] = ["spartan_warlord", "assassin", "cleric", "magician"]
+const ROSTER: Array[String] = ["spartan_warlord", "assassin", "cleric", "magician", "ranger", "hexweaver"]
 const SPACING := 2.1
 const LOOP_HOLD_SECS := 2.6
 const ONESHOT_PAD_SECS := 0.7

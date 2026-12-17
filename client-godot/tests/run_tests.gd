@@ -238,7 +238,11 @@ func _test_entity_snapshot_interpolation() -> void:
 
 
 func _test_character_rigs() -> void:
-	for class_id in ["spartan_warlord", "assassin", "cleric", "magician"]:
+	var class_ids: Array = []
+	for c in MainClient._load_class_choices():
+		class_ids.append(str(c["id"]))
+	_assert(class_ids.has("ranger") and class_ids.has("hexweaver") and class_ids.size() >= 6, "The class list comes from data/classes.toml (%s)" % [class_ids])
+	for class_id in class_ids:
 		var rig_id := "rig_%s" % class_id
 		var rig := CharacterRig.create(rig_id)
 		_assert(rig != null, "CharacterRig loads %s.glb" % rig_id)
@@ -250,11 +254,30 @@ func _test_character_rigs() -> void:
 			has_base = has_base and clips.has(clip)
 		_assert(has_base, "%s ships Idle/Run/Attack_Slash/Hit/Death" % rig_id)
 		_assert(not rig.signature_clips().is_empty(), "%s ships at least one signature clip" % rig_id)
-		var caster: bool = class_id in ["cleric", "magician"]
-		_assert(rig.attack_clip(true) == ("Attack_Cast" if caster else "Attack_Slash"), "%s ranged auto-attack clip is %s" % [rig_id, rig.attack_clip(true)])
+		var ranged: bool = class_id in ["cleric", "magician", "ranger", "hexweaver"]
+		_assert(rig.attack_clip(true) == ("Attack_Cast" if ranged else "Attack_Slash"), "%s ranged auto-attack clip is %s" % [rig_id, rig.attack_clip(true)])
 		_assert(rig.attack_clip(false) == "Attack_Slash", "%s melee auto-attack clip is Attack_Slash" % rig_id)
 		_assert(not rig.meshes.is_empty(), "%s has skinned meshes" % rig_id)
 		rig.free()
+
+	var ranger := CharacterRig.create("rig_ranger")
+	var hexweaver := CharacterRig.create("rig_hexweaver")
+	if ranger != null and hexweaver != null:
+		var ranger_map := {"ranger_piercing_arrow": "Piercing_Arrow", "ranger_hunters_mark": "Hunters_Mark",
+			"ranger_snare_volley": "Snare_Volley", "ranger_heartseeker": "Heartseeker"}
+		var hex_map := {"hexweaver_withering_hex": "Withering_Hex", "hexweaver_blight_bloom": "Blight_Bloom",
+			"hexweaver_dark_mending": "Dark_Mending", "hexweaver_reap": "Reap"}
+		var mapped := true
+		for ability_id in ranger_map:
+			mapped = mapped and ranger.cast_clip_for(ability_id) == ranger_map[ability_id]
+		for ability_id in hex_map:
+			mapped = mapped and hexweaver.cast_clip_for(ability_id) == hex_map[ability_id]
+		_assert(mapped, "Ranger and Hexweaver abilities map to their signature clips")
+	for rig in [ranger, hexweaver]:
+		if rig != null:
+			rig.free()
+	var baked := MainClient._classes_from_json('[{"id": "ranger", "display_name": "Ranger", "resource_type": "energy"}, {"bad": 1}]')
+	_assert(baked.size() == 1 and baked[0]["display_name"] == "Ranger" and baked[0]["resource_type"] == "energy", "The baked classes.json of an exported build parses (and skips junk)")
 
 	var titan := CharacterRig.create("rig_shattered_colossus")
 	_assert(titan != null, "CharacterRig loads the Shattered Colossus")
@@ -579,12 +602,32 @@ func _test_main_scene_instantiation() -> void:
 	_assert(CharacterWindow.quest_reward_text({"xp": 150, "gold": 30, "items": [{"display_name": "Living Bark", "quantity": 3}]}) == "150 XP, 30 g, Living Bark x3", "Quest rewards read as one line")
 	main._set_waypoint({})
 	_assert(main._waypoint_stone == null and not main.travel_menu.visible, "Zones without a waypoint remove the stone and close the menu")
+	_test_periodic_ticks(main)
 	_test_synced_bars(main, hud)
 	_test_titan_client(main, hud)
 	for zone in ["cinderwood", "sunken_temple", "titan_sanctum"]:
 		main.zone_manager.ensure_zone_loaded(zone)
 		_assert(main.zone_manager.current_zone_id == zone and ResourceLoader.exists("res://scenes/zones/%s.tscn" % zone), "%s has its own zone scene" % zone)
 	instance.free()
+
+
+func _test_periodic_ticks(main: MainClient) -> void:
+	var hero: WorldEntity = main._entities[main._local_entity_id]
+	var foe_id := -1
+	for id in main._entities:
+		if id != main._local_entity_id:
+			foe_id = id
+	if hero._rig == null or foe_id < 0:
+		_assert(false, "The sandbox has a rigged hero and a dummy for the DoT test")
+		return
+	main._ability_casters_this_tick.clear()
+	hero._rig.preview_clip("Idle")
+	var fx := main.vfx_root.get_child_count()
+	main._handle_combat_event({"type": "damage_dealt", "source": main._local_entity_id, "target": foe_id, "amount": 12.0, "is_crit": false, "blocked": 0.0, "periodic": true})
+	_assert(hero._rig.current_clip() == "Idle" and main.vfx_root.get_child_count() == fx, "A damage-over-time tick neither swings nor fires a bolt")
+	main._handle_combat_event({"type": "damage_dealt", "source": main._local_entity_id, "target": foe_id, "amount": 40.0, "is_crit": false, "blocked": 0.0})
+	_assert(hero.is_ranged_attacker(), "The sandbox Magician shoots from its class attack range (%.1f m)" % hero.attack_range)
+	_assert(hero._rig.current_clip() == "Attack_Cast" and main.vfx_root.get_child_count() == fx + 1, "A ranged auto-attack hit still plays the cast clip and its bolt")
 
 
 func _test_synced_bars(main: MainClient, hud: GameHUD) -> void:

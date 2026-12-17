@@ -652,7 +652,8 @@ def attach_props(arm_obj, props):
 #   Spine/Chest/Head: +X leans forward      UpperArm/Thigh: +X swings forward, -X back
 #   Forearm: +X bends the elbow (-X hyperextends)   Shin: -X folds the knee (+X hyperextends)
 #   Cape_*: -X flares away behind the body, +X pushes into the legs
-#   UpperArm Z: R -Z / L +Z raise the arm sideways (away from the body); +Y twists
+#   UpperArm Z: R -Z / L +Z raise the arm sideways (away from the body); +Y twists at rest, but once
+#   the arm is raised forward (X ~ 90) Y swings it horizontally (L: -Y outward, +Y across the chest)
 # Bone-local LOCATION on Pelvis (and other upward bones) is (x, up, forward):
 #   set_loc("Pelvis", 0, -0.2, 0) crouches 20 cm, (0, 0, 0.1) steps 10 cm forward.
 # ---------------------------------------------------------------------------
@@ -730,10 +731,11 @@ class Poser:
 
 def default_animations(P, style="one_hand"):
     """Generic Idle / Run / Attack_Slash / Hit / Death (+ Attack_Cast for casters) for the shared rig.
-    style: one_hand | dual_wield | two_hand | caster (changes arm guard poses).
+    style: one_hand | dual_wield | two_hand | caster | archer (changes arm guard poses).
     Every bone: +X = toward the front (see 'Animation helpers' above)."""
     guard_l = {"one_hand": (-10.0, -6.0, -10.0), "dual_wield": (20.0, 8.0, -12.0),
-               "two_hand": (30.0, 20.0, -20.0), "caster": (15.0, 0.0, -20.0)}[style]
+               "two_hand": (30.0, 20.0, -20.0), "caster": (15.0, 0.0, -20.0),
+               "archer": (22.0, 0.0, -6.0)}[style]
     # Right (weapon) arm at rest. Casters hold a staff/orb out from the hip so a long
     # prop clears robes; everyone else keeps the relaxed, slightly-back pose.
     guard_r = {"caster": (4.0, 0.0, -14.0)}.get(style, (-12.0, 4.0, 12.0))
@@ -803,6 +805,9 @@ def default_animations(P, style="one_hand"):
             (26, *rest),
         ])
 
+    if style == "archer":
+        P.keyframes("Attack_Cast", archer_shot_keys(rest))
+
     P.keyframes("Hit", [
         (1, {}, {}),
         (5, {"Spine": (-12, 6, 0), "Chest": (-10, 4, 0), "Head": (-14, -8, 0), "UpperArm_L": (20, 0, -20),
@@ -819,6 +824,37 @@ def default_animations(P, style="one_hand"):
               "Cape_01": (-30, 0, 0)},
          {"Pelvis": (0, -0.70, -0.30)}),
     ])
+
+
+def archer_draw_pose(draw=1.0, release=0.0, lean=0.0):
+    """Bow shot pose for a bow held in the LEFT hand (see `archer` style): the torso turns the left
+    shoulder toward the target, the bow arm points straight at it and the right hand pulls the string
+    back to the jaw (`draw` 0..1). `release` 0..1 lets the string hand fly open after the shot.
+    Solved on the default rig (2026-12-17): once an upper arm is raised forward, its Y rotation
+    swings it horizontally (Z only rolls it), so the bow arm uses Y to come back on target."""
+    d, r = draw, release
+    return ({"Spine": (4 + lean, -22 * d, 0), "Chest": (2 + 0.6 * lean, -16 * d, 0), "Head": (-4 - 0.6 * lean, 34 * d, 0),
+             "UpperArm_L": (22 + 64 * d, -25 * d, -6 * (1 - d)), "Forearm_L": (20 * (1 - d), 0, -8 * (1 - d)),
+             "Hand_L": (0, 0, 0),
+             "UpperArm_R": (-12 + 102 * d - 12 * r, 4 + 26 * d, 12 - 82 * d), "Forearm_R": (22 + 108 * d - 55 * r, 0, 8 * (1 - d)),
+             "Hand_R": (-20 * d, 0, 0),
+             "Thigh_L": (14 * d, 0, 5 + 6 * d), "Shin_L": (-10 * d, 0, 0), "Thigh_R": (-12 * d, 0, -5 - 4 * d),
+             "Shin_R": (-8 * d, 0, 0),
+             "Cape_01": (-3, 0, 0), "Cape_02": (-2, 0, 0), "Cape_03": (-2, 0, 0)},
+            {"Pelvis": (0, -0.03 * d, 0)})
+
+
+def archer_shot_keys(rest):
+    """Ranged auto-attack for bow users. The string is loosed at frame 6, because the client starts
+    the clip when the server's damage event arrives and fires the bolt right away."""
+    return [
+        (1, *rest),
+        (4, *archer_draw_pose(1.0)),
+        (6, *archer_draw_pose(1.0, release=0.4)),
+        (9, *archer_draw_pose(0.95, release=1.0)),
+        (16, *archer_draw_pose(0.8, release=1.0)),
+        (26, *rest),
+    ]
 
 
 def run_animations(arm_obj, animate_fn, scale=1.0):

@@ -1671,6 +1671,18 @@ mod tests {
         .unwrap()
     }
 
+    /// Every playable class in `data/classes.toml`, sorted, so level-band checks cover new classes.
+    fn all_classes() -> Vec<String> {
+        let registry = GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap();
+        let mut ids: Vec<String> = registry
+            .classes
+            .keys()
+            .map(|c| c.as_str().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    }
+
     fn hero_at(sim: &mut RoomSim, class: &str, level: u8) -> EntityId {
         sim.spawn_player("Hero".into(), &ClassId::from(class), level)
             .unwrap()
@@ -1800,7 +1812,8 @@ mod tests {
     /// and survives it; a level-30 hero alone does not out-trade an elite for free.
     #[test]
     fn votaries_are_tuned_for_the_temple_level_band() {
-        for class in ["spartan_warlord", "assassin", "magician", "cleric"] {
+        for class in all_classes() {
+            let class = class.as_str();
             let mut sim = temple_room();
             let p = hero_at(&mut sim, class, 30);
             let (votary, pos) = monster_ids(&sim, "drowned_votary")[0];
@@ -1946,7 +1959,8 @@ mod tests {
     #[test]
     fn cinderwood_monsters_are_tuned_for_their_level_band() {
         for (monster_id, level) in [("cinderling", 12), ("ashwing_harpy", 17)] {
-            for class in ["spartan_warlord", "assassin", "magician", "cleric"] {
+            for class in all_classes() {
+                let class = class.as_str();
                 let mut sim = cinderwood_room();
                 let p = hero_at(&mut sim, class, level);
                 let (foe, pos) = monster_ids(&sim, monster_id)[0];

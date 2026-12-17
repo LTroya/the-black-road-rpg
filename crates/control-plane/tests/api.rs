@@ -11,7 +11,7 @@ async fn the_api_reports_laravels_version(app: Application) {
 
 #[laravel::test]
 async fn the_api_exposes_the_loaded_rpg_catalog_summary(app: Application) {
-    app.get("/api/catalog").await.assert_ok().assert_json_path("classes", 4);
+    app.get("/api/catalog").await.assert_ok().assert_json_path("classes", 6);
 }
 
 #[laravel::test]

@@ -33,6 +33,16 @@ const STYLES := {
 	"vfx_ember_burst": {"style": "shout", "color": Color(1.0, 0.5, 0.1), "accent": Color(1.0, 0.85, 0.45)},
 	"vfx_fire_rain": {"style": "meteor", "color": Color(1.0, 0.55, 0.12), "accent": Color(0.95, 0.25, 0.05)},
 	"vfx_pyre_dive": {"style": "meteor", "color": Color(1.0, 0.7, 0.25), "accent": Color(1.0, 0.3, 0.05)},
+	# Ranger: arrows streak through their line; the mark pins a red pillar on the quarry.
+	"vfx_piercing_arrow": {"style": "arrow", "color": Color(0.7, 0.95, 0.45), "accent": Color(1.0, 1.0, 0.85)},
+	"vfx_hunters_mark": {"style": "mark", "color": Color(1.0, 0.32, 0.2), "accent": Color(1.0, 0.8, 0.6)},
+	"vfx_snare_volley": {"style": "nova", "color": Color(0.62, 0.78, 0.3), "accent": Color(0.5, 0.36, 0.2)},
+	"vfx_heartseeker": {"style": "arrow", "color": Color(1.0, 0.22, 0.28), "accent": Color(1.0, 0.85, 0.85)},
+	# Hexweaver: violet curses, green rot, shadow mending.
+	"vfx_withering_hex": {"style": "curse", "color": Color(0.58, 0.22, 0.9), "accent": Color(0.4, 0.95, 0.45)},
+	"vfx_blight_bloom": {"style": "nova", "color": Color(0.45, 0.85, 0.2), "accent": Color(0.4, 0.12, 0.5)},
+	"vfx_dark_mending": {"style": "heal", "color": Color(0.62, 0.38, 0.98), "accent": Color(0.75, 1.0, 0.7)},
+	"vfx_reap": {"style": "slash", "color": Color(0.65, 0.18, 0.95), "accent": Color(0.4, 0.95, 0.45)},
 	"vfx_titan_stomp": {"style": "nova", "color": Color(1.0, 0.6, 0.2), "accent": Color(0.85, 0.8, 0.7)},
 	"vfx_shard_volley": {"style": "meteor", "color": Color(0.9, 0.85, 0.75), "accent": Color(1.0, 0.6, 0.2)},
 	"vfx_core_pulse": {"style": "shout", "color": Color(1.0, 0.55, 0.15), "accent": Color(1.0, 0.85, 0.5)},
@@ -50,6 +60,11 @@ const STATUS_STYLES := {
 	# Boss punish window: guard broken, standing still.
 	"staggered": {"tint": Color(1.0, 0.86, 0.3, 0.38), "marker": Color(1.0, 0.86, 0.3)},
 	"sanctuary_mark": {"halo": Color(1.0, 0.88, 0.45)},
+	"hunters_mark": {"marker": Color(1.0, 0.32, 0.2)},
+	"ensnared": {"tint": Color(0.55, 0.7, 0.25, 0.4)},
+	"withering_hex": {"tint": Color(0.58, 0.22, 0.9, 0.4), "marker": Color(0.58, 0.22, 0.9)},
+	"blight": {"tint": Color(0.45, 0.85, 0.2, 0.35)},
+	"dark_mending": {"halo": Color(0.62, 0.38, 0.98)},
 }
 
 const LIFETIME_PAD := 0.2
@@ -182,6 +197,23 @@ func _play_resolved(style: Dictionary, origin: Vector3, pos: Vector3, radius: fl
 		"slash":
 			for t in _or_pos(targets, pos):
 				_slash_x(Vector3(t) + Vector3.UP * 1.1, col)
+		"arrow":
+			# The shot streaks to its aim point (past the last target for a piercing line).
+			var tip := pos
+			for t in targets:
+				if origin.distance_to(Vector3(t)) > origin.distance_to(tip):
+					tip = Vector3(t)
+			_beam(origin + Vector3.UP * 1.3, tip + Vector3.UP * 1.1, acc, 0.22)
+			_beam(origin + Vector3.UP * 1.3, tip + Vector3.UP * 1.1, col, 0.32)
+			for t in targets:
+				_flash(Vector3(t) + Vector3.UP * 1.1, 0.5, col, 0.22)
+		"curse":
+			for t in _or_pos(targets, pos):
+				var at := Vector3(t)
+				var ring := _ring(at + Vector3.UP * 0.08, 0.95, col, 0.07)
+				_fade(ring, 0.9, 0.0, 0.8)
+				_flash(at + Vector3.UP * 1.1, 0.5, acc, 0.25)
+				add_child(_particles(at + Vector3.UP * 2.4, col, 34, 0.9, Vector3.DOWN, 1.6, 0.09, 35.0))
 		_:
 			for t in _or_pos(targets, pos):
 				_flash(Vector3(t) + Vector3.UP, 0.55, acc, 0.22)

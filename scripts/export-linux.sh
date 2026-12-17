@@ -8,6 +8,7 @@ OUT_TGZ="$ROOT_DIR/dist/BlackRoadRPG-linux-x86_64.tar.gz"
 mkdir -p "$DIST_LINUX"
 rm -f "$DIST_LINUX/BlackRoadRPG.x86_64" "$DIST_LINUX/BlackRoadRPG.pck"
 
+python3 "$ROOT_DIR/scripts/bake-client-data.py"
 godot --headless --path "$ROOT_DIR/client-godot" --export-release "Linux" "$DIST_LINUX/BlackRoadRPG.x86_64"
 # Godot can fail (e.g. missing export templates) without a non-zero exit: keep the published
 # archive until a new binary really exists.

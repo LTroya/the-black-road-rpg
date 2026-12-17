@@ -59,6 +59,7 @@ var _account_label: Label = null
 var _bar_targets: Dictionary = {}
 ## class id -> resource type, so the offline mock hero shows the right bar.
 var _class_resources: Dictionary = {}
+var _class_ranges: Dictionary = {}
 var _target_res_wrap: Control = null
 var _target_res_bar: ProgressBar = null
 var _target_res_text: Label = null
@@ -97,6 +98,7 @@ func set_available_classes(classes: Array) -> void:
 	_class_select.clear()
 	_class_ids.clear()
 	_class_resources.clear()
+	_class_ranges.clear()
 	for entry in classes:
 		if typeof(entry) == TYPE_DICTIONARY:
 			var cid := str(entry.get("id", ""))
@@ -104,6 +106,8 @@ func set_available_classes(classes: Array) -> void:
 			if not cid.is_empty():
 				_class_ids.append(cid)
 				_class_resources[cid] = str(entry.get("resource_type", ""))
+				if entry.has("attack_range"):
+					_class_ranges[cid] = float(entry["attack_range"])
 				_class_select.add_item(label)
 
 
@@ -129,6 +133,8 @@ func get_hello_options() -> Dictionary:
 		"class_id": class_id,
 		"level": get_sandbox_level(),
 		"resource_type": _class_resources.get(class_id, ""),
+		# Only the offline sandbox reads this; online heroes get it from the server descriptor.
+		"attack_range": float(_class_ranges.get(class_id, 0.0)),
 	}
 
 

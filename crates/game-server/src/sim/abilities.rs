@@ -7,9 +7,9 @@ use std::sync::Arc;
 use rpg_core::abilities::{AbilityDef, HotkeySlot, SkillEffect, SynergyCondition, TargetType};
 use rpg_core::casting::{
     CONE_HALF_ANGLE_RADIANS, CastError, DEFAULT_ABILITY_RANK, POINT_TARGET_PICK_RADIUS,
-    ability_for_slot, absorb_damage, apply_shield, apply_status, dash_behind_position,
-    dispel_debuffs, is_in_cast_range, is_in_cone, is_in_line, remove_status, synergy_condition_met,
-    validate_cast_readiness,
+    PeriodicTick, ability_for_slot, absorb_damage, apply_periodic_status, apply_shield,
+    apply_status, dash_behind_position, dispel_debuffs, is_in_cast_range, is_in_cone, is_in_line,
+    remove_status, synergy_condition_met, validate_cast_readiness,
 };
 use rpg_core::combat::{CombatRolls, DamageRequest, resolve_damage};
 use rpg_core::ids::EntityId;
@@ -382,9 +382,17 @@ impl RoomSim {
             }
             SkillEffect::ApplyStatus { status_id, stacks } => {
                 if let Some(def) = registry.statuses.get(status_id) {
-                    self.mutate_statuses(target_id, |statuses, _| {
-                        apply_status(statuses, def, *stacks)
-                    });
+                    match &def.tick_formula {
+                        Some(tick) if def.is_periodic() => {
+                            let amount = tick.evaluate(DEFAULT_ABILITY_RANK, &caster_stats);
+                            self.mutate_statuses(target_id, |statuses, _| {
+                                apply_periodic_status(statuses, def, *stacks, caster_id, amount)
+                            });
+                        }
+                        _ => self.mutate_statuses(target_id, |statuses, _| {
+                            apply_status(statuses, def, *stacks)
+                        }),
+                    }
                 }
             }
             SkillEffect::Dispel { max_debuffs } => {
@@ -448,6 +456,17 @@ impl RoomSim {
         req: DamageRequest,
         threat_scale: f32,
     ) {
+        self.resolve_hit(source_id, target_id, req, threat_scale, false);
+    }
+
+    fn resolve_hit(
+        &mut self,
+        source_id: EntityId,
+        target_id: EntityId,
+        req: DamageRequest,
+        threat_scale: f32,
+        periodic: bool,
+    ) {
         let (Some(attacker), Some(defender)) = (
             self.entities.get(&source_id).map(|e| e.stats),
             self.entities.get(&target_id).map(|e| e.stats),
@@ -481,8 +500,30 @@ impl RoomSim {
             is_crit: resolution.is_crit,
             blocked: resolution.blocked,
             absorbed,
+            periodic,
         });
         self.on_damage_taken(source_id, target_id, to_hp + absorbed, threat_scale);
+    }
+
+    /// Lands damage/heal-over-time ticks that came due this step on `target_id`. Damage ticks
+    /// cannot crit and need a living target; a tick whose source has left the room fizzles.
+    pub(super) fn apply_periodic_ticks(&mut self, target_id: EntityId, ticks: Vec<PeriodicTick>) {
+        for tick in ticks {
+            let Some(source_id) = tick.source.filter(|s| self.entities.contains_key(s)) else {
+                continue;
+            };
+            if tick.heal {
+                self.heal(source_id, target_id, tick.amount);
+            } else if self.entities.get(&target_id).is_some_and(|t| t.is_alive()) {
+                let req = DamageRequest {
+                    raw_damage: tick.amount,
+                    school: tick.school,
+                    can_crit: false,
+                    guaranteed_crit: false,
+                };
+                self.resolve_hit(source_id, target_id, req, 1.0, true);
+            }
+        }
     }
 
     /// Heals an alive player. The event reports the full heal (including overheal) for feedback.
@@ -1004,5 +1045,175 @@ mod tests {
         );
         assert_eq!(sim.entity(spartan).unwrap().hp, hp, "shield soaked the hit");
         assert!(sim.entity(spartan).unwrap().statuses[0].shield > 0.0);
+    }
+
+    /// `(amount, is_crit, periodic)` for every hit on `target`.
+    fn hits_on(events: &[CombatEvent], target: EntityId) -> Vec<(f32, bool, bool)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                CombatEvent::DamageDealt {
+                    target: t,
+                    amount,
+                    is_crit,
+                    periodic,
+                    ..
+                } if *t == target => Some((*amount, *is_crit, *periodic)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn refill(sim: &mut RoomSim, who: EntityId) {
+        let hero = sim.entities.get_mut(&who).unwrap();
+        hero.resource = hero.stats.max_resource;
+    }
+
+    #[test]
+    fn withering_hex_stacks_ticks_every_second_and_reap_consumes_three_stacks() {
+        let (mut sim, dummy) = room();
+        let hex = spawn(&mut sim, "hexweaver");
+        sim.entities.get_mut(&hex).unwrap().pos = Vec2::new(0.0, 0.0);
+        let on_dummy = CastTarget::Entity { entity_id: dummy };
+
+        cast(&mut sim, hex, HotkeySlot::Q, on_dummy.clone()).unwrap();
+        let first = hits_on(&run(&mut sim, 1), dummy);
+        assert_eq!(first.len(), 1, "the curse lands with a direct hit");
+        assert!(!first[0].2, "the direct hit is not a periodic tick");
+
+        let ticks = hits_on(&run(&mut sim, 92), dummy);
+        assert_eq!(ticks.len(), 3, "one tick per second");
+        assert!(
+            ticks
+                .iter()
+                .all(|&(amount, crit, periodic)| periodic && !crit && amount > 0.0)
+        );
+
+        for _ in 0..2 {
+            refill(&mut sim, hex);
+            cast(&mut sim, hex, HotkeySlot::Q, on_dummy.clone()).unwrap();
+            run(&mut sim, 92);
+        }
+        let stacks = |sim: &RoomSim| {
+            status_stacks(
+                &sim.entity(dummy).unwrap().statuses,
+                &"withering_hex".into(),
+            )
+        };
+        assert_eq!(stacks(&sim), 3);
+        let three = hits_on(&run(&mut sim, 30), dummy);
+        let tick = three.iter().find(|h| h.2).unwrap().0;
+        assert!(
+            (tick - 3.0 * ticks[0].0).abs() < 0.5,
+            "a 3-stack tick hits three times as hard ({tick} vs {})",
+            ticks[0].0
+        );
+
+        refill(&mut sim, hex);
+        cast(&mut sim, hex, HotkeySlot::R, on_dummy).unwrap();
+        let reap = run(&mut sim, 30);
+        let direct: Vec<_> = hits_on(&reap, dummy).into_iter().filter(|h| !h.2).collect();
+        assert_eq!(direct.len(), 2, "Reap + the 3-stack bonus");
+        assert_eq!(stacks(&sim), 0, "Reap consumed the hex");
+        assert!(
+            hits_on(&run(&mut sim, 60), dummy).iter().all(|h| !h.2),
+            "no more ticks once the hex is gone"
+        );
+    }
+
+    #[test]
+    fn dark_mending_heals_an_ally_each_second_and_dots_fizzle_when_their_caster_leaves() {
+        let (mut sim, dummy) = room();
+        let hex = spawn(&mut sim, "hexweaver");
+        let ally = spawn(&mut sim, "spartan_warlord");
+        sim.entities.get_mut(&hex).unwrap().pos = Vec2::new(0.0, 0.0);
+        sim.entities.get_mut(&ally).unwrap().pos = Vec2::new(1.0, 1.0);
+        let max_hp = sim.entity(ally).unwrap().stats.max_hp;
+        sim.entities.get_mut(&ally).unwrap().hp = max_hp * 0.3;
+
+        cast(
+            &mut sim,
+            hex,
+            HotkeySlot::E,
+            CastTarget::Entity { entity_id: ally },
+        )
+        .unwrap();
+        let events = run(&mut sim, 30 * 8 + 5);
+        let heals = events
+            .iter()
+            .filter(|e| matches!(e, CombatEvent::HealingDone { source, target, .. } if *source == hex && *target == ally))
+            .count();
+        assert_eq!(heals, 8, "8 ticks over 8 seconds");
+        assert!(sim.entity(ally).unwrap().hp > max_hp * 0.3);
+
+        cast(
+            &mut sim,
+            hex,
+            HotkeySlot::Q,
+            CastTarget::Entity { entity_id: dummy },
+        )
+        .unwrap();
+        run(&mut sim, 1);
+        assert!(sim.despawn_entity(hex));
+        assert!(
+            hits_on(&run(&mut sim, 90), dummy).is_empty(),
+            "a hex without its caster stops ticking"
+        );
+    }
+
+    #[test]
+    fn heartseeker_consumes_hunters_mark_for_a_guaranteed_crit() {
+        let (mut sim, dummy) = room();
+        let ranger = spawn(&mut sim, "ranger");
+        sim.entities.get_mut(&ranger).unwrap().pos = Vec2::new(-2.0, 0.0);
+        let on_dummy = CastTarget::Entity { entity_id: dummy };
+        let armor_before = sim.entity(dummy).unwrap().stats.armor;
+
+        cast(&mut sim, ranger, HotkeySlot::W, on_dummy.clone()).unwrap();
+        run(&mut sim, 1);
+        let marked = sim.entity(dummy).unwrap();
+        assert_eq!(status_stacks(&marked.statuses, &"hunters_mark".into()), 1);
+        assert!(marked.stats.armor < armor_before, "the mark shreds armor");
+
+        refill(&mut sim, ranger);
+        cast(&mut sim, ranger, HotkeySlot::R, on_dummy).unwrap();
+        let hits = hits_on(&run(&mut sim, 32), dummy);
+        assert_eq!(hits.len(), 2, "Heartseeker + the mark bonus");
+        assert!(hits[1].1, "the bonus is a guaranteed crit");
+        assert_eq!(
+            status_stacks(&sim.entity(dummy).unwrap().statuses, &"hunters_mark".into()),
+            0
+        );
+    }
+
+    #[test]
+    fn piercing_arrow_hits_every_enemy_in_its_line() {
+        let (mut sim, dummy) = room();
+        let behind = sim
+            .spawn_training_dummy("Behind".into(), Vec2::new(9.0, 0.0))
+            .id;
+        let aside = sim
+            .spawn_training_dummy("Aside".into(), Vec2::new(6.0, 4.0))
+            .id;
+        let ranger = spawn(&mut sim, "ranger");
+        sim.entities.get_mut(&ranger).unwrap().pos = Vec2::new(0.0, 0.0);
+
+        cast(
+            &mut sim,
+            ranger,
+            HotkeySlot::Q,
+            CastTarget::Point {
+                pos: Vec2::new(12.0, 0.0),
+            },
+        )
+        .unwrap();
+        let events = run(&mut sim, 1);
+        assert_eq!(hits_on(&events, dummy).len(), 1);
+        assert_eq!(
+            hits_on(&events, behind).len(),
+            1,
+            "the arrow passes through"
+        );
+        assert!(hits_on(&events, aside).is_empty(), "off the line");
     }
 }

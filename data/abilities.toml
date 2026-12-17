@@ -70,6 +70,76 @@ duration_secs = 6.0
 max_stacks = 1
 dispellable = false
 
+# Ranger marks and snares.
+[[statuses]]
+id = "hunters_mark"
+display_name = "Hunter's Mark"
+kind = "mark"
+duration_secs = 10.0
+max_stacks = 1
+dispellable = true
+
+[[statuses.stat_modifiers]]
+stat = "armor"
+op = "percent_add"
+value = -0.12
+
+[[statuses]]
+id = "ensnared"
+display_name = "Ensnared"
+kind = "debuff"
+duration_secs = 3.0
+max_stacks = 1
+dispellable = true
+
+[[statuses.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = -0.6
+
+# Hexweaver curses: periodic statuses tick for `tick_formula` (per stack), evaluated from the
+# caster's stats when applied.
+[[statuses]]
+id = "withering_hex"
+display_name = "Withering Hex"
+kind = "damage_over_time"
+duration_secs = 8.0
+max_stacks = 3
+dispellable = true
+tick_interval_secs = 1.0
+tick_school = "magical"
+
+[statuses.tick_formula]
+base = 6.0
+spell_power_scale = 0.12
+
+[[statuses]]
+id = "blight"
+display_name = "Blight"
+kind = "damage_over_time"
+duration_secs = 6.0
+max_stacks = 1
+dispellable = true
+tick_interval_secs = 1.0
+
+[statuses.tick_formula]
+base = 8.0
+spell_power_scale = 0.18
+
+[[statuses]]
+id = "dark_mending"
+display_name = "Dark Mending"
+kind = "heal_over_time"
+duration_secs = 8.0
+max_stacks = 1
+dispellable = false
+tick_interval_secs = 1.0
+
+[statuses.tick_formula]
+base = 14.0
+spell_power_scale = 0.25
+healing_power_scale = 0.25
+
 # =============================================================================
 # SPARTAN WARLORD ABILITIES
 # =============================================================================
@@ -441,6 +511,243 @@ target_type = "passive"
 stat = "spell_power"
 op = "percent_add"
 value = 0.15
+
+# =============================================================================
+# RANGER ABILITIES
+# =============================================================================
+
+[[abilities]]
+id = "ranger_piercing_arrow"
+display_name = "Piercing Arrow"
+description = "Looses an arrow that punches through every enemy in a line."
+slot = "q"
+target_type = "skillshot_line"
+range = 12.0
+radius = 1.0
+cooldown_secs = 6.0
+resource_cost = 25.0
+vfx_id = "vfx_piercing_arrow"
+
+[[abilities.effects]]
+type = "damage"
+school = "physical"
+[abilities.effects.formula]
+base = 60.0
+per_rank = 22.0
+agility_scale = 1.5
+attack_power_scale = 1.0
+
+[[abilities]]
+id = "ranger_hunters_mark"
+display_name = "Hunter's Mark"
+description = "Marks your quarry: its armor drops for the whole party, and Heartseeker consumes the mark for a guaranteed critical hit."
+slot = "w"
+target_type = "single_enemy"
+range = 14.0
+cooldown_secs = 12.0
+resource_cost = 15.0
+threat_multiplier = 1.5
+vfx_id = "vfx_hunters_mark"
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "hunters_mark"
+stacks = 1
+
+[[abilities]]
+id = "ranger_snare_volley"
+display_name = "Snare Volley"
+description = "Rains barbed arrows on an area, damaging and Ensnaring everything inside."
+slot = "e"
+target_type = "ground_aoe"
+range = 12.0
+radius = 3.5
+cooldown_secs = 10.0
+resource_cost = 35.0
+vfx_id = "vfx_snare_volley"
+
+[[abilities.effects]]
+type = "damage"
+school = "physical"
+[abilities.effects.formula]
+base = 45.0
+per_rank = 16.0
+agility_scale = 0.8
+attack_power_scale = 0.7
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "ensnared"
+stacks = 1
+
+[[abilities]]
+id = "ranger_heartseeker"
+display_name = "Heartseeker"
+description = "A fully drawn shot. Consumes Hunter's Mark for a guaranteed critical hit."
+slot = "r"
+target_type = "single_enemy"
+range = 14.0
+cast_time_secs = 1.0
+cooldown_secs = 14.0
+resource_cost = 50.0
+vfx_id = "vfx_heartseeker"
+
+[[abilities.effects]]
+type = "damage"
+school = "physical"
+[abilities.effects.formula]
+base = 120.0
+per_rank = 40.0
+agility_scale = 2.0
+attack_power_scale = 1.4
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "hunters_mark"
+min_stacks = 1
+consume = true
+
+[[abilities.synergies.bonus_effects]]
+type = "damage"
+school = "physical"
+guaranteed_crit = true
+[abilities.synergies.bonus_effects.formula]
+base = 90.0
+agility_scale = 2.2
+
+[[abilities]]
+id = "ranger_eagle_eye"
+display_name = "Eagle Eye"
+description = "Milestone passive: increases critical strike chance and attack power."
+slot = "passive"
+target_type = "passive"
+
+[[abilities.passive_modifiers]]
+stat = "crit_chance"
+op = "flat"
+value = 0.06
+
+[[abilities.passive_modifiers]]
+stat = "attack_power"
+op = "percent_add"
+value = 0.10
+
+# =============================================================================
+# HEXWEAVER ABILITIES
+# =============================================================================
+
+[[abilities]]
+id = "hexweaver_withering_hex"
+display_name = "Withering Hex"
+description = "Curses an enemy: a little damage now and a stacking Withering Hex (up to 3) that eats it every second."
+slot = "q"
+target_type = "single_enemy"
+range = 11.0
+cooldown_secs = 3.0
+resource_cost = 20.0
+vfx_id = "vfx_withering_hex"
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 30.0
+per_rank = 10.0
+spell_power_scale = 0.5
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "withering_hex"
+stacks = 1
+
+[[abilities]]
+id = "hexweaver_blight_bloom"
+display_name = "Blight Bloom"
+description = "A bloom of rot bursts in an area, damaging every enemy and leaving them Blighted."
+slot = "w"
+target_type = "ground_aoe"
+range = 11.0
+radius = 4.0
+cooldown_secs = 10.0
+resource_cost = 45.0
+vfx_id = "vfx_blight_bloom"
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 40.0
+per_rank = 14.0
+spell_power_scale = 0.6
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "blight"
+stacks = 1
+
+[[abilities]]
+id = "hexweaver_dark_mending"
+display_name = "Dark Mending"
+description = "Stitches an ally's wounds with borrowed shadow: heals them every second for 8 seconds."
+slot = "e"
+target_type = "single_ally"
+range = 11.0
+cooldown_secs = 12.0
+resource_cost = 35.0
+threat_multiplier = 0.5
+vfx_id = "vfx_dark_mending"
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "dark_mending"
+stacks = 1
+
+[[abilities]]
+id = "hexweaver_reap"
+display_name = "Reap"
+description = "Tears at the target's soul. Consumes 3 stacks of Withering Hex for massive bonus damage."
+slot = "r"
+target_type = "single_enemy"
+range = 11.0
+cast_time_secs = 0.9
+cooldown_secs = 12.0
+resource_cost = 60.0
+vfx_id = "vfx_reap"
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 110.0
+per_rank = 40.0
+spell_power_scale = 1.6
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "withering_hex"
+min_stacks = 3
+consume = true
+
+[[abilities.synergies.bonus_effects]]
+type = "damage"
+school = "magical"
+[abilities.synergies.bonus_effects.formula]
+base = 150.0
+spell_power_scale = 2.0
+
+[[abilities]]
+id = "hexweaver_deepening_dark"
+display_name = "Deepening Dark"
+description = "Milestone passive: increases spell power."
+slot = "passive"
+target_type = "passive"
+
+[[abilities.passive_modifiers]]
+stat = "spell_power"
+op = "percent_add"
+value = 0.12
 
 # =============================================================================
 # ITEM SET GRANTED PASSIVES

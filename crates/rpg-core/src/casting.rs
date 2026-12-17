@@ -9,10 +9,10 @@ use std::f32::consts::FRAC_PI_4;
 use thiserror::Error;
 
 use crate::abilities::{
-    AbilityDef, HotkeySlot, StatusEffectDef, StatusKind, SynergyCondition, TargetType,
+    AbilityDef, DamageSchool, HotkeySlot, StatusEffectDef, StatusKind, SynergyCondition, TargetType,
 };
 use crate::classes::ClassDef;
-use crate::ids::StatusId;
+use crate::ids::{EntityId, StatusId};
 use crate::protocol::{AbilitySlotInfo, ActiveStatusSnapshot, Vec2};
 use crate::registry::GameRegistry;
 use crate::stats::StatModifier;
@@ -167,13 +167,26 @@ pub fn dash_behind_position(target_pos: Vec2, target_facing_radians: f32) -> Vec
     target_pos - forward_vector(target_facing_radians).scale(DASH_BEHIND_DISTANCE)
 }
 
-/// Authoritative in-RAM status instance (Layer 2). `shield` is the remaining absorb pool.
+/// Authoritative in-RAM status instance (Layer 2). `shield` is the remaining absorb pool;
+/// periodic statuses remember who applied them and how hard each tick (per stack) lands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActiveStatus {
     pub status_id: StatusId,
     pub stacks: u8,
     pub remaining_secs: f32,
     pub shield: f32,
+    pub source: Option<EntityId>,
+    pub tick_amount: f32,
+    pub next_tick_secs: f32,
+}
+
+/// One damage-over-time or heal-over-time tick that came due this step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PeriodicTick {
+    pub source: Option<EntityId>,
+    pub amount: f32,
+    pub heal: bool,
+    pub school: DamageSchool,
 }
 
 impl ActiveStatus {
@@ -200,7 +213,58 @@ pub fn apply_status(statuses: &mut Vec<ActiveStatus>, def: &StatusEffectDef, sta
         stacks: stacks.max(1).min(max),
         remaining_secs: def.duration_secs,
         shield: 0.0,
+        source: None,
+        tick_amount: 0.0,
+        next_tick_secs: def.tick_interval_secs.unwrap_or(0.0),
     });
+}
+
+/// Applies a damage/heal-over-time status from `source` whose ticks land for `tick_amount` per
+/// stack. Re-applying adds stacks, refreshes the duration and keeps the tick rhythm.
+pub fn apply_periodic_status(
+    statuses: &mut Vec<ActiveStatus>,
+    def: &StatusEffectDef,
+    stacks: u8,
+    source: EntityId,
+    tick_amount: f32,
+) {
+    apply_status(statuses, def, stacks);
+    if let Some(s) = statuses.iter_mut().find(|s| s.status_id == def.id) {
+        s.source = Some(source);
+        s.tick_amount = tick_amount.max(0.0);
+    }
+}
+
+/// Advances periodic timers and returns the ticks due this step (run before `tick_statuses`, so
+/// a status that expires this step still lands its last tick).
+pub fn advance_periodic(
+    statuses: &mut [ActiveStatus],
+    registry: &GameRegistry,
+    dt_secs: f32,
+) -> Vec<PeriodicTick> {
+    let mut due = Vec::new();
+    for s in statuses.iter_mut().filter(|s| s.tick_amount > 0.0) {
+        let Some(def) = registry.statuses.get(&s.status_id) else {
+            continue;
+        };
+        let Some(interval) = def
+            .tick_interval_secs
+            .filter(|i| *i > 0.0 && def.is_periodic())
+        else {
+            continue;
+        };
+        s.next_tick_secs -= dt_secs;
+        while s.next_tick_secs <= 1e-4 {
+            s.next_tick_secs += interval;
+            due.push(PeriodicTick {
+                source: s.source,
+                amount: s.tick_amount * s.stacks.max(1) as f32,
+                heal: def.kind == StatusKind::HealOverTime,
+                school: def.tick_school.unwrap_or(DamageSchool::Magical),
+            });
+        }
+    }
+    due
 }
 
 /// Applies (or replaces with the larger of) a damage-absorb shield and refreshes its duration.
@@ -216,6 +280,9 @@ pub fn apply_shield(statuses: &mut Vec<ActiveStatus>, def: &StatusEffectDef, amo
         stacks: 1,
         remaining_secs: def.duration_secs,
         shield: amount,
+        source: None,
+        tick_amount: 0.0,
+        next_tick_secs: 0.0,
     });
 }
 
@@ -439,6 +506,44 @@ mod tests {
         // A target at (6,0) facing +Z: "behind" is towards -Z.
         let behind = dash_behind_position(Vec2::new(6.0, 0.0), 0.0);
         assert!((behind.x - 6.0).abs() < 1e-5 && (behind.z + DASH_BEHIND_DISTANCE).abs() < 1e-5);
+    }
+
+    #[test]
+    fn periodic_statuses_tick_per_stack_and_land_their_last_tick_on_expiry() {
+        let reg = registry();
+        let hex = &reg.statuses[&"withering_hex".into()];
+        let mut statuses = Vec::new();
+        apply_periodic_status(&mut statuses, hex, 1, EntityId(7), 20.0);
+        apply_periodic_status(&mut statuses, hex, 1, EntityId(7), 20.0);
+        assert_eq!(status_stacks(&statuses, &hex.id), 2);
+
+        let mut ticks = Vec::new();
+        let dt = 1.0 / 30.0;
+        for _ in 0..(30 * 9) {
+            ticks.extend(advance_periodic(&mut statuses, &reg, dt));
+            tick_statuses(&mut statuses, &reg, dt);
+        }
+        assert!(statuses.is_empty(), "the hex expires");
+        assert_eq!(ticks.len(), 8, "one tick per second for its 8 s");
+        assert!(
+            ticks
+                .iter()
+                .all(|t| t.amount == 40.0 && !t.heal && t.source == Some(EntityId(7)))
+        );
+        assert_eq!(ticks[0].school, DamageSchool::Magical);
+
+        // Plain statuses never tick, even with an amount forced onto them.
+        let mut plain = Vec::new();
+        apply_status(&mut plain, &reg.statuses[&"sundered".into()], 1);
+        plain[0].tick_amount = 10.0;
+        assert!(advance_periodic(&mut plain, &reg, 5.0).is_empty());
+
+        let mending = &reg.statuses[&"dark_mending".into()];
+        let mut hot = Vec::new();
+        apply_periodic_status(&mut hot, mending, 1, EntityId(3), 15.0);
+        let due = advance_periodic(&mut hot, &reg, 1.0);
+        assert_eq!(due.len(), 1);
+        assert!(due[0].heal);
     }
 
     #[test]
