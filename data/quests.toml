@@ -1,0 +1,49 @@
+# Data-driven quests. Accepted, abandoned and turned in through Layer 1 (Hero window → Quests);
+# objective progress is counted live by the game server and saved with loot checkpoints.
+#
+# Objectives:
+#   { kind = "kill", monster_id = "...", count = N }   any party member on the threat table counts
+#   { kind = "reach_zone", zone_id = "..." }           set foot in the zone (by road or waypoint)
+
+[[quests]]
+id = "q_the_black_road"
+display_name = "The Black Road"
+summary = "The outpost's scouts have gone quiet. Walk the Black Road and see what stirs in the ash."
+min_level = 1
+objectives = [{ kind = "reach_zone", zone_id = "ashen_road" }]
+rewards = { xp = 60, gold = 10 }
+
+[[quests]]
+id = "q_thin_the_grove"
+display_name = "Thin the Grove"
+summary = "Grovekin swarm the road's edges. Cut down six of them before they take root for good."
+min_level = 1
+objectives = [{ kind = "kill", monster_id = "grovekin", count = 6 }]
+rewards = { xp = 150, gold = 30, items = [{ item_template_id = "mat_living_bark", quantity = 3 }] }
+
+[[quests]]
+id = "q_ashblight"
+display_name = "Ashblight"
+summary = "Something in the ash is twisting the grovekin. Destroy two Ashblight Grovekin."
+min_level = 2
+prerequisites = ["q_thin_the_grove"]
+objectives = [{ kind = "kill", monster_id = "grovekin_elite", count = 2 }]
+rewards = { xp = 300, gold = 60, items = [{ item_template_id = "amber_signet" }] }
+
+[[quests]]
+id = "q_heart_of_the_road"
+display_name = "Heart of the Road"
+summary = "The blight flows from the rune circle at the end of the road. Fell the Mossback Golem."
+min_level = 4
+prerequisites = ["q_ashblight"]
+objectives = [{ kind = "kill", monster_id = "mossback_golem", count = 1 }]
+rewards = { xp = 800, gold = 150, items = [{ item_template_id = "mossheart_amulet" }] }
+
+[[quests]]
+id = "q_echoes_below"
+display_name = "Echoes Below"
+summary = "With the golem gone, the road leads on. Find the Sunken Temple of Echoes."
+min_level = 5
+prerequisites = ["q_heart_of_the_road"]
+objectives = [{ kind = "reach_zone", zone_id = "sunken_temple" }]
+rewards = { xp = 400, gold = 80 }

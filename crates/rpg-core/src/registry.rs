@@ -9,10 +9,11 @@ use crate::abilities::{AbilityDef, StatusEffectDef};
 use crate::classes::ClassDef;
 use crate::crafting::RecipeDef;
 use crate::ids::{
-    AbilityId, ClassId, ItemTemplateId, MonsterId, RecipeId, SetId, StatusId, ZoneId,
+    AbilityId, ClassId, ItemTemplateId, MonsterId, QuestId, RecipeId, SetId, StatusId, ZoneId,
 };
 use crate::items::{ItemTemplate, SetDef};
 use crate::monsters::{MonsterDef, MonsterRank};
+use crate::quests::{QuestDef, QuestObjective};
 use crate::world::ZoneDef;
 
 #[derive(Debug, Error)]
@@ -79,6 +80,12 @@ struct ZonesFile {
     zones: Vec<ZoneDef>,
 }
 
+#[derive(Debug, Deserialize)]
+struct QuestsFile {
+    #[serde(default)]
+    quests: Vec<QuestDef>,
+}
+
 /// Immutable, validated in-memory catalog of all static RPG definitions.
 /// Loaded on startup by both Layer 1 (Laravel Rust) and Layer 2 (30 Hz Game Server).
 #[derive(Debug, Default, Clone)]
@@ -91,6 +98,7 @@ pub struct GameRegistry {
     pub recipes: HashMap<RecipeId, RecipeDef>,
     pub zones: HashMap<ZoneId, ZoneDef>,
     pub monsters: HashMap<MonsterId, MonsterDef>,
+    pub quests: HashMap<QuestId, QuestDef>,
 }
 
 impl GameRegistry {
@@ -102,6 +110,7 @@ impl GameRegistry {
         let recipes_file: RecipesFile = read_toml(&dir.join("recipes.toml"))?;
         let zones_file: ZonesFile = read_toml(&dir.join("zones.toml"))?;
         let monsters_file: MonstersFile = read_toml(&dir.join("monsters.toml"))?;
+        let quests_file: QuestsFile = read_toml(&dir.join("quests.toml"))?;
 
         let mut registry = Self::default();
 
@@ -128,6 +137,9 @@ impl GameRegistry {
         }
         for m in monsters_file.monsters {
             insert_unique(&mut registry.monsters, m.id.clone(), m, "monster")?;
+        }
+        for q in quests_file.quests {
+            insert_unique(&mut registry.quests, q.id.clone(), q, "quest")?;
         }
 
         registry.validate()?;
@@ -302,6 +314,52 @@ impl GameRegistry {
             self.validate_loot(m)?;
         }
 
+        for quest in self.quests.values() {
+            self.validate_quest(quest)?;
+        }
+
+        Ok(())
+    }
+
+    fn validate_quest(&self, quest: &QuestDef) -> Result<(), RegistryError> {
+        let broken = |target_kind: &'static str, target_id: &str| RegistryError::BrokenReference {
+            context: format!("quest '{}'", quest.id),
+            target_kind,
+            target_id: target_id.to_owned(),
+        };
+        if quest.objectives.is_empty() {
+            return Err(RegistryError::InvalidData(format!("quest '{}' has no objectives", quest.id)));
+        }
+        for objective in &quest.objectives {
+            match objective {
+                QuestObjective::Kill { monster_id, count } => {
+                    if !self.monsters.contains_key(monster_id) {
+                        return Err(broken("monster", monster_id.as_str()));
+                    }
+                    if *count == 0 {
+                        return Err(RegistryError::InvalidData(format!(
+                            "quest '{}' kill objective needs count >= 1",
+                            quest.id
+                        )));
+                    }
+                }
+                QuestObjective::ReachZone { zone_id } => {
+                    if !self.zones.contains_key(zone_id) {
+                        return Err(broken("zone", zone_id.as_str()));
+                    }
+                }
+            }
+        }
+        for prerequisite in &quest.prerequisites {
+            if prerequisite == &quest.id || !self.quests.contains_key(prerequisite) {
+                return Err(broken("quest", prerequisite.as_str()));
+            }
+        }
+        for item in &quest.rewards.items {
+            if !self.items.contains_key(&item.item_template_id) || item.quantity == 0 {
+                return Err(broken("item", item.item_template_id.as_str()));
+            }
+        }
         Ok(())
     }
 

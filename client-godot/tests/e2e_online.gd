@@ -40,6 +40,9 @@ func _run() -> void:
 		_finish()
 		return
 
+	var quest_accept := await host.accept_quest(hero.id, "q_the_black_road")
+	_check(quest_accept.ok and quest_accept.data.get("active", []).size() == 1, "Hero accepts the Black Road quest in town (%s)" % quest_accept.error)
+
 	var lobby_res := await host.create_lobby("E2E %s" % stamp, hero.id, 2)
 	_check(lobby_res.ok, "Host creates a lobby (%s)" % lobby_res.error)
 	var lobby_id := str(lobby_res.data.get("id", "")) if lobby_res.ok else ""
@@ -75,6 +78,14 @@ func _run() -> void:
 	_check(waypoints.has("ashen_road"), "Discovering the Ashen Road waypoint was saved to the hero (%s)" % str(waypoints))
 	if not inv.is_empty():
 		print("  inventory: %d gold, backpack %s" % [int(inv.gold), ", ".join(inv.backpack.map(func(i: Dictionary) -> String: return "%s x%d" % [i.template_id, int(i.quantity)]))])
+
+	var mid_match := await host.accept_quest(hero.id, "q_thin_the_grove")
+	_check(not mid_match.ok and mid_match.status == 409, "Quests cannot be accepted mid-match (%s)" % mid_match.error)
+	var quest_log := await host.quests(hero.id)
+	var black_road: Dictionary = quest_log.data.get("active", [{}])[0] if quest_log.ok and not quest_log.data.get("active", []).is_empty() else {}
+	_check(str(black_road.get("status", "")) == "completed", "Reaching the Ashen Road completed the quest on the server (%s)" % str(black_road.get("status", "")))
+	var turned_in := await host.turn_in_quest(hero.id, "q_the_black_road")
+	_check(turned_in.ok and int(turned_in.data.get("xp_granted", 0)) == 60, "Turning in pays the quest rewards (%s)" % turned_in.error)
 
 	var learn := await host.learn_profession(hero.id, "blacksmith")
 	_check(learn.ok, "Host learns a profession (%s)" % learn.error)

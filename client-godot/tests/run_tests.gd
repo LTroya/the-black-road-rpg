@@ -497,6 +497,19 @@ func _test_main_scene_instantiation() -> void:
 	main._handle_combat_event({"type": "waypoint_discovered", "entity": main._local_entity_id + 999, "zone_id": "ashen_road", "display_name": "The Ashen Road", "saved": false})
 	main._handle_combat_event({"type": "waypoint_discovered", "entity": main._local_entity_id, "zone_id": "ashen_road", "display_name": "The Ashen Road", "saved": true})
 	_assert(hud.get_toast_count() == toasts + 1, "Only the local hero's waypoint discovery shows a toast")
+	var grove := {"quest_id": "q_thin_the_grove", "display_name": "Thin the Grove", "completed": false,
+		"objectives": [{"label": "Slay Grovekin", "current": 2, "target": 6}]}
+	hud.set_quests([grove])
+	_assert(hud.get_quest_tracker_text() == "Thin the Grove\n  Slay Grovekin 2/6", "Welcome quests fill the HUD tracker (got '%s')" % hud.get_quest_tracker_text())
+	var finished := grove.duplicate(true)
+	finished["completed"] = true
+	finished["objectives"][0]["current"] = 6
+	main._handle_combat_event({"type": "quest_progressed", "entity": main._local_entity_id + 999, "quest": finished, "saved": true})
+	_assert(hud.get_quest_tracker_text().ends_with("2/6"), "Other players' quest progress leaves the tracker alone")
+	main._handle_combat_event({"type": "quest_progressed", "entity": main._local_entity_id, "quest": finished, "saved": true})
+	_assert(hud.get_quest_tracker_text() == "Thin the Grove  (complete)\n  Slay Grovekin 6/6", "quest_progressed re-renders the tracker")
+	_assert(hud.get_announcement_text().begins_with("Quest complete: Thin the Grove"), "Completing a quest is announced")
+	_assert(CharacterWindow.quest_reward_text({"xp": 150, "gold": 30, "items": [{"display_name": "Living Bark", "quantity": 3}]}) == "150 XP, 30 g, Living Bark x3", "Quest rewards read as one line")
 	main._set_waypoint({})
 	_assert(main._waypoint_stone == null and not main.travel_menu.visible, "Zones without a waypoint remove the stone and close the menu")
 	for zone in ["sunken_temple", "titan_sanctum"]:

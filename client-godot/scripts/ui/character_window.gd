@@ -34,6 +34,7 @@ var _inv_tab: HBoxContainer = null
 var _prof_tab: VBoxContainer = null
 var _trade_tab: VBoxContainer = null
 var _craft_tab: VBoxContainer = null
+var _quest_tab: VBoxContainer = null
 
 
 func setup(control_plane: ControlPlaneApi) -> void:
@@ -56,10 +57,12 @@ func _ready() -> void:
 	_prof_tab = _tab_box("Professions")
 	_trade_tab = _tab_box("Trades")
 	_craft_tab = _tab_box("Commissions")
+	_quest_tab = _tab_box("Quests")
 	_tabs.add_child(_inv_tab)
 	_tabs.add_child(_prof_tab)
 	_tabs.add_child(_trade_tab)
 	_tabs.add_child(_craft_tab)
+	_tabs.add_child(_quest_tab)
 	_tabs.tab_changed.connect(func(_i: int) -> void: refresh())
 
 	var footer := UiKit.row()
@@ -114,6 +117,13 @@ func refresh() -> void:
 		3:
 			await _load_inventory()
 			await _render_commissions()
+		4:
+			await _render_quests()
+
+
+func show_quests() -> void:
+	open()
+	_tabs.current_tab = 4
 
 
 # --- Inventory / Paper-Doll ----------------------------------------------------------------------
@@ -331,6 +341,92 @@ func _render_professions() -> void:
 		var kind := str(recipe.get("profession", ""))
 		var mine := known.has(kind)
 		lst.list.add_child(UiKit.label("%s  ·  %s %d  ·  %s" % [str(recipe.get("output_name", recipe.get("display_name", ""))), UiKit.pretty_id(kind), int(recipe.get("required_profession_level", 1)), _ingredients_text(recipe)], 12, UiKit.TEXT if mine else UiKit.MUTED))
+
+
+# --- Quests --------------------------------------------------------------------------------------
+
+func _render_quests() -> void:
+	var cid := str(character.get("id", ""))
+	var res := await api.quests(cid)
+	if not res.ok:
+		show_status(res.error, true)
+		return
+	UiKit.clear(_quest_tab)
+	var log: Dictionary = res.data
+	var active: Array = log.get("active", [])
+	_quest_tab.add_child(UiKit.label("Accept quests between matches; progress is counted while you play in a lobby and saved with your loot. Turn finished quests in here for their rewards.", 12, UiKit.MUTED))
+	var lst := UiKit.scroll_list(440)
+	_quest_tab.add_child(lst.scroll)
+
+	lst.list.add_child(UiKit.label("Active %d/%d" % [active.size(), int(log.get("max_active", 10))], 14, UiKit.GOLD))
+	if active.is_empty():
+		lst.list.add_child(UiKit.label("No quests yet — pick one below.", 12, UiKit.MUTED))
+	for q in active:
+		lst.list.add_child(_quest_card(cid, q, "active"))
+
+	var available: Array = log.get("available", [])
+	if not available.is_empty():
+		lst.list.add_child(HSeparator.new())
+		lst.list.add_child(UiKit.label("Available", 14, UiKit.GOLD))
+	for q in available:
+		lst.list.add_child(_quest_card(cid, q, "available"))
+
+	var finished: Array = log.get("finished", [])
+	if not finished.is_empty():
+		lst.list.add_child(HSeparator.new())
+		lst.list.add_child(UiKit.label("Completed: %s" % ", ".join(finished.map(func(q: Dictionary) -> String: return str(q.get("display_name", "")))), 12, UiKit.MUTED))
+
+
+func _quest_card(cid: String, q: Dictionary, section: String) -> Control:
+	var quest_id := str(q.get("quest_id", ""))
+	var title := str(q.get("display_name", quest_id))
+	var card := VBoxContainer.new()
+	card.add_theme_constant_override("separation", 2)
+	var head := UiKit.row()
+	var done := bool(q.get("completed", false))
+	var name_label := UiKit.label(title + ("  ✔" if section == "active" and done else ""), 15, UiKit.GOOD if done and section == "active" else UiKit.TEXT)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(name_label)
+	if section == "available":
+		var blocked: Variant = q.get("blocked", null)
+		if blocked != null:
+			head.add_child(UiKit.label(str(blocked), 12, UiKit.ERROR))
+		else:
+			var accept := UiKit.button("Accept", 90)
+			accept.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.accept_quest(cid, quest_id), "Accepted %s." % title))
+			head.add_child(accept)
+	else:
+		if done:
+			var turn_in := UiKit.button("Turn in", 90)
+			turn_in.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.turn_in_quest(cid, quest_id), "Turned in %s — rewards added to your hero." % title))
+			head.add_child(turn_in)
+		var drop := UiKit.button("Abandon")
+		drop.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.abandon_quest(cid, quest_id), "Abandoned %s." % title))
+		head.add_child(drop)
+	card.add_child(head)
+	card.add_child(UiKit.wrap_prose(UiKit.label(str(q.get("summary", "")), 12, UiKit.MUTED)))
+	for obj in q.get("objectives", []):
+		var line := "• %s" % str(obj.get("label", ""))
+		if section == "active":
+			line += "  %d/%d" % [int(obj.get("current", 0)), int(obj.get("target", 1))]
+		elif int(obj.get("target", 1)) > 1:
+			line += "  ×%d" % int(obj.get("target", 1))
+		card.add_child(UiKit.label(line, 12, UiKit.TEXT))
+	card.add_child(UiKit.label("Reward: %s" % quest_reward_text(q.get("rewards", {})), 12, UiKit.GOLD))
+	return card
+
+
+static func quest_reward_text(rewards: Dictionary) -> String:
+	var parts: PackedStringArray = []
+	if int(rewards.get("xp", 0)) > 0:
+		parts.append("%d XP" % int(rewards.get("xp", 0)))
+	if int(rewards.get("gold", 0)) > 0:
+		parts.append(UiKit.gold_text(rewards.get("gold", 0)))
+	for item in rewards.get("items", []):
+		var qty := int(item.get("quantity", 1))
+		var item_name := str(item.get("display_name", item.get("item_template_id", "")))
+		parts.append(item_name if qty <= 1 else "%s x%d" % [item_name, qty])
+	return ", ".join(parts) if not parts.is_empty() else "—"
 
 
 # --- Trades --------------------------------------------------------------------------------------
@@ -570,7 +666,7 @@ func _tab_box(tab_name: String) -> VBoxContainer:
 
 
 func _render_placeholder() -> void:
-	for tab in [_inv_tab, _prof_tab, _trade_tab, _craft_tab]:
+	for tab in [_inv_tab, _prof_tab, _trade_tab, _craft_tab, _quest_tab]:
 		if tab == null:
 			continue
 		UiKit.clear(tab)

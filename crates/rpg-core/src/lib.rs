@@ -8,6 +8,7 @@ pub mod items;
 pub mod monsters;
 pub mod progression;
 pub mod protocol;
+pub mod quests;
 pub mod registry;
 pub mod stats;
 pub mod world;
@@ -504,6 +505,7 @@ mod tests {
             gold: vec![GoldAward { character_id: b, amount: 250 }],
             xp: Vec::new(),
             waypoints: Vec::new(),
+            quests: Vec::new(),
         };
         let (body, signature) = sign_loot_checkpoint(&checkpoint, secret).unwrap();
         assert_eq!(
@@ -580,5 +582,47 @@ mod tests {
             Err(TravelError::TooFarFromWaypoint)
         );
         assert_eq!(validate_travel(&zones, &town, &road, &unlocked, near, true), Err(TravelError::InCombat));
+    }
+
+    #[test]
+    fn quests_validate_prerequisites_and_count_progress_monotonically() {
+        use std::collections::HashMap;
+
+        use crate::ids::{MonsterId, QuestId, ZoneId};
+        use crate::quests::{available_quests, validate_accept, QuestError, QuestStatus};
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let registry = GameRegistry::load_from_dir(&data_dir).unwrap();
+        let grove = &registry.quests[&QuestId::from("q_thin_the_grove")];
+        let ashblight = &registry.quests[&QuestId::from("q_ashblight")];
+        let mut log: HashMap<QuestId, QuestStatus> = HashMap::new();
+
+        assert_eq!(validate_accept(grove, 1, &log), Ok(()));
+        assert_eq!(
+            validate_accept(ashblight, 5, &log),
+            Err(QuestError::MissingPrerequisite(grove.id.clone()))
+        );
+        let offered: Vec<&str> = available_quests(&registry.quests, 1, &log).iter().map(|q| q.id.as_str()).collect();
+        assert!(offered.contains(&"q_thin_the_grove") && !offered.contains(&"q_ashblight"));
+
+        log.insert(grove.id.clone(), QuestStatus::Active);
+        assert_eq!(validate_accept(grove, 1, &log), Err(QuestError::AlreadyTaken));
+        log.insert(grove.id.clone(), QuestStatus::TurnedIn);
+        assert_eq!(validate_accept(ashblight, 1, &log), Err(QuestError::LevelTooLow(2)));
+        assert_eq!(validate_accept(ashblight, 2, &log), Ok(()));
+
+        let mut progress = Vec::new();
+        assert!(!grove.record_kill(&mut progress, &MonsterId::from("grovekin_elite")));
+        assert!(!grove.record_zone(&mut progress, &ZoneId::from("ashen_road")));
+        for _ in 0..9 {
+            grove.record_kill(&mut progress, &MonsterId::from("grovekin"));
+        }
+        assert_eq!(progress, vec![6], "counters stop at the objective");
+        assert!(grove.is_complete(&progress));
+        assert_eq!(grove.merge(&[4], &[2]), vec![4], "progress never moves backwards");
+        assert_eq!(grove.merge(&[], &[99]), vec![6], "reported progress is clamped");
+
+        let view = grove.view(&[3], &registry.monsters, &registry.zones);
+        assert_eq!((view.objectives[0].label.as_str(), view.objectives[0].current, view.objectives[0].target), ("Slay Grovekin", 3, 6));
+        assert!(!view.completed);
     }
 }

@@ -457,6 +457,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 xp: 0,
                 allocated: PrimaryStats::default(),
                 unlocked_waypoints: Vec::new(),
+                quests: Vec::new(),
                 gear_modifiers: vec![StatModifier {
                     stat: StatKind::MaxHp,
                     op: ModifierOp::Flat,
@@ -513,6 +514,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 xp: 0,
                 allocated: PrimaryStats::default(),
                 unlocked_waypoints: Vec::new(),
+                quests: Vec::new(),
                 gear_modifiers: Vec::new(),
             }),
             lobby_config: None,
@@ -664,6 +666,7 @@ async fn lobby_rooms_enforce_the_signed_lobby_config() {
                     xp: 0,
                     allocated: PrimaryStats::default(),
                     unlocked_waypoints: Vec::new(),
+                    quests: Vec::new(),
                     gear_modifiers: Vec::new(),
                 }),
                 lobby_config: Some(solo.clone()),

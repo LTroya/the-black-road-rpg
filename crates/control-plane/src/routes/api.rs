@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::http::guards::ApiTokenGuard;
 use crate::http::handlers::{
     auth_registrations, auth_tokens, catalog, catalog_recipes, character_equipment, character_inventory,
-    character_items, character_professions, character_stats, characters,
+    character_items, character_professions, character_quest_turn_ins, character_quests, character_stats, characters,
     craft_order_fulfillments, craft_orders, lobbies, lobby_join_tokens, lobby_members,
     lobby_starts, loot_checkpoints, trade_acceptances, trades,
 };
@@ -47,6 +47,14 @@ pub fn routes(route: &mut Router) {
             route.delete(
                 "/characters/{character}/professions/{profession}",
                 character_professions::destroy,
+            );
+
+            route.get("/characters/{character}/quests", character_quests::index);
+            route.post("/characters/{character}/quests", character_quests::store);
+            route.delete("/characters/{character}/quests/{quest}", character_quests::destroy);
+            route.post(
+                "/characters/{character}/quests/{quest}/turn-in",
+                character_quest_turn_ins::store,
             );
 
             route.get("/trades", trades::index);

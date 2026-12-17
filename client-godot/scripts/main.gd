@@ -350,6 +350,7 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 		hud.update_player_vitals(local_ent)
 
 	_set_waypoint(welcome.get("waypoint", {}))
+	hud.set_quests(welcome.get("quests", []))
 
 	var hz := int(welcome.get("tick_rate_hz", 30))
 	hud.push_combat_log("[color=#9ec5fe]Joined %s as entity #%d (%d Hz)[/color]" % [zone_id, _local_entity_id, hz])
@@ -595,6 +596,21 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var zone_name := str(ev.get("display_name", ev.get("zone_id", "")))
 			hud.show_announcement(zone_name, "The party arrives by waypoint", Color(0.5, 0.86, 1.0))
 			hud.push_combat_log("[color=#7fd4ff]The party travelled to %s[/color]" % zone_name)
+
+		"quest_progressed":
+			if int(ev.get("entity", 0)) != _local_entity_id:
+				return
+			var quest: Dictionary = ev.get("quest", {}) if typeof(ev.get("quest")) == TYPE_DICTIONARY else {}
+			hud.update_quest(quest)
+			var quest_name := str(quest.get("display_name", ""))
+			if bool(quest.get("completed", false)):
+				var where := "Turn it in from the Hero window (I) → Quests" if bool(ev.get("saved", false)) else "Sandbox hero: not saved"
+				hud.show_announcement("Quest complete: %s" % quest_name, where, Color(0.4, 0.9, 0.55))
+				hud.push_combat_log("[color=#66e08c]Quest complete: %s[/color]" % quest_name)
+			else:
+				for obj in quest.get("objectives", []):
+					if int(obj.get("current", 0)) > 0 and int(obj.get("current", 0)) <= int(obj.get("target", 1)):
+						hud.push_combat_log("[color=#c9d4e0]%s: %s %d/%d[/color]" % [quest_name, str(obj.get("label", "")), int(obj.get("current", 0)), int(obj.get("target", 1))])
 
 		"waypoint_discovered":
 			if int(ev.get("entity", 0)) != _local_entity_id:
@@ -867,6 +883,7 @@ func _clear_cast_vfx(caster_id: int, animate: bool) -> void:
 
 
 func _clear_world_entities() -> void:
+	hud.set_quests([])
 	for caster_id in _cast_vfx.keys():
 		_clear_cast_vfx(caster_id, false)
 	for ent in _entities.values():

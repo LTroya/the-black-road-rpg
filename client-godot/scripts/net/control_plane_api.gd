@@ -122,6 +122,22 @@ func forget_profession(character_id: String, profession: String) -> Dictionary:
 	return await request(HTTPClient.METHOD_DELETE, "/characters/%s/professions/%s" % [character_id, profession])
 
 
+func quests(character_id: String) -> Dictionary:
+	return await request(HTTPClient.METHOD_GET, "/characters/%s/quests" % character_id)
+
+
+func accept_quest(character_id: String, quest_id: String) -> Dictionary:
+	return await request(HTTPClient.METHOD_POST, "/characters/%s/quests" % character_id, {"quest_id": quest_id})
+
+
+func abandon_quest(character_id: String, quest_id: String) -> Dictionary:
+	return await request(HTTPClient.METHOD_DELETE, "/characters/%s/quests/%s" % [character_id, quest_id])
+
+
+func turn_in_quest(character_id: String, quest_id: String) -> Dictionary:
+	return await request(HTTPClient.METHOD_POST, "/characters/%s/quests/%s/turn-in" % [character_id, quest_id])
+
+
 # --- Trades & Craft Commissions ------------------------------------------------------------------
 
 func trades() -> Dictionary:

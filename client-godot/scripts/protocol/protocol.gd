@@ -196,6 +196,7 @@ static func normalize_welcome(dict: Dictionary) -> Dictionary:
 		"room_id": str(dict.get("room_id", "")),
 		"entities": descriptors,
 		"waypoint": normalize_waypoint(dict.get("waypoint", null)),
+		"quests": dict.get("quests", []) if typeof(dict.get("quests")) == TYPE_ARRAY else [],
 	}
 
 

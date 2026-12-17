@@ -23,6 +23,7 @@ pub struct CheckpointReceipt {
     pub xp_granted: u64,
     pub levels_gained: u32,
     pub waypoints_unlocked: usize,
+    pub quests_completed: usize,
 }
 
 impl CheckpointReceipt {
@@ -35,6 +36,7 @@ impl CheckpointReceipt {
             xp_granted: 0,
             levels_gained: 0,
             waypoints_unlocked: 0,
+            quests_completed: 0,
         }
     }
 }
@@ -79,6 +81,13 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
         .find(|unlock| !registry.zones.get(&unlock.zone_id).is_some_and(|zone| zone.has_waypoint))
     {
         invalid!(waypoints => format!("Zone {} has no waypoint.", unlock.zone_id));
+    }
+    if let Some(update) = checkpoint
+        .quests
+        .iter()
+        .find(|update| !registry.quests.contains_key(&update.progress.quest_id))
+    {
+        invalid!(quests => format!("Unknown quest {}.", update.progress.quest_id));
     }
 
     let already_recorded = db::table("loot_checkpoints")
@@ -200,10 +209,13 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
             .await?;
         }
 
+        let quests_completed = crate::actions::quests::apply_updates(&checkpoint.quests, registry).await?;
+
         Ok(CheckpointReceipt {
             checkpoint_id: checkpoint.checkpoint_id,
             duplicate: false,
             waypoints_unlocked,
+            quests_completed,
             items_granted,
             gold_granted: gold_total,
             xp_granted: checkpoint.xp.iter().map(|award| award.amount).sum(),

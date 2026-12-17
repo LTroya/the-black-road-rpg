@@ -13,6 +13,7 @@ use crate::ids::{
 use crate::items::ItemRarity;
 use crate::monsters::MonsterRank;
 use crate::progression::{XpProgress, XP_MAX_PER_AWARD};
+use crate::quests::{QuestProgress, QuestView};
 use crate::stats::{PrimaryStats, StatModifier};
 use crate::world::{LobbyConfig, TravelOption};
 
@@ -53,6 +54,9 @@ pub struct CharacterLoadout {
     /// Waypoints this hero has discovered (`characters.unlocked_waypoints`).
     #[serde(default)]
     pub unlocked_waypoints: Vec<ZoneId>,
+    /// Accepted quests and their counters (`character_quests` with status `active`).
+    #[serde(default)]
+    pub quests: Vec<QuestProgress>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -128,6 +132,7 @@ pub enum CheckpointReason {
     BossKill,
     ZoneCleared,
     Waypoint,
+    QuestCompleted,
     LobbyClosed,
     Periodic,
 }
@@ -169,6 +174,14 @@ pub struct WaypointUnlock {
     pub zone_id: ZoneId,
 }
 
+/// A quest's counters as the game server last saw them (Layer 1 merges them monotonically).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestUpdate {
+    pub character_id: CharacterId,
+    #[serde(flatten)]
+    pub progress: QuestProgress,
+}
+
 /// Experience earned by one character since the previous checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XpAward {
@@ -191,6 +204,8 @@ pub struct LootCheckpoint {
     pub xp: Vec<XpAward>,
     #[serde(default)]
     pub waypoints: Vec<WaypointUnlock>,
+    #[serde(default)]
+    pub quests: Vec<QuestUpdate>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -217,13 +232,19 @@ pub enum LootCheckpointError {
 
 impl LootCheckpoint {
     pub fn validate(&self) -> Result<(), LootCheckpointError> {
-        if self.drops.is_empty() && self.gold.is_empty() && self.xp.is_empty() && self.waypoints.is_empty() {
+        if self.drops.is_empty()
+            && self.gold.is_empty()
+            && self.xp.is_empty()
+            && self.waypoints.is_empty()
+            && self.quests.is_empty()
+        {
             return Err(LootCheckpointError::Empty);
         }
         if self.drops.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.gold.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.xp.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.waypoints.len() > LOOT_CHECKPOINT_MAX_DROPS
+            || self.quests.len() > LOOT_CHECKPOINT_MAX_DROPS
         {
             return Err(LootCheckpointError::TooManyDrops);
         }
@@ -261,6 +282,7 @@ impl LootCheckpoint {
             .chain(self.gold.iter().map(|g| g.character_id))
             .chain(self.xp.iter().map(|x| x.character_id))
             .chain(self.waypoints.iter().map(|w| w.character_id))
+            .chain(self.quests.iter().map(|q| q.character_id))
             .collect();
         ids.sort();
         ids.dedup();
@@ -638,6 +660,12 @@ pub enum CombatEvent {
         display_name: String,
         saved: bool,
     },
+    /// An accepted quest's counters moved (full view, so the client just re-renders it).
+    QuestProgressed {
+        entity: EntityId,
+        quest: QuestView,
+        saved: bool,
+    },
     /// A player reached a new level mid-fight: stats re-derived, HP and resource refilled.
     LevelUp {
         entity: EntityId,
@@ -702,6 +730,9 @@ pub enum ServerMessage {
         /// The zone's waypoint stone and where this hero can travel from it (`None` = no stone).
         #[serde(default)]
         waypoint: Option<WaypointView>,
+        /// This hero's accepted quests (quest tracker).
+        #[serde(default)]
+        quests: Vec<QuestView>,
     },
     EntitySpawned {
         entity: EntityDescriptor,

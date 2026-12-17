@@ -36,6 +36,7 @@ impl RoomSim {
             room_id: self.room_id,
             entities: self.descriptors(),
             waypoint: self.waypoint_view(entity),
+            quests: self.quest_views(entity),
         }
     }
 
@@ -180,6 +181,7 @@ impl RoomSim {
         });
         for id in players {
             self.discover_waypoint(id);
+            self.record_quest_zone(id);
         }
         self.zone_changed = true;
         Ok(())

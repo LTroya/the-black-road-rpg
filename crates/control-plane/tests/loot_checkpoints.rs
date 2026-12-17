@@ -61,6 +61,7 @@ fn boss_kill(raid: &Raid) -> LootCheckpoint {
             amount: total_xp_for_level(3) + 10,
         }],
         waypoints: Vec::new(),
+        quests: Vec::new(),
     }
 }
 
@@ -80,6 +81,7 @@ fn waypoint(raid: &Raid, zones: &[&str]) -> LootCheckpoint {
                 zone_id: ZoneId::from(*zone),
             })
             .collect(),
+        quests: Vec::new(),
     }
 }
 

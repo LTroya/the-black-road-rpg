@@ -6,6 +6,7 @@ use rpg_core::ids::{CharacterId, EntityId, ItemTemplateId, MonsterId, ZoneId};
 use rpg_core::monsters::MonsterRank;
 use rpg_core::progression::kill_xp;
 use rpg_core::protocol::{CombatEvent, LootItem};
+use rpg_core::quests::QuestProgress;
 
 use super::RoomSim;
 
@@ -22,10 +23,14 @@ pub struct PersonalLoot {
     pub boss_kill: bool,
     /// A waypoint this character discovered (saved right away).
     pub waypoint: Option<ZoneId>,
+    /// An accepted quest's counters after they moved.
+    pub quest: Option<QuestProgress>,
+    /// The quest update finished the quest (saved right away so it can be turned in).
+    pub quest_completed: bool,
 }
 
 impl PersonalLoot {
-    pub fn waypoint(character_id: CharacterId, zone_id: ZoneId) -> Self {
+    pub fn empty(character_id: CharacterId) -> Self {
         Self {
             character_id,
             source_monster_id: None,
@@ -34,7 +39,24 @@ impl PersonalLoot {
             xp: 0,
             participants: Vec::new(),
             boss_kill: false,
+            waypoint: None,
+            quest: None,
+            quest_completed: false,
+        }
+    }
+
+    pub fn waypoint(character_id: CharacterId, zone_id: ZoneId) -> Self {
+        Self {
             waypoint: Some(zone_id),
+            ..Self::empty(character_id)
+        }
+    }
+
+    pub fn quest(character_id: CharacterId, progress: QuestProgress, completed: bool) -> Self {
+        Self {
+            quest: Some(progress),
+            quest_completed: completed,
+            ..Self::empty(character_id)
         }
     }
 }
@@ -69,6 +91,7 @@ impl RoomSim {
             .collect();
 
         for recipient in players {
+            self.record_quest_kill(recipient, &monster_id);
             let character_id = self.characters.get(&recipient).copied();
             let xp = self.grant_xp(recipient, monster, base_xp, monster_level, character_id);
             let (items, gold) = if def.loot.is_empty() {
@@ -90,14 +113,13 @@ impl RoomSim {
                 && (!items.is_empty() || gold > 0 || xp > 0)
             {
                 self.pending_loot.push(PersonalLoot {
-                    character_id,
                     source_monster_id: Some(monster_id.clone()),
                     items,
                     gold,
                     xp,
                     participants: party.clone(),
                     boss_kill,
-                    waypoint: None,
+                    ..PersonalLoot::empty(character_id)
                 });
             }
         }

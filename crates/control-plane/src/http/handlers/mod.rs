@@ -6,6 +6,8 @@ pub mod character_equipment;
 pub mod character_inventory;
 pub mod character_items;
 pub mod character_professions;
+pub mod character_quest_turn_ins;
+pub mod character_quests;
 pub mod character_stats;
 pub mod characters;
 pub mod craft_order_fulfillments;

@@ -90,6 +90,7 @@ mod tests {
             room_id: LobbyId::new_v4(),
             entities: vec![],
             waypoint: None,
+            quests: vec![],
         };
         let encoded_json = encode_server_message(&welcome, WireFormat::Json).unwrap();
         let Message::Text(s) = encoded_json else {

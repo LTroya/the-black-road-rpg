@@ -5,4 +5,5 @@ pub mod inventory;
 pub mod lobbies;
 pub mod loot;
 pub mod professions;
+pub mod quests;
 pub mod trades;

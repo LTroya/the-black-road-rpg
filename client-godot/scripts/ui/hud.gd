@@ -54,6 +54,11 @@ var _announce_tween: Tween = null
 var _log_entries: Array[String] = []
 var _toast_box: VBoxContainer = null
 var _account_label: Label = null
+var _quest_panel: PanelContainer = null
+var _quest_list: VBoxContainer = null
+## quest_id -> QuestView (server-built; the HUD only renders it).
+var _quests: Dictionary = {}
+var _quest_order: Array = []
 
 
 func _ready() -> void:
@@ -345,6 +350,91 @@ func get_toast_count() -> int:
 	return _toast_box.get_child_count() if _toast_box != null else 0
 
 
+## Replaces the tracker with the hero's accepted quests (`Welcome.quests`).
+func set_quests(views: Array) -> void:
+	_quests.clear()
+	_quest_order.clear()
+	for v in views:
+		if typeof(v) == TYPE_DICTIONARY:
+			_quests[str(v.get("quest_id", ""))] = v
+			_quest_order.append(str(v.get("quest_id", "")))
+	_render_quests()
+
+
+## Applies one `quest_progressed` view.
+func update_quest(view: Dictionary) -> void:
+	var id := str(view.get("quest_id", ""))
+	if not _quests.has(id):
+		_quest_order.append(id)
+	_quests[id] = view
+	_render_quests()
+
+
+func get_quest_tracker_text() -> String:
+	var lines: PackedStringArray = []
+	for id in _quest_order:
+		lines.append(quest_lines(_quests[id]))
+	return "\n".join(lines)
+
+
+static func quest_lines(view: Dictionary) -> String:
+	var lines: PackedStringArray = [str(view.get("display_name", "")) + ("  (complete)" if bool(view.get("completed", false)) else "")]
+	for obj in view.get("objectives", []):
+		lines.append("  %s %d/%d" % [str(obj.get("label", "")), int(obj.get("current", 0)), int(obj.get("target", 1))])
+	return "\n".join(lines)
+
+
+func _render_quests() -> void:
+	if _quest_list == null:
+		return
+	for child in _quest_list.get_children():
+		_quest_list.remove_child(child)
+		child.queue_free()
+	_quest_panel.visible = not _quest_order.is_empty()
+	var title := Label.new()
+	title.text = "Quests"
+	title.add_theme_font_size_override("font_size", 14)
+	title.add_theme_color_override("font_color", Color(0.92, 0.74, 0.36))
+	_quest_list.add_child(title)
+	for id in _quest_order:
+		var view: Dictionary = _quests[id]
+		var done := bool(view.get("completed", false))
+		var name_label := Label.new()
+		name_label.text = str(view.get("display_name", id)) + ("  ✔" if done else "")
+		name_label.add_theme_font_size_override("font_size", 13)
+		name_label.add_theme_color_override("font_color", Color(0.4, 0.9, 0.55) if done else Color(0.92, 0.9, 0.84))
+		_quest_list.add_child(name_label)
+		for obj in view.get("objectives", []):
+			var line := Label.new()
+			var current := int(obj.get("current", 0))
+			var target := int(obj.get("target", 1))
+			line.text = "   %s  %d/%d" % [str(obj.get("label", "")), current, target]
+			line.add_theme_font_size_override("font_size", 12)
+			line.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74) if current < target else Color(0.4, 0.9, 0.55))
+			_quest_list.add_child(line)
+		if done:
+			var hint := Label.new()
+			hint.text = "   Turn in from the Hero window (I)"
+			hint.add_theme_font_size_override("font_size", 11)
+			hint.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))
+			_quest_list.add_child(hint)
+
+
+func _build_quest_tracker(root: Control) -> void:
+	_quest_panel = PanelContainer.new()
+	_quest_panel.name = "QuestTracker"
+	_quest_panel.offset_left = 12
+	_quest_panel.offset_right = 292
+	_quest_panel.offset_top = 96
+	_quest_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quest_panel.visible = false
+	_quest_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.07, 0.08, 0.11, 0.72), Color(0.72, 0.56, 0.26, 0.5)))
+	root.add_child(_quest_panel)
+	_quest_list = VBoxContainer.new()
+	_quest_list.add_theme_constant_override("separation", 2)
+	_quest_panel.add_child(_quest_list)
+
+
 func _build_toasts(root: Control) -> void:
 	_toast_box = VBoxContainer.new()
 	_toast_box.name = "LootToasts"
@@ -387,6 +477,7 @@ func _build_ui() -> void:
 	_build_combat_log(root)
 	_build_announcement(root)
 	_build_toasts(root)
+	_build_quest_tracker(root)
 
 
 func _build_top_bar(root: Control) -> void:

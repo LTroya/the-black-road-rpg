@@ -254,6 +254,7 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                 level: loadout.level,
                 xp: Some(loadout.xp),
                 waypoints: loadout.unlocked_waypoints.clone(),
+                quests: loadout.quests.clone(),
                 character_id: Some(claims.character_id),
                 allocated: loadout.allocated,
                 gear_modifiers: loadout.gear_modifiers.clone(),

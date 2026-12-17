@@ -3,6 +3,7 @@ mod ai;
 pub mod entity;
 mod loot;
 pub mod prng;
+mod quests;
 mod travel;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{
     ClientIntent, CombatEvent, EntityDescriptor, ServerSnapshot, Vec2,
 };
+use rpg_core::quests::QuestProgress;
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{PrimaryStats, StatModifier};
 use rpg_core::world::{LobbyConfig, TravelError};
@@ -71,6 +73,8 @@ pub struct PlayerJoin {
     pub gear_modifiers: Vec<StatModifier>,
     /// Waypoints already discovered (persisted heroes); the starting town is always known.
     pub waypoints: Vec<ZoneId>,
+    /// Accepted quests and their saved counters.
+    pub quests: Vec<QuestProgress>,
 }
 
 impl PlayerJoin {
@@ -84,6 +88,7 @@ impl PlayerJoin {
             allocated: PrimaryStats::default(),
             gear_modifiers: Vec::new(),
             waypoints: Vec::new(),
+            quests: Vec::new(),
         }
     }
 }
@@ -111,6 +116,8 @@ pub struct RoomSim {
     pending_loot: Vec<PersonalLoot>,
     /// Discovered waypoints per player (`sim::travel`).
     waypoints: BTreeMap<EntityId, Vec<ZoneId>>,
+    /// Accepted quests per player (`sim::quests`).
+    quests: BTreeMap<EntityId, Vec<QuestProgress>>,
     zone_changed: bool,
 }
 
@@ -143,6 +150,7 @@ impl RoomSim {
             characters: BTreeMap::new(),
             pending_loot: Vec::new(),
             waypoints: BTreeMap::new(),
+            quests: BTreeMap::new(),
             zone_changed: false,
         };
 
@@ -199,6 +207,7 @@ impl RoomSim {
             allocated,
             gear_modifiers,
             waypoints,
+            quests,
         } = join;
         let class_id = &class_id;
         let current_players = self.player_count();
@@ -241,7 +250,9 @@ impl RoomSim {
         }
 
         self.entities.insert(id, player);
+        self.register_quests(id, quests);
         self.register_waypoints(id, waypoints);
+        self.record_quest_zone(id);
         self.rescale_idle_bosses();
         Ok(self.entities[&id].to_descriptor())
     }
@@ -264,6 +275,7 @@ impl RoomSim {
     pub fn despawn_entity(&mut self, id: EntityId) -> bool {
         self.characters.remove(&id);
         self.waypoints.remove(&id);
+        self.quests.remove(&id);
         let removed = self.entities.remove(&id);
         let Some(removed) = removed else {
             return false;

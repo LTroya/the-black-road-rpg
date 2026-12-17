@@ -157,6 +157,7 @@ pub async fn loadout(
         allocated: character.allocated_stats(),
         gear_modifiers: bonuses.modifiers,
         unlocked_waypoints: character.unlocked_waypoints.0.iter().map(ZoneId::new).collect(),
+        quests: crate::actions::quests::loadout(character.id).await?,
     })
 }
 
