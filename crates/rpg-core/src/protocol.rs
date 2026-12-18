@@ -15,7 +15,9 @@ use crate::items::{ActiveSetBonus, EquipRequirements, EquipSlot, ItemKind, ItemR
 use crate::monsters::MonsterRank;
 use crate::progression::{XpProgress, XP_MAX_PER_AWARD};
 use crate::quests::{QuestProgress, QuestView};
-use crate::stats::{DerivedStats, PrimaryStats, StatModifier};
+use crate::stats::{
+    DerivedStats, MAX_CHARACTER_LEVEL, PrimaryStats, StatModifier, total_stat_points_for_level,
+};
 use crate::world::{LobbyConfig, TravelOption};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -154,6 +156,8 @@ pub enum CheckpointReason {
     TitanSummoned,
     /// Potions or elixirs drunk mid-match (saved at once so Layer 1 never lags the belt).
     ItemsConsumed,
+    /// Stat points spent mid-match (saved at once, after the experience that earned them).
+    StatsAllocated,
     LobbyClosed,
     Periodic,
 }
@@ -243,6 +247,13 @@ pub struct ItemConsumption {
     pub quantity: u32,
 }
 
+/// Stat points one character spent mid-match, on top of what Layer 1 already holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatAllocation {
+    pub character_id: CharacterId,
+    pub points: PrimaryStats,
+}
+
 /// Experience earned by one character since the previous checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XpAward {
@@ -269,6 +280,8 @@ pub struct LootCheckpoint {
     pub quests: Vec<QuestUpdate>,
     #[serde(default)]
     pub consumed: Vec<ItemConsumption>,
+    #[serde(default)]
+    pub allocations: Vec<StatAllocation>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -291,6 +304,8 @@ pub enum LootCheckpointError {
     InvalidXp,
     #[error("drop recipient was not a participant of the kill")]
     RecipientNotParticipant,
+    #[error("a stat allocation must spend between 1 and every point of the level cap")]
+    InvalidAllocation,
 }
 
 impl LootCheckpoint {
@@ -301,6 +316,7 @@ impl LootCheckpoint {
             && self.waypoints.is_empty()
             && self.quests.is_empty()
             && self.consumed.is_empty()
+            && self.allocations.is_empty()
         {
             return Err(LootCheckpointError::Empty);
         }
@@ -310,8 +326,17 @@ impl LootCheckpoint {
             || self.waypoints.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.quests.len() > LOOT_CHECKPOINT_MAX_DROPS
             || self.consumed.len() > LOOT_CHECKPOINT_MAX_DROPS
+            || self.allocations.len() > LOOT_CHECKPOINT_MAX_DROPS
         {
             return Err(LootCheckpointError::TooManyDrops);
+        }
+        let most_points = total_stat_points_for_level(MAX_CHARACTER_LEVEL);
+        if self
+            .allocations
+            .iter()
+            .any(|a| a.points.total() == 0 || a.points.total() > most_points)
+        {
+            return Err(LootCheckpointError::InvalidAllocation);
         }
         if self
             .consumed
@@ -356,6 +381,7 @@ impl LootCheckpoint {
             .chain(self.waypoints.iter().map(|w| w.character_id))
             .chain(self.quests.iter().map(|q| q.character_id))
             .chain(self.consumed.iter().map(|c| c.character_id))
+            .chain(self.allocations.iter().map(|a| a.character_id))
             .collect();
         ids.sort();
         ids.dedup();
@@ -580,6 +606,11 @@ pub enum ClientIntent {
     CastAbility {
         slot: HotkeySlot,
         target: CastTarget,
+    },
+    /// Spend unspent stat points on primary stats, mid-match too (persisted heroes are saved
+    /// through a checkpoint; sandbox heroes keep them for the session).
+    AllocateStats {
+        points: PrimaryStats,
     },
     /// Drink a potion or elixir the hero carries (by template: stacks are interchangeable).
     UseConsumable {
@@ -899,8 +930,15 @@ pub enum CombatEvent {
         level: u8,
         max_hp: f32,
         max_resource: f32,
-        /// Unspent stat points after this level-up (spent from the Hero window between runs).
+        /// Unspent stat points after this level-up (spent from the Hero window, `AllocateStats`).
         stat_points: u32,
+    },
+    /// A hero's point budget: sent when it enters the room and after each `AllocateStats`.
+    StatPointsUpdated {
+        entity: EntityId,
+        stat_points: u32,
+        allocated: PrimaryStats,
+        stats: DerivedStats,
     },
 }
 

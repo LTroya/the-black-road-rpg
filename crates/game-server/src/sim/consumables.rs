@@ -18,6 +18,7 @@ use rpg_core::consumables::{
 use rpg_core::ids::{CharacterId, EntityId, ItemTemplateId};
 use rpg_core::items::ItemKind;
 use rpg_core::protocol::{CombatEvent, ItemCount, LootItem};
+use rpg_core::stats::PrimaryStats;
 
 use super::entity::EntityArchetype;
 use super::{PersonalLoot, RoomSim, SimError};
@@ -29,6 +30,8 @@ pub(super) struct CarriedLedger {
     stones: BTreeMap<ItemTemplateId, u32>,
     /// `RoomSim::elapsed_secs` at which each cooldown group is ready again.
     ready_at: BTreeMap<String, f64>,
+    /// Stat points the hero has allocated as far as this room knows (`sim::stat_points`).
+    pub(super) allocated: Option<PrimaryStats>,
 }
 
 /// A rejoining hero's loadout after the ledger has had its say.

@@ -129,6 +129,18 @@ static func intent_cast_ability(slot: String, target: Dictionary) -> Dictionary:
 
 
 ## Drink a potion / elixir from the belt (by template; the server checks stock and cooldown).
+## Spend stat points on the live hero, e.g. `{"strength": 1}` (the room checks the budget).
+static func intent_allocate_stats(points: Dictionary) -> Dictionary:
+	return {
+		"type": "allocate_stats",
+		"points": {
+			"strength": int(points.get("strength", 0)),
+			"agility": int(points.get("agility", 0)),
+			"intelligence": int(points.get("intelligence", 0)),
+		},
+	}
+
+
 static func intent_use_consumable(item_template_id: String) -> Dictionary:
 	return {
 		"type": "use_consumable",

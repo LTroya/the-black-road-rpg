@@ -60,6 +60,8 @@ pub struct Inventory {
     pub character_id: Uuid,
     pub gold: i64,
     pub level: i16,
+    /// In a started lobby: gear, bank and stat points are the game server's until it ends.
+    pub in_match: bool,
     pub xp_progress: XpProgress,
     pub allocated: PrimaryStats,
     pub available_stat_points: u32,
@@ -117,6 +119,7 @@ pub async fn load(character: &Character, registry: &GameRegistry) -> laravel::Re
         gold: character.gold,
         level: character.level,
         xp_progress: XpProgress::new(character.level_u8(), character.xp.max(0) as u64),
+        in_match: character.is_in_active_lobby(),
         allocated: character.allocated_stats(),
         available_stat_points: character.available_stat_points(),
         respec_cost_gold: character.respec_cost(registry),

@@ -70,6 +70,19 @@ func _run() -> void:
 		var progress: Dictionary = inv.get("xp_progress", {})
 		print("  xp saved: level %d, %d total" % [int(progress.get("level", 1)), int(progress.get("total_xp", 0))])
 		_check(int(progress.get("total_xp", 0)) >= int(fight.loot.xp), "Earned XP was persisted to the character")
+	_check(fight.points_seen, "The room sends the hero its stat point budget")
+	_check(not fight.spent.is_empty(), "A level-up's stat point is spent inside the match (+1 STR)")
+	if not fight.spent.is_empty():
+		var saved_points := {}
+		for i in 20:
+			var res := await host.inventory(hero.id)
+			if res.ok and int(res.data.get("allocated", {}).get("strength", 0)) >= 1:
+				saved_points = res.data
+				break
+			await create_timer(0.5).timeout
+		_check(not saved_points.is_empty() and bool(saved_points.get("in_match", false)), "The point spent mid-match was saved to the hero while the lobby is still running")
+		var http_spend := await host.allocate_stats(hero.id, 1, 0, 0)
+		_check(not http_spend.ok and http_spend.status == 409, "Layer 1 still refuses its own Hero-window spend mid-match (the room owns it)")
 	var roster := await host.characters()
 	var waypoints: Array = []
 	for c in (roster.data if roster.ok and roster.data is Array else []):
@@ -194,7 +207,7 @@ func _character(api: ControlPlaneApi, char_name: String, class_id: String) -> Di
 
 ## Connects with the join token and attacks the nearest normal monster until our loot event shows up.
 func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
-	var out := {"welcome_name": "", "loot": null, "error": ""}
+	var out := {"welcome_name": "", "loot": null, "error": "", "points_seen": false, "spent": {}}
 	var ws := WebSocketTransport.new()
 	root.add_child(ws)
 	var me := {"id": 0}
@@ -223,6 +236,15 @@ func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
 				monsters[eid].pos = Protocol.vec2_from_dict(e.get("pos", {}))
 				monsters[eid].hp = float(e.get("hp", 0.0))
 		for ev in s.get("events", []):
+			if str(ev.get("type", "")) == "stat_points_updated" and int(ev.get("entity", 0)) == me.id:
+				out.points_seen = true
+				var allocated: Dictionary = ev.get("allocated", {})
+				if int(allocated.get("strength", 0)) > 0:
+					out.spent = ev
+					print("  stat points spent mid-match: %s" % JSON.stringify(ev.get("allocated", {})))
+			if str(ev.get("type", "")) == "level_up" and int(ev.get("entity", 0)) == me.id and out.spent.is_empty():
+				print("  level up mid-match: %s" % JSON.stringify(ev))
+				ws.send_intent(Protocol.intent_allocate_stats({"strength": 1}))
 			if str(ev.get("type", "")) == "xp_gained" and int(ev.get("recipient", 0)) == me.id:
 				total.xp += int(ev.get("amount", 0))
 				total.xp_events += 1
@@ -248,7 +270,8 @@ func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
 
 	var started := Time.get_ticks_msec()
 	var next_order := 0
-	while out.loot == null and out.error.is_empty() and Time.get_ticks_msec() - started < FIGHT_TIMEOUT_MS:
+	# Keep fighting past the loot until a level-up's point has been spent inside the match.
+	while (out.loot == null or out.spent.is_empty()) and out.error.is_empty() and Time.get_ticks_msec() - started < FIGHT_TIMEOUT_MS:
 		await process_frame
 		if me.id == 0 or Time.get_ticks_msec() < next_order:
 			continue

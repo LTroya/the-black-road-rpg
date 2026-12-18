@@ -36,6 +36,8 @@ const CAST_ERROR_TEXT := {
 	"unknown_bag_item": "That item is gone",
 	"empty_slot": "Nothing worn there",
 	"not_sandbox": "Saved heroes use the inventory (I)",
+	"no_stat_points": "No stat points left",
+	"zero_allocation": "Pick a stat to raise",
 }
 ## Goodbyes a game-server room sends before it lets the hero go (the socket closes right after).
 const ROOM_GOODBYE_TEXT := {
@@ -269,6 +271,9 @@ func _setup_online() -> void:
 	character_window.sandbox_equip_requested.connect(func(uid: int) -> void:
 		if _active_transport != null and _active_transport.is_transport_connected():
 			_active_transport.send_intent(Protocol.intent_equip_sandbox_item(uid)))
+	character_window.live_points_requested.connect(func(points: Dictionary) -> void:
+		if _active_transport != null and _active_transport.is_transport_connected():
+			_active_transport.send_intent(Protocol.intent_allocate_stats(points)))
 	character_window.sandbox_unequip_requested.connect(func(slot: String) -> void:
 		if _active_transport != null and _active_transport.is_transport_connected():
 			_active_transport.send_intent(Protocol.intent_unequip_sandbox_item(slot)))
@@ -388,6 +393,7 @@ func _on_transport_disconnected(reason: String, transport: GameTransport) -> voi
 		return
 	hud.set_connection_state(false, "Disconnected", false)
 	hud.push_combat_log("[color=#e88a68]Disconnected:[/color] %s" % reason)
+	character_window.in_live_room = false
 
 
 func _on_transport_error(message: String, transport: GameTransport) -> void:
@@ -443,7 +449,9 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 	# Travel keeps the hero (and its sandbox bag); a new hero starts with an empty bag.
 	if _local_entity_id != previous_hero:
 		character_window.set_sandbox_bag({})
+		character_window.live_points = {}
 	character_window.set_sandbox_mode(_online_join.is_empty())
+	character_window.in_live_room = true
 	var zone_id := str(welcome.get("zone_id", ZoneManager.DEFAULT_ZONE_ID))
 	zone_manager.ensure_zone_loaded(zone_id)
 	zone_manager.set_obstacles(welcome.get("obstacles", []))
@@ -750,6 +758,10 @@ func _handle_combat_event(ev: Dictionary) -> void:
 		"loot_dropped":
 			_on_loot_dropped(ev)
 
+		"stat_points_updated":
+			if int(ev.get("entity", 0)) == _local_entity_id:
+				character_window.set_live_points(ev)
+
 		"sandbox_bag_updated":
 			if int(ev.get("recipient", 0)) == _local_entity_id:
 				character_window.set_sandbox_bag(ev)
@@ -862,8 +874,9 @@ func _on_level_up(ev: Dictionary) -> void:
 	var points := int(ev.get("stat_points", 0))
 	var online := not _online_join.is_empty()
 	var subtitle := "Fully restored"
+	character_window.set_live_point_total(points)
 	if points > 0:
-		subtitle = "%d stat points to spend in the Hero window (I) after the run" % points if online else "%d stat points (sandbox hero: not saved)" % points
+		subtitle = "%d stat points to spend in the Hero window (I)" % points if online else "%d stat points to try in the Hero window (I) — not saved" % points
 	hud.show_announcement("Level %d!" % level, subtitle, Color(1.0, 0.86, 0.35))
 	hud.push_combat_log("[color=#f4d35e]You reached level %d![/color]" % level)
 	if who != null:

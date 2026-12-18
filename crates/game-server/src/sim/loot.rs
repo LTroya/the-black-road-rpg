@@ -7,6 +7,7 @@ use rpg_core::monsters::MonsterRank;
 use rpg_core::progression::kill_xp;
 use rpg_core::protocol::{CombatEvent, ItemCount, LootItem};
 use rpg_core::quests::QuestProgress;
+use rpg_core::stats::PrimaryStats;
 
 use super::RoomSim;
 
@@ -31,6 +32,8 @@ pub struct PersonalLoot {
     pub consumed: Vec<ItemCount>,
     /// A summoning stone was spent on an altar (saved right away).
     pub titan_summoned: bool,
+    /// Stat points spent mid-match (saved right away, after the XP that earned them).
+    pub allocated: PrimaryStats,
 }
 
 impl PersonalLoot {
@@ -48,6 +51,14 @@ impl PersonalLoot {
             quest_completed: false,
             consumed: Vec::new(),
             titan_summoned: false,
+            allocated: PrimaryStats::default(),
+        }
+    }
+
+    pub fn stats_allocated(character_id: CharacterId, points: PrimaryStats) -> Self {
+        Self {
+            allocated: points,
+            ..Self::empty(character_id)
         }
     }
 

@@ -6,6 +6,7 @@ use std::time::Duration;
 use rpg_core::ids::{CharacterId, EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{ClientIntent, JoinTokenClaims, ServerMessage};
 use rpg_core::registry::GameRegistry;
+use rpg_core::stats::StatAllocationError;
 use rpg_core::world::LobbyConfig;
 use serde::Serialize;
 use thiserror::Error;
@@ -62,6 +63,10 @@ impl RoomError {
             Self::Sim(SimError::Consumable(err)) => err.code(),
             Self::Sim(SimError::AlreadyInRoom) => "already_in_room",
             Self::Sim(SimError::Bag(err)) => err.code(),
+            Self::Sim(SimError::Allocation(StatAllocationError::ZeroAllocation)) => "zero_allocation",
+            Self::Sim(SimError::Allocation(StatAllocationError::InsufficientPoints { .. })) => {
+                "no_stat_points"
+            }
             Self::TooManyRooms { .. } => "too_many_rooms",
             Self::RoomClosed => "room_closed",
             Self::Stopping => "server_stopping",

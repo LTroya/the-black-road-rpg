@@ -587,6 +587,35 @@ func _test_mock_server_30hz_loop() -> void:
 	mock.free()
 
 
+func _test_live_stat_points(main: MainClient) -> void:
+	_assert(Protocol.intent_allocate_stats({"agility": 1}) == {"type": "allocate_stats", "points": {"strength": 0, "agility": 1, "intelligence": 0}}, "+AGI sends one agility point to the room")
+	var win := main.character_window
+	_assert(win.live_points.has("stat_points") and win.in_live_room, "The room tells the hero its point budget when it joins")
+	main._handle_combat_event({"type": "stat_points_updated", "entity": main._local_entity_id, "stat_points": 10, "allocated": {"strength": 2, "agility": 0, "intelligence": 0}, "stats": {"max_hp": 512.0}})
+	main._toggle_character_window()
+	var text := _label_text(win)
+	_assert(text.contains("10 stat points") and text.contains("512"), "The sandbox window shows the points to spend and the live stats")
+	var asked: Array = []
+	win.live_points_requested.connect(func(points: Dictionary) -> void: asked.append(points))
+	for b in win.find_children("*", "Button", true, false):
+		if b.text == "+STR":
+			b.pressed.emit()
+	_assert(asked == [{"strength": 1}], "+STR on a sandbox hero asks the room (%s)" % [asked])
+	main._handle_combat_event({"type": "level_up", "entity": main._local_entity_id, "level": 4, "max_hp": 600.0, "max_resource": 100.0, "stat_points": 14})
+	_assert(int(win.live_points.get("stat_points", 0)) == 14, "A level-up refreshes the points left")
+	main._toggle_character_window()
+
+	# The offline mock keeps the same budget: 5 points a level.
+	var mock := MockServerTransport.new()
+	root.add_child(mock)
+	mock.connect_to_endpoint("local://mock", GameTransport.WireFormat.JSON, {"level": 3})
+	var errors: Array = []
+	mock.server_error_received.connect(func(code: String, _m: String) -> void: errors.append(code))
+	_assert(mock.send_intent(Protocol.intent_allocate_stats({"intelligence": 4})) and mock._unspent_points() == 6, "The mock spends points at level 3")
+	_assert(not mock.send_intent(Protocol.intent_allocate_stats({"strength": 7})) and errors == ["no_stat_points"], "The mock refuses more points than are left")
+	mock.queue_free()
+
+
 func _test_sandbox_bag(main: MainClient) -> void:
 	_assert(Protocol.intent_equip_sandbox_item(7) == {"type": "equip_sandbox_item", "uid": 7}, "Equip from the sandbox bag sends the item's uid")
 	_assert(Protocol.intent_unequip_sandbox_item("ring1") == {"type": "unequip_sandbox_item", "slot": "ring1"}, "Unequip sends the slot")
@@ -710,6 +739,7 @@ func _test_main_scene_instantiation() -> void:
 	_test_potion_belt(main, hud)
 	_test_maps_and_attack_move(main, hud)
 	_test_sandbox_bag(main)
+	_test_live_stat_points(main)
 	_assert(main.online_panel != null and not main.online_panel.visible, "Online panel is created hidden under the HUD")
 	main._toggle_online_panel()
 	_assert(main.online_panel.visible and main.online_panel.screen == OnlinePanel.Screen.LOGIN, "L opens the online panel on the login screen when logged out")
@@ -1135,6 +1165,32 @@ func _test_character_window_paper_doll() -> void:
 	_assert(broke.disabled, "Respec is disabled when the hero cannot afford it")
 	for b in [paid, free, broke]:
 		b.free()
+
+	# Mid-match: gear and bank lock, points go through the room when the client is in it.
+	win._inventory["in_match"] = true
+	win._inventory["available_stat_points"] = 3
+	win._inventory["allocated"] = {"strength": 2}
+	win.in_live_room = false
+	win._render_inventory()
+	var locked: Array = win.find_children("*", "Button", true, false)
+	var by_text := func(t: String) -> Array: return locked.filter(func(b: Button) -> bool: return b.text == t)
+	_assert(_label_text(win).contains("In a match: gear and bank are locked"), "A hero in a match is told why gear is locked")
+	_assert(by_text.call("Unequip")[0].disabled and by_text.call("Bank")[0].disabled and by_text.call("+STR")[0].disabled, "Gear, bank and points are locked outside the match room")
+	_assert(not locked.any(func(b: Button) -> bool: return b.text.begins_with("Reset")), "No respec mid-match")
+	win.in_live_room = true
+	win.live_points = {"stat_points": 8, "allocated": {"strength": 2}}
+	win._render_inventory()
+	_assert(_label_text(win).contains("8 stat points"), "Inside the match room the room's budget is shown")
+	var sent: Array = []
+	win.live_points_requested.connect(func(points: Dictionary) -> void: sent.append(points))
+	for b in win.find_children("*", "Button", true, false):
+		if b.text == "+INT":
+			_assert(not b.disabled, "+INT is live inside the match room")
+			b.pressed.emit()
+	_assert(sent == [{"intelligence": 1}], "Mid-match points go to the room, not to Layer 1 (%s)" % [sent])
+	win.in_live_room = false
+	win.live_points = {}
+	win._inventory.erase("in_match")
 
 	# Crafting with one's own materials: Craft only for known professions, disabled below the level.
 	var brew := {"id": "brew_minor_healing_draught", "profession": "alchemist", "required_profession_level": 1, "output_name": "Minor Healing Draught", "output_quantity": 3,

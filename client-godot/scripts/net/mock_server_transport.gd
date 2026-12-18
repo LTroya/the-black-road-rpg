@@ -70,6 +70,8 @@ const MOCK_XP_PER_LEVEL := 100
 const MOCK_XP_PER_KILL := 40
 var _hero_level: int = 1
 var _hero_xp_into: int = 0
+## Stand-in for the room's point budget (5 per level, like `rpg_core::stats`); stats untouched.
+var _hero_allocated := {"strength": 0, "agility": 0, "intelligence": 0}
 var _pending_events: Array = []
 
 
@@ -237,6 +239,8 @@ func send_intent(intent: Dictionary) -> bool:
 			return true
 		"use_consumable":
 			return _handle_mock_drink(str(intent.get("item_template_id", "")))
+		"allocate_stats":
+			return _handle_mock_allocate(intent.get("points", {}))
 		_:
 			return true
 
@@ -478,7 +482,33 @@ func _apply_damage(target_id: int, raw_amount: float, crit_chance: float) -> voi
 func _start_level(hello_options: Dictionary) -> int:
 	_hero_level = maxi(1, int(hello_options.get("level", 1)))
 	_hero_xp_into = 0
+	_hero_allocated = {"strength": 0, "agility": 0, "intelligence": 0}
+	_queue_stat_points()
 	return _hero_level
+
+
+func _unspent_points() -> int:
+	return (_hero_level - 1) * 5 - int(_hero_allocated["strength"]) - int(_hero_allocated["agility"]) - int(_hero_allocated["intelligence"])
+
+
+func _queue_stat_points() -> void:
+	_pending_events.append({"type": "stat_points_updated", "entity": HERO_ID, "stat_points": _unspent_points(), "allocated": _hero_allocated.duplicate(), "stats": {"max_hp": _hero_max_hp, "max_resource": _hero_max_resource}})
+
+
+func _handle_mock_allocate(points: Dictionary) -> bool:
+	var asked := 0
+	for key in _hero_allocated:
+		asked += maxi(0, int(points.get(key, 0)))
+	if asked == 0:
+		server_error_received.emit("zero_allocation", "stat allocation must spend at least 1 point")
+		return false
+	if asked > _unspent_points():
+		server_error_received.emit("no_stat_points", "insufficient stat points")
+		return false
+	for key in _hero_allocated:
+		_hero_allocated[key] = int(_hero_allocated[key]) + maxi(0, int(points.get(key, 0)))
+	_queue_stat_points()
+	return true
 
 
 func _mock_xp_progress() -> Dictionary:
@@ -494,7 +524,7 @@ func _grant_mock_xp(source_id: int) -> void:
 	_pending_events.append({"type": "xp_gained", "recipient": HERO_ID, "source": source_id, "amount": MOCK_XP_PER_KILL, "progress": _mock_xp_progress(), "saved": false})
 	if leveled:
 		_hero_hp = _hero_max_hp
-		_pending_events.append({"type": "level_up", "entity": HERO_ID, "level": _hero_level, "max_hp": _hero_max_hp, "max_resource": _hero_max_resource, "stat_points": (_hero_level - 1) * 5})
+		_pending_events.append({"type": "level_up", "entity": HERO_ID, "level": _hero_level, "max_hp": _hero_max_hp, "max_resource": _hero_max_resource, "stat_points": _unspent_points()})
 
 
 func _add_dummy_status(target_id: int, status_id: String, duration: float, max_stacks: int) -> void:

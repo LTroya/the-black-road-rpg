@@ -9,6 +9,7 @@ use laravel::validation::invalid;
 use rpg_core::progression::apply_xp;
 use rpg_core::protocol::{LootCheckpoint, LootCheckpointError};
 use rpg_core::registry::GameRegistry;
+use rpg_core::stats::validate_stat_allocation;
 use serde::Serialize;
 
 use crate::actions::inventory::{NewItems, Storage, grant, lock_characters, lock_items};
@@ -27,6 +28,9 @@ pub struct CheckpointReceipt {
     pub items_consumed: u32,
     /// Spent mid-match but no longer in the bags: taken as far as they go, never refused.
     pub items_short: u32,
+    pub stat_points_allocated: u32,
+    /// Spent mid-match beyond what the saved level allows (a bug): skipped and logged, never refused.
+    pub stat_points_refused: u32,
 }
 
 impl CheckpointReceipt {
@@ -42,6 +46,8 @@ impl CheckpointReceipt {
             quests_completed: 0,
             items_consumed: 0,
             items_short: 0,
+            stat_points_allocated: 0,
+            stat_points_refused: 0,
         }
     }
 }
@@ -201,6 +207,8 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
                 level: i16::from(gain.level),
             })
             .await?;
+            // Stat points spent in this checkpoint are checked against the level just reached.
+            character.level = i16::from(gain.level);
         }
 
         let mut waypoints_unlocked = 0;
@@ -244,6 +252,36 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
             items_consumed += taken;
         }
 
+        let mut stat_points_allocated = 0;
+        let mut stat_points_refused = 0;
+        for allocation in &checkpoint.allocations {
+            let Some(character) = locked.iter_mut().find(|c| c.id == allocation.character_id.0) else {
+                continue;
+            };
+            match validate_stat_allocation(character.level_u8(), character.allocated_stats(), allocation.points) {
+                Ok(updated) => {
+                    stat_points_allocated += allocation.points.total();
+                    update!(character {
+                        alloc_strength: updated.strength as i32,
+                        alloc_agility: updated.agility as i32,
+                        alloc_intelligence: updated.intelligence as i32,
+                    })
+                    .await?;
+                }
+                Err(error) => {
+                    // The room checks the same rule against the same level, so this only follows a
+                    // bug; refusing would throw away the rest of the party's checkpoint.
+                    tracing::warn!(
+                        checkpoint = %checkpoint.checkpoint_id,
+                        character = %allocation.character_id.0,
+                        %error,
+                        "a hero spent stat points mid-match that its saved level does not allow"
+                    );
+                    stat_points_refused += allocation.points.total();
+                }
+            }
+        }
+
         Ok(CheckpointReceipt {
             checkpoint_id: checkpoint.checkpoint_id,
             duplicate: false,
@@ -251,6 +289,8 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
             quests_completed,
             items_consumed,
             items_short,
+            stat_points_allocated,
+            stat_points_refused,
             items_granted,
             gold_granted: gold_total,
             xp_granted: checkpoint.xp.iter().map(|award| award.amount).sum(),

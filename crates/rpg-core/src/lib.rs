@@ -600,6 +600,7 @@ mod tests {
             waypoints: Vec::new(),
             quests: Vec::new(),
             consumed: Vec::new(),
+            allocations: Vec::new(),
         };
         let (body, signature) = sign_loot_checkpoint(&checkpoint, secret).unwrap();
         assert_eq!(
@@ -634,6 +635,18 @@ mod tests {
         empty.drops.clear();
         empty.gold.clear();
         assert_eq!(empty.validate(), Err(LootCheckpointError::Empty));
+
+        // Points spent mid-match: at least one, never more than the level cap could hold.
+        let spend = |strength| crate::protocol::StatAllocation {
+            character_id: a,
+            points: PrimaryStats { strength, ..PrimaryStats::default() },
+        };
+        empty.allocations = vec![spend(3)];
+        assert_eq!(empty.validate(), Ok(()));
+        empty.allocations = vec![spend(0)];
+        assert_eq!(empty.validate(), Err(LootCheckpointError::InvalidAllocation));
+        empty.allocations = vec![spend(10_000)];
+        assert_eq!(empty.validate(), Err(LootCheckpointError::InvalidAllocation));
     }
 
     #[test]

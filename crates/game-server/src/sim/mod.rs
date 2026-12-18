@@ -6,6 +6,7 @@ mod loot;
 pub mod prng;
 mod quests;
 pub mod sandbox_bag;
+mod stat_points;
 mod titans;
 mod travel;
 
@@ -25,6 +26,7 @@ use rpg_core::protocol::{
 };
 use rpg_core::quests::QuestProgress;
 use rpg_core::registry::GameRegistry;
+use rpg_core::stats::StatAllocationError;
 use rpg_core::stats::{PrimaryStats, StatModifier};
 use rpg_core::world::{AwakenError, LobbyConfig, TravelError};
 use thiserror::Error;
@@ -73,6 +75,8 @@ pub enum SimError {
     AlreadyInRoom,
     #[error(transparent)]
     Bag(#[from] sandbox_bag::BagError),
+    #[error(transparent)]
+    Allocation(#[from] StatAllocationError),
 }
 
 /// Who joins the room: a sandbox hero (client-chosen class/level) or a Layer 1 character whose
@@ -287,7 +291,8 @@ impl RoomSim {
         if let Some(xp) = xp {
             player.set_total_xp(xp);
         }
-        if character_id.is_some() {
+        if let Some(character_id) = character_id {
+            let allocated = self.ledger_allocated(character_id, allocated);
             player.apply_loadout(allocated, &gear_modifiers, &self.registry);
         }
         let (consumables, summoning_items) = match character_id {
@@ -307,6 +312,7 @@ impl RoomSim {
         }
 
         self.entities.insert(id, player);
+        self.push_stat_points(id);
         self.register_quests(id, quests);
         self.register_stones(id, summoning_items);
         self.register_waypoints(id, waypoints);
@@ -441,6 +447,7 @@ impl RoomSim {
                 }
                 Ok(())
             }
+            ClientIntent::AllocateStats { points } => self.allocate_stats(actor_id, points),
             ClientIntent::UseConsumable { item_template_id } => {
                 self.use_consumable(actor_id, item_template_id)
             }
@@ -507,6 +514,9 @@ impl RoomSim {
             if alive && self.entities.get(&actor_id).is_some_and(SimEntity::is_holding) {
                 continue;
             }
+            if alive {
+                self.update_attack_move(actor_id);
+            }
 
             let Some(actor_snapshot) = self.entities.get(&actor_id).map(|e| {
                 (
@@ -526,9 +536,6 @@ impl RoomSim {
                 actor_snapshot;
             if !alive {
                 continue;
-            }
-            if alive {
-                self.update_attack_move(actor_id);
             }
 
             // 1. Handle attack/chase behavior
@@ -851,8 +858,12 @@ mod tests {
         sim.apply_intent(mage.id, ClientIntent::AttackEntity { target: dummy_id })
             .unwrap();
         let snap = sim.step(DT_30HZ);
-        assert_eq!(snap.events.len(), 1);
-        assert!(matches!(snap.events[0], CombatEvent::DamageDealt { .. }));
+        let hits = snap
+            .events
+            .iter()
+            .filter(|e| matches!(e, CombatEvent::DamageDealt { .. }))
+            .count();
+        assert_eq!(hits, 1, "the first tick already lands a hit");
         // Magician didn't need to move from spawn (0, 0)
         assert_eq!(sim.entity(mage.id).unwrap().pos, Vec2::ZERO);
     }

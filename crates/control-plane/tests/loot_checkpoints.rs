@@ -5,9 +5,10 @@ use laravel::testing::prelude::*;
 use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId, ZoneId};
 use rpg_core::protocol::{
     CheckpointReason, GoldAward, ItemConsumption, LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop,
-    WaypointUnlock, XpAward, sign_loot_checkpoint,
+    StatAllocation, WaypointUnlock, XpAward, sign_loot_checkpoint,
 };
 use rpg_core::progression::total_xp_for_level;
+use rpg_core::stats::PrimaryStats;
 
 struct Raid {
     lobby: Lobby,
@@ -63,6 +64,7 @@ fn boss_kill(raid: &Raid) -> LootCheckpoint {
         waypoints: Vec::new(),
         quests: Vec::new(),
         consumed: Vec::new(),
+        allocations: Vec::new(),
     }
 }
 
@@ -84,6 +86,7 @@ fn waypoint(raid: &Raid, zones: &[&str]) -> LootCheckpoint {
             .collect(),
         quests: Vec::new(),
         consumed: Vec::new(),
+        allocations: Vec::new(),
     }
 }
 
@@ -393,6 +396,66 @@ async fn a_shortfall_takes_what_the_bags_hold_and_keeps_the_rest(app: Applicatio
         "the party's other rewards in the checkpoint still land"
     );
     app.assert_database_count("loot_checkpoints", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn points_spent_mid_match_follow_the_level_they_came_with(app: Application) -> laravel::Result<()> {
+    let raid = raid().await?;
+    let tank = CharacterId(raid.tank.id);
+    let str_and_int = PrimaryStats {
+        strength: 6,
+        intelligence: 1,
+        ..PrimaryStats::default()
+    };
+    // Level 1 → 3 in the same checkpoint: the 10 points it earned can be spent right away.
+    let mut leveled = waypoint(&raid, &[]);
+    leveled.reason = CheckpointReason::StatsAllocated;
+    leveled.xp = vec![XpAward {
+        character_id: tank,
+        amount: total_xp_for_level(3),
+    }];
+    leveled.allocations = vec![StatAllocation {
+        character_id: tank,
+        points: str_and_int,
+    }];
+    post(&app, &leveled)
+        .await
+        .assert_ok()
+        .assert_json_path("stat_points_allocated", 7);
+    let saved = Character::find_or_fail(raid.tank.id).await?;
+    assert_eq!((saved.level, saved.allocated_stats()), (3, str_and_int));
+    assert_eq!(saved.available_stat_points(), 3);
+
+    // More than is left is skipped and logged; the rest of the checkpoint still lands.
+    let mut greedy = waypoint(&raid, &[]);
+    greedy.reason = CheckpointReason::StatsAllocated;
+    greedy.gold = vec![GoldAward {
+        character_id: tank,
+        amount: 5,
+    }];
+    greedy.allocations = vec![StatAllocation {
+        character_id: tank,
+        points: PrimaryStats {
+            agility: 4,
+            ..PrimaryStats::default()
+        },
+    }];
+    post(&app, &greedy)
+        .await
+        .assert_ok()
+        .assert_json_path("stat_points_refused", 4);
+    let saved = Character::find_or_fail(raid.tank.id).await?;
+    assert_eq!(saved.allocated_stats(), str_and_int);
+    assert_eq!(saved.gold, raid.tank.gold + 5);
+
+    let mut empty = waypoint(&raid, &[]);
+    empty.allocations = vec![StatAllocation {
+        character_id: tank,
+        points: PrimaryStats::default(),
+    }];
+    post(&app, &empty).await.assert_unprocessable();
 
     Ok(())
 }

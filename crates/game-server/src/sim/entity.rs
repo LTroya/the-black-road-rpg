@@ -16,6 +16,7 @@ use rpg_core::stats::{
     available_stat_points, compute_derived_stats, DerivedStats, ModifierOp, PrimaryStats, StatKind, StatModifier,
     MAX_CHARACTER_LEVEL,
 };
+use rpg_core::stats::{validate_stat_allocation, StatAllocationError};
 
 pub const DEFAULT_DUMMY_MAX_HP: f32 = 10_000.0;
 pub const DEFAULT_DUMMY_ARMOR: f32 = 25.0;
@@ -451,6 +452,46 @@ impl SimEntity {
             self.hp = (self.stats.max_hp * hp_share).max(1.0);
         }
         self.resource = self.stats.max_resource * resource_share;
+    }
+
+    /// Spends unspent stat points (`rpg_core::stats::validate_stat_allocation`); HP and resource
+    /// keep their share of the new maximums.
+    pub fn allocate_points(
+        &mut self,
+        points: PrimaryStats,
+        registry: &GameRegistry,
+    ) -> Result<PrimaryStats, StatAllocationError> {
+        let EntityArchetype::Player {
+            level, allocated, ..
+        } = &mut self.archetype
+        else {
+            return Err(StatAllocationError::InsufficientPoints {
+                available: 0,
+                requested: points.total(),
+            });
+        };
+        *allocated = validate_stat_allocation(*level, *allocated, points)?;
+        let allocated = *allocated;
+        let base = &mut self.stat_profile.base;
+        base.strength += points.strength;
+        base.agility += points.agility;
+        base.intelligence += points.intelligence;
+        let hp_share = self.hp / self.stats.max_hp.max(1.0);
+        let resource_share = self.resource / self.stats.max_resource.max(1.0);
+        self.refresh_stats(registry);
+        if self.is_alive() {
+            self.hp = (self.stats.max_hp * hp_share).max(1.0);
+        }
+        self.resource = self.stats.max_resource * resource_share;
+        Ok(allocated)
+    }
+
+    /// Points already spent on top of the class base (persisted build plus mid-match spending).
+    pub fn allocated_points(&self) -> PrimaryStats {
+        match &self.archetype {
+            EntityArchetype::Player { allocated, .. } => *allocated,
+            _ => PrimaryStats::default(),
+        }
     }
 
     /// Sets a player's total experience (at least the start of its level).

@@ -7,6 +7,9 @@ extends Control
 ## Sandbox heroes (no login): the room-only bag. The game server decides every equip.
 signal sandbox_equip_requested(uid: int)
 signal sandbox_unequip_requested(slot: String)
+## Stat points spent on the live hero (sandbox, or a saved hero inside its match): the game server
+## applies them and, for saved heroes, saves them through a checkpoint.
+signal live_points_requested(points: Dictionary)
 
 const PAPER_DOLL_SLOTS := ["weapon", "offhand", "helm", "chest", "boots", "amulet", "ring1", "ring2"]
 const SANDBOX_BAG_SLOTS := 30
@@ -31,6 +34,10 @@ var character: Dictionary = {}
 var sandbox_bag: Dictionary = {}
 ## True while playing a sandbox hero (no saved character in the world).
 var sandbox_mode: bool = false
+## Last `stat_points_updated` budget for the local hero (`stat_points`, `allocated`, `stats`).
+var live_points: Dictionary = {}
+## True while this client is inside the room its hero plays in (points go through the room).
+var in_live_room: bool = false
 ## Newest derived stats the room sent for the sandbox hero (bag or point updates).
 var _live_stats: Dictionary = {}
 var lobby: Dictionary = {}
@@ -211,6 +218,14 @@ func _render_inventory() -> void:
 	var escrow: Array = _inventory.get("escrow", [])
 	if not escrow.is_empty():
 		bags.add_child(UiKit.label("In escrow for commissions: %s" % ", ".join(escrow.map(func(i: Dictionary) -> String: return _item_name(i))), 11, UiKit.MUTED))
+	if bool(_inventory.get("in_match", false)):
+		var note := UiKit.wrap_prose(UiKit.label("In a match: gear and bank are locked until the lobby ends. Stat points can be spent now.", 11, UiKit.MUTED))
+		doll.add_child(note)
+		doll.move_child(note, 1)
+		for btn in _inv_tab.find_children("*", "Button", true, false):
+			if btn.text in ["Equip", "Unequip", "Bank", "To backpack"]:
+				btn.disabled = true
+				btn.tooltip_text = "Locked during the match (your build was sealed when it started)."
 
 
 func _backpack_row(cid: String, item: Dictionary) -> HBoxContainer:
@@ -247,11 +262,32 @@ func _render_progression(parent: VBoxContainer, cid: String) -> void:
 	bar.add_theme_stylebox_override("fill", fill)
 	parent.add_child(bar)
 
-	var points := int(_inventory.get("available_stat_points", 0))
-	var allocated: Dictionary = _inventory.get("allocated", {}) if _inventory.get("allocated", null) is Dictionary else {}
+	var in_match := bool(_inventory.get("in_match", false))
+	# Inside its match the room is the authority on points (Layer 1 catches up at the next checkpoint).
+	var live := in_match and in_live_room and not live_points.is_empty()
+	var source: Dictionary = live_points if live else _inventory
+	var points := int(source.get("stat_points" if live else "available_stat_points", 0))
+	var allocated: Dictionary = source.get("allocated", {}) if source.get("allocated", null) is Dictionary else {}
 	var spent := int(allocated.get("strength", 0)) + int(allocated.get("agility", 0)) + int(allocated.get("intelligence", 0))
 	if points <= 0 and spent <= 0:
 		return
+	var r := _points_row(points, allocated, func(key: String) -> void:
+		if live:
+			_spend_live(key)
+		else:
+			_act(func() -> Dictionary: return await api.allocate_stats(cid, 1 if key == "strength" else 0, 1 if key == "agility" else 0, 1 if key == "intelligence" else 0), "+1 %s." % key.capitalize()))
+	if in_match and not live:
+		for btn in r.find_children("*", "Button", true, false):
+			btn.disabled = true
+			btn.tooltip_text = "Your hero is in a match: enter the world from the lobby (L) to spend points there."
+	if spent > 0 and not in_match:
+		r.add_child(respec_button(int(_inventory.get("respec_cost_gold", 0)), int(_inventory.get("gold", 0)),
+			func() -> void: _act(func() -> Dictionary: return await api.respec_stats(cid), "Stat points refunded.")))
+	parent.add_child(r)
+
+
+## "N stat points  +STR +AGI +INT": `on_spend(stat)` runs for each click.
+func _points_row(points: int, allocated: Dictionary, on_spend: Callable) -> HBoxContainer:
 	var r := UiKit.row(6)
 	r.add_child(UiKit.label("%d stat point%s" % [points, "" if points == 1 else "s"], 12, UiKit.GOOD if points > 0 else UiKit.MUTED))
 	for stat in [["strength", "+STR"], ["agility", "+AGI"], ["intelligence", "+INT"]]:
@@ -259,13 +295,14 @@ func _render_progression(parent: VBoxContainer, cid: String) -> void:
 		var btn := UiKit.button(stat[1])
 		btn.disabled = points <= 0
 		btn.tooltip_text = "Spend 1 point on %s (%d allocated)" % [key.capitalize(), int(allocated.get(key, 0))]
-		btn.pressed.connect(func() -> void:
-			_act(func() -> Dictionary: return await api.allocate_stats(cid, 1 if key == "strength" else 0, 1 if key == "agility" else 0, 1 if key == "intelligence" else 0), "+1 %s." % key.capitalize()))
+		btn.pressed.connect(func() -> void: on_spend.call(key))
 		r.add_child(btn)
-	if spent > 0:
-		r.add_child(respec_button(int(_inventory.get("respec_cost_gold", 0)), int(_inventory.get("gold", 0)),
-			func() -> void: _act(func() -> Dictionary: return await api.respec_stats(cid), "Stat points refunded.")))
-	parent.add_child(r)
+	return r
+
+
+func _spend_live(key: String) -> void:
+	live_points_requested.emit({key: 1})
+	show_status("+1 %s." % key.capitalize())
 
 
 ## Free respecs reset at once; paid ones (a gold sink priced by the server) ask for a second
@@ -836,6 +873,34 @@ func set_sandbox_bag(bag: Dictionary) -> void:
 		refresh()
 
 
+## The room's point budget for the local hero (`stat_points_updated`).
+func set_live_points(ev: Dictionary) -> void:
+	live_points = ev
+	if ev.get("stats", null) is Dictionary:
+		_live_stats = ev["stats"]
+	_rerender_points()
+
+
+## A level-up mid-match: the room's new unspent total.
+func set_live_point_total(points: int) -> void:
+	if live_points.is_empty():
+		return
+	live_points["stat_points"] = points
+	_rerender_points()
+
+
+func _rerender_points() -> void:
+	if not visible or _tabs == null or _tabs.current_tab != 0:
+		return
+	if sandbox_mode and (api == null or not api.is_authenticated() or character.is_empty()):
+		_render_sandbox_inventory()
+	elif not _inventory.is_empty():
+		_render_inventory()
+		# Layer 1's sheet (derived stats) follows once the checkpoint lands.
+		get_tree().create_timer(1.5).timeout.connect(func() -> void:
+			if visible and _tabs.current_tab == 0:
+				refresh())
+
 
 func set_sandbox_mode(on: bool) -> void:
 	if sandbox_mode == on:
@@ -886,6 +951,9 @@ func _render_sandbox_inventory() -> void:
 	_inv_tab.add_child(doll)
 	doll.add_child(UiKit.label("Sandbox hero", 15, UiKit.GOLD))
 	doll.add_child(UiKit.wrap_prose(UiKit.label("Loot and stat points can be used right away, but nothing is saved: they are gone when you leave. Log in (L) to keep them.", 12, UiKit.MUTED)))
+	if not live_points.is_empty():
+		var allocated: Dictionary = live_points.get("allocated", {}) if live_points.get("allocated", null) is Dictionary else {}
+		doll.add_child(_points_row(int(live_points.get("stat_points", 0)), allocated, _spend_live))
 	doll.add_child(UiKit.label("Equipped", 13, UiKit.MUTED))
 	var worn := {}
 	for entry in sandbox_bag.get("equipped", []):

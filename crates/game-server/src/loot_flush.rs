@@ -28,10 +28,11 @@ use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId};
 use rpg_core::protocol::{
     CheckpointReason, GoldAward, ItemConsumption, LOOT_CHECKPOINT_MAX_DROPS,
     LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, QuestUpdate, RoomReport,
-    RoomReportReply, WaypointUnlock, XpAward, sign_loot_checkpoint, sign_room_report,
+    RoomReportReply, StatAllocation, WaypointUnlock, XpAward, sign_loot_checkpoint, sign_room_report,
 };
 use rpg_core::progression::XP_MAX_PER_AWARD;
 use rpg_core::quests::QuestProgress;
+use rpg_core::stats::PrimaryStats;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use uuid::Uuid;
@@ -147,8 +148,9 @@ pub fn spawn(config: &ServerConfig) -> Option<LootSink> {
 }
 
 /// Groups loot into checkpoints: one drop per item stack, gold and XP summed per character, at most
-/// `LOOT_CHECKPOINT_MAX_DROPS` drops each. Items spent mid-match go in a checkpoint of their own,
-/// after every drop: a potion looted and drunk in the same batch is in the bag before it is taken.
+/// `LOOT_CHECKPOINT_MAX_DROPS` drops each. Items and stat points spent mid-match go in a checkpoint
+/// of their own, after every drop and XP award: a potion looted and drunk in the same batch is in
+/// the bag before it is taken, and a level is reached before its points are spent.
 pub fn build_checkpoints(
     room_id: LobbyId,
     loot: Vec<PersonalLoot>,
@@ -162,7 +164,12 @@ pub fn build_checkpoints(
     // Counters only grow, so the latest update per (hero, quest) supersedes earlier ones.
     let mut quests: BTreeMap<(CharacterId, String), QuestProgress> = BTreeMap::new();
     let mut consumed: BTreeMap<(CharacterId, String), u32> = BTreeMap::new();
+    let mut allocated: BTreeMap<CharacterId, PrimaryStats> = BTreeMap::new();
     for earned in loot {
+        if earned.allocated.total() > 0 {
+            let total = allocated.entry(earned.character_id).or_default();
+            *total = *total + earned.allocated;
+        }
         for item in &earned.consumed {
             *consumed
                 .entry((earned.character_id, item.item_template_id.to_string()))
@@ -229,7 +236,14 @@ pub fn build_checkpoints(
             quantity,
         })
         .collect();
-    let checkpoint = |drops, gold, xp, waypoints, quests, consumed| LootCheckpoint {
+    let allocations: Vec<StatAllocation> = allocated
+        .into_iter()
+        .map(|(character_id, points)| StatAllocation {
+            character_id,
+            points,
+        })
+        .collect();
+    let checkpoint = |drops, gold, xp, waypoints, quests, consumed, allocations| LootCheckpoint {
         checkpoint_id: Uuid::new_v4(),
         lobby_id: room_id,
         reason,
@@ -240,6 +254,7 @@ pub fn build_checkpoints(
         waypoints,
         quests,
         consumed,
+        allocations,
     };
     let mut totals = Some((gold, xp, waypoints, quests));
     loop {
@@ -260,12 +275,13 @@ pub fn build_checkpoints(
             unlocks,
             quest_updates,
             Vec::new(),
+            Vec::new(),
         ));
         if chunks.peek().is_none() {
             break;
         }
     }
-    if !consumed.is_empty() {
+    if !consumed.is_empty() || !allocations.is_empty() {
         checkpoints.push(checkpoint(
             Vec::new(),
             Vec::new(),
@@ -273,6 +289,7 @@ pub fn build_checkpoints(
             Vec::new(),
             Vec::new(),
             consumed,
+            allocations,
         ));
     }
     checkpoints
@@ -286,7 +303,7 @@ enum Delivery {
 
 /// One delivery waiting in a room's queue.
 enum Outgoing {
-    Checkpoint(LootCheckpoint),
+    Checkpoint(Box<LootCheckpoint>),
     Ended,
 }
 
@@ -356,6 +373,7 @@ impl Flusher {
         let quest_done = batch.loot.iter().any(|l| l.quest_completed);
         let stone_spent = batch.loot.iter().any(|l| l.titan_summoned);
         let drunk = batch.loot.iter().any(|l| !l.consumed.is_empty());
+        let allocated = batch.loot.iter().any(|l| l.allocated.total() > 0);
         self.pending.entry(batch.room_id).or_default().extend(batch.loot);
         let reason = if stone_spent {
             CheckpointReason::TitanSummoned
@@ -367,6 +385,8 @@ impl Flusher {
             CheckpointReason::Waypoint
         } else if drunk {
             CheckpointReason::ItemsConsumed
+        } else if allocated {
+            CheckpointReason::StatsAllocated
         } else {
             return;
         };
@@ -392,7 +412,7 @@ impl Flusher {
         let queue = self.queues.entry(room_id).or_default();
         for checkpoint in build_checkpoints(room_id, loot, reason, unix_now()) {
             queue.push_back(Queued {
-                item: Outgoing::Checkpoint(checkpoint),
+                item: Outgoing::Checkpoint(Box::new(checkpoint)),
                 attempts: 0,
             });
         }
@@ -640,6 +660,31 @@ mod tests {
         let last = split.last().unwrap();
         assert!(last.drops.is_empty() && last.gold.is_empty() && last.xp.is_empty());
         assert_eq!(last.consumed.len(), 1);
+        assert!(split.iter().all(|c| c.validate().is_ok()));
+
+        // Points spent after a level-up ride behind the XP that earned them, summed per hero.
+        let mut killer = earned(a, 1, 0);
+        killer.xp = 300;
+        let spent = |points: PrimaryStats| PersonalLoot::stats_allocated(a, points);
+        let one_str = PrimaryStats {
+            strength: 1,
+            ..PrimaryStats::default()
+        };
+        let two_int = PrimaryStats {
+            intelligence: 2,
+            ..PrimaryStats::default()
+        };
+        let split = build_checkpoints(
+            room,
+            vec![killer, spent(one_str), spent(two_int)],
+            CheckpointReason::StatsAllocated,
+            100,
+        );
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].xp.len(), 1);
+        assert!(split[0].allocations.is_empty());
+        assert_eq!(split[1].allocations.len(), 1);
+        assert_eq!(split[1].allocations[0].points, one_str + two_int);
         assert!(split.iter().all(|c| c.validate().is_ok()));
     }
 
