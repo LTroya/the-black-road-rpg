@@ -1,6 +1,24 @@
 # Status effects & data-driven TBR-style skill synergies
 
 [[statuses]]
+id = "elixir_of_the_grove"
+display_name = "Elixir of the Grove"
+kind = "buff"
+duration_secs = 600.0
+max_stacks = 1
+dispellable = false
+
+[[statuses.stat_modifiers]]
+stat = "max_hp"
+op = "percent_add"
+value = 0.08
+
+[[statuses.stat_modifiers]]
+stat = "armor"
+op = "percent_add"
+value = 0.10
+
+[[statuses]]
 id = "sundered"
 display_name = "Sundered"
 kind = "debuff"

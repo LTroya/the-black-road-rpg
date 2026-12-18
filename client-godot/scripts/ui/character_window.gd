@@ -1,7 +1,7 @@
 class_name CharacterWindow
 extends Control
-## Character window (I): Paper-Doll + backpack/bank, professions, direct trades and Craft
-## Commissions. Pure presentation over the Layer 1 API — the control plane validates and executes
+## Character window (I): Paper-Doll + backpack/bank, professions and crafting, direct trades,
+## Craft Commissions, quests and the town merchant. Pure presentation over the Layer 1 API — the control plane validates and executes
 ## every move inside one ACID transaction and the window simply re-renders its answer.
 
 const PAPER_DOLL_SLOTS := ["weapon", "offhand", "helm", "chest", "boots", "amulet", "ring1", "ring2"]
@@ -29,12 +29,14 @@ var _status: Label = null
 var _busy: bool = false
 var _inventory: Dictionary = {}
 var _recipes: Array = []
+var _stock: Array = []
 
 var _inv_tab: HBoxContainer = null
 var _prof_tab: VBoxContainer = null
 var _trade_tab: VBoxContainer = null
 var _craft_tab: VBoxContainer = null
 var _quest_tab: VBoxContainer = null
+var _shop_tab: VBoxContainer = null
 
 
 func setup(control_plane: ControlPlaneApi) -> void:
@@ -58,11 +60,13 @@ func _ready() -> void:
 	_trade_tab = _tab_box("Trades")
 	_craft_tab = _tab_box("Crafting")
 	_quest_tab = _tab_box("Quests")
+	_shop_tab = _tab_box("Merchant")
 	_tabs.add_child(_inv_tab)
 	_tabs.add_child(_prof_tab)
 	_tabs.add_child(_trade_tab)
 	_tabs.add_child(_craft_tab)
 	_tabs.add_child(_quest_tab)
+	_tabs.add_child(_shop_tab)
 	_tabs.tab_changed.connect(func(_i: int) -> void: refresh())
 
 	var footer := UiKit.row()
@@ -119,6 +123,9 @@ func refresh() -> void:
 			await _render_commissions()
 		4:
 			await _render_quests()
+		5:
+			await _load_inventory()
+			await _render_merchant()
 
 
 func show_quests() -> void:
@@ -350,13 +357,92 @@ func _render_professions() -> void:
 		_prof_tab.add_child(learn_row)
 
 	_prof_tab.add_child(HSeparator.new())
-	_prof_tab.add_child(UiKit.label("Recipes (crafted through live Commissions or Crafting Board Work Orders)", 13, UiKit.MUTED))
+	_prof_tab.add_child(UiKit.label("Recipes — Craft uses your own backpack/bank materials (between runs); other heroes' recipes go through Commissions or Work Orders", 13, UiKit.MUTED))
 	var lst := UiKit.scroll_list(300)
 	_prof_tab.add_child(lst.scroll)
+	var levels := {}
+	for p in learned:
+		levels[str(p.get("profession", ""))] = int(p.get("level", 1))
 	for recipe in _recipes:
-		var kind := str(recipe.get("profession", ""))
-		var mine := known.has(kind)
-		lst.list.add_child(UiKit.label("%s  ·  %s %d  ·  %s" % [str(recipe.get("output_name", recipe.get("display_name", ""))), UiKit.pretty_id(kind), int(recipe.get("required_profession_level", 1)), _ingredients_text(recipe)], 12, UiKit.TEXT if mine else UiKit.MUTED))
+		lst.list.add_child(_recipe_row(cid, recipe, levels))
+
+
+## One recipe line; the hero's own professions at a high enough level get a Craft button.
+func _recipe_row(cid: String, recipe: Dictionary, levels: Dictionary) -> HBoxContainer:
+	var r := UiKit.row(6)
+	var kind := str(recipe.get("profession", ""))
+	var needed := int(recipe.get("required_profession_level", 1))
+	var output := str(recipe.get("output_name", recipe.get("display_name", "")))
+	var qty := int(recipe.get("output_quantity", 1))
+	var line := UiKit.label("%s%s  ·  %s %d  ·  %s" % [output, "" if qty <= 1 else " ×%d" % qty, UiKit.pretty_id(kind), needed, _ingredients_text(recipe)], 12, UiKit.TEXT if levels.has(kind) else UiKit.MUTED)
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r.add_child(line)
+	if levels.has(kind):
+		var craft := UiKit.button("Craft")
+		var recipe_id := str(recipe.get("id", ""))
+		craft.disabled = int(levels[kind]) < needed
+		craft.tooltip_text = ("Needs %s level %d." % [UiKit.pretty_id(kind), needed]) if craft.disabled else "Uses the materials from your backpack first, then the bank."
+		craft.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.craft(cid, recipe_id), "Crafted %s." % output))
+		r.add_child(craft)
+	return r
+
+
+# --- Merchant ------------------------------------------------------------------------------------
+
+func _render_merchant() -> void:
+	if _stock.is_empty():
+		var res := await api.merchant_stock()
+		_stock = res.data if res.ok and res.data is Array else []
+	_render_merchant_rows(str(character.get("id", "")))
+
+
+## The merchant's stock (Buy 1 / Buy 5) and every backpack stack it would buy (Sell 1 / Sell all).
+## Prices come from the server (`/catalog/merchant`, `sell_value_gold`); it re-checks every deal.
+func _render_merchant_rows(cid: String) -> void:
+	UiKit.clear(_shop_tab)
+	var gold := int(_inventory.get("gold", 0))
+	_shop_tab.add_child(UiKit.label("Town Merchant — you have %s" % UiKit.gold_text(gold), 15, UiKit.GOLD))
+	_shop_tab.add_child(UiKit.label("Trade between runs: the merchant closes while your hero is in a lobby.", 12, UiKit.MUTED))
+	_shop_tab.add_child(UiKit.label("For sale", 13, UiKit.MUTED))
+	var buy_list := UiKit.scroll_list(170)
+	_shop_tab.add_child(buy_list.scroll)
+	for offer in _stock:
+		var r := UiKit.row(6)
+		var template_id := str(offer.get("item_template_id", ""))
+		r.add_child(_item_label({"template_id": template_id, "quantity": 1, "template": offer.get("template", {})}, 300))
+		var price := int(offer.get("price_gold", 0))
+		r.add_child(UiKit.label(UiKit.gold_text(price), 12, UiKit.GOLD))
+		for n in [1, 5]:
+			var count: int = n
+			var buy := UiKit.button("Buy %d" % count)
+			buy.disabled = price * count > gold
+			buy.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.buy_item(cid, template_id, count), "Bought %d× %s." % [count, str(offer.get("template", {}).get("display_name", template_id))]))
+			r.add_child(buy)
+		buy_list.list.add_child(r)
+
+	_shop_tab.add_child(UiKit.label("Sell from your backpack", 13, UiKit.MUTED))
+	var sell_list := UiKit.scroll_list(200)
+	_shop_tab.add_child(sell_list.scroll)
+	var any := false
+	for item in _inventory.get("backpack", []):
+		if item.get("sell_value_gold", null) == null:
+			continue
+		any = true
+		var r := UiKit.row(6)
+		r.add_child(_item_label(item, 300))
+		var value := int(item.get("sell_value_gold", 0))
+		var qty := int(item.get("quantity", 1))
+		var item_id := str(item.get("id", ""))
+		var sell_one := UiKit.button("Sell 1 (%s)" % UiKit.gold_text(value))
+		sell_one.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.sell_item(cid, item_id, 1), "Sold 1× %s." % _item_name({"template": item.get("template", {}), "quantity": 1})))
+		r.add_child(sell_one)
+		if qty > 1:
+			var sell_all := UiKit.button("Sell all (%s)" % UiKit.gold_text(value * qty))
+			sell_all.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.sell_item(cid, item_id, qty), "Sold %s." % _item_name(item)))
+			r.add_child(sell_all)
+		sell_list.list.add_child(r)
+	if not any:
+		sell_list.list.add_child(UiKit.label("Nothing the merchant buys. Quest items and gear you wear or bank stay with you.", 12, UiKit.MUTED))
 
 
 # --- Quests --------------------------------------------------------------------------------------
@@ -677,6 +763,22 @@ static func _item_name(item: Dictionary) -> String:
 	return display if qty <= 1 else "%s x%d" % [display, qty]
 
 
+## What a potion or elixir does (`ConsumableDef` from the catalog), one line each.
+static func consumable_effect_lines(drink: Dictionary) -> PackedStringArray:
+	var lines: PackedStringArray = []
+	if float(drink.get("heal_max_hp_pct", 0.0)) > 0.0:
+		lines.append("Use: restores %.0f%% health" % (float(drink["heal_max_hp_pct"]) * 100.0))
+	if float(drink.get("restore_resource_pct", 0.0)) > 0.0:
+		lines.append("Use: restores %.0f%% rage / energy / mana" % (float(drink["restore_resource_pct"]) * 100.0))
+	if drink.get("status_id", null) != null:
+		lines.append("Use: grants %s" % UiKit.pretty_id(str(drink["status_id"])))
+	lines.append("Cooldown %.0fs (shared with every %s)" % [float(drink.get("cooldown_secs", 0.0)), str(drink.get("cooldown_group", ""))])
+	if int(drink.get("required_level", 1)) > 1:
+		lines.append("Requires level %d" % int(drink["required_level"]))
+	lines.append("Drink from the potion belt (keys 1-4) while it is in your backpack")
+	return lines
+
+
 static func _item_tooltip(item: Dictionary) -> String:
 	var template: Dictionary = item.get("template", {}) if item.get("template", null) is Dictionary else {}
 	var lines: PackedStringArray = [str(template.get("display_name", item.get("template_id", "")))]
@@ -690,6 +792,9 @@ static func _item_tooltip(item: Dictionary) -> String:
 		lines.append("Requires level %d" % int(req.get("min_level", 0)))
 	if template.get("set_id", null) != null:
 		lines.append("Part of a set")
+	var drink: Dictionary = template.get("consumable", {}) if template.get("consumable", null) is Dictionary else {}
+	if not drink.is_empty():
+		lines.append_array(consumable_effect_lines(drink))
 	var desc := str(template.get("description", ""))
 	if not desc.is_empty():
 		lines.append(desc)
@@ -714,7 +819,7 @@ func _tab_box(tab_name: String) -> VBoxContainer:
 
 
 func _render_placeholder() -> void:
-	for tab in [_inv_tab, _prof_tab, _trade_tab, _craft_tab, _quest_tab]:
+	for tab in [_inv_tab, _prof_tab, _trade_tab, _craft_tab, _quest_tab, _shop_tab]:
 		if tab == null:
 			continue
 		UiKit.clear(tab)

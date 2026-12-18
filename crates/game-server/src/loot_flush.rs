@@ -231,7 +231,8 @@ impl Flusher {
                     let boss_kill = batch.loot.iter().any(|l| l.boss_kill);
                     let waypoint = batch.loot.iter().any(|l| l.waypoint.is_some());
                     let quest_done = batch.loot.iter().any(|l| l.quest_completed);
-                    let stone_spent = batch.loot.iter().any(|l| !l.consumed.is_empty());
+                    let stone_spent = batch.loot.iter().any(|l| l.titan_summoned);
+                    let drunk = batch.loot.iter().any(|l| !l.consumed.is_empty());
                     self.pending.entry(batch.room_id).or_default().extend(batch.loot);
                     if stone_spent {
                         self.flush_room(batch.room_id, CheckpointReason::TitanSummoned).await;
@@ -241,6 +242,8 @@ impl Flusher {
                         self.flush_room(batch.room_id, CheckpointReason::QuestCompleted).await;
                     } else if waypoint {
                         self.flush_room(batch.room_id, CheckpointReason::Waypoint).await;
+                    } else if drunk {
+                        self.flush_room(batch.room_id, CheckpointReason::ItemsConsumed).await;
                     }
                 }
                 _ = ticker.tick() => {

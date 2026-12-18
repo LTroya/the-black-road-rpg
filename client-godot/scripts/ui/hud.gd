@@ -7,6 +7,8 @@ signal connect_ws_requested(url: String, wire_format: GameTransport.WireFormat, 
 signal start_mock_requested(hello_options: Dictionary)
 signal hero_class_changed(hello_options: Dictionary)
 signal disconnect_requested()
+## Potion belt button `index` (0-3) was clicked.
+signal consumable_slot_clicked(index: int)
 signal ability_slot_clicked(slot: String)
 signal toggle_camera_lock_requested()
 signal online_requested()
@@ -44,6 +46,7 @@ var _player_xp_text: Label = null
 var _player_level: int = 0
 
 var _ability_buttons: Dictionary = {}
+var _belt_buttons: Array[Button] = []
 var _cast_bar: ProgressBar = null
 var _cast_label: Label = null
 
@@ -239,6 +242,8 @@ func update_hotbar(entity: WorldEntity) -> void:
 		btn.modulate = Color(1, 1, 1) if affordable else Color(1.0, 0.55, 0.55)
 		btn.tooltip_text = "%s · cost %d · cd %.0fs" % [name_text, roundi(float(info.get("resource_cost", 0.0))), float(info.get("cooldown_secs", 0.0))]
 
+	_update_belt(entity)
+
 	var cast: Dictionary = entity.casting if entity != null else {}
 	_cast_bar.visible = not cast.is_empty()
 	if not cast.is_empty():
@@ -248,6 +253,31 @@ func update_hotbar(entity: WorldEntity) -> void:
 		_cast_bar.value = total - left
 		var info := entity.ability_by_id(str(cast.get("ability_id", "")))
 		_cast_label.text = "%s  %.1fs" % [str(info.get("display_name", cast.get("ability_id", ""))), left]
+
+
+## Potion belt: name, how many are left and the shared group cooldown.
+func _update_belt(entity: WorldEntity) -> void:
+	for i in _belt_buttons.size():
+		var btn := _belt_buttons[i]
+		var slot: Dictionary = entity.belt_slot(i) if entity != null else {}
+		if slot.is_empty():
+			btn.text = "%d\n—" % (i + 1)
+			btn.disabled = true
+			btn.modulate = Color(1, 1, 1, 0.35)
+			btn.tooltip_text = ""
+			continue
+		var quantity := int(slot.get("quantity", -1))
+		var remaining := entity.consumable_cooldown(slot)
+		var count := "" if quantity < 0 else " ×%d" % quantity
+		var label := ("%.0fs" % ceilf(remaining)) if remaining > 0.0 else str(slot.get("display_name", ""))
+		btn.text = "%d%s\n%s" % [i + 1, count, label]
+		btn.disabled = remaining > 0.0 or quantity == 0
+		btn.modulate = UiKit.rarity_color(str(slot.get("rarity", "common"))) if quantity != 0 else Color(1, 1, 1, 0.4)
+		btn.tooltip_text = "%s\n%s\nCooldown %.0fs (shared: %s)" % [slot.get("display_name", ""), slot.get("description", ""), float(slot.get("cooldown_secs", 0.0)), slot.get("cooldown_group", "")]
+
+
+func get_belt_button_text(index: int) -> String:
+	return _belt_buttons[index].text if index >= 0 and index < _belt_buttons.size() else ""
 
 
 func update_target_vitals(entity: WorldEntity) -> void:
@@ -394,6 +424,10 @@ func show_loot_toast(title: String, lines: Array, footnote: String) -> void:
 	tween.tween_interval(TOAST_SECS)
 	tween.tween_property(card, "modulate:a", 0.0, 0.5)
 	tween.tween_callback(card.queue_free)
+
+
+func get_combat_log_text() -> String:
+	return "\n".join(_log_entries)
 
 
 func get_toast_count() -> int:
@@ -979,6 +1013,23 @@ func _build_bottom_action_bar(root: Control) -> void:
 		btn.pressed.connect(func() -> void: ability_slot_clicked.emit(captured_slot))
 		skills.add_child(btn)
 		_ability_buttons[slot] = btn
+
+	# Potion belt (keys 1-4): whatever consumables the server says the hero carries.
+	var gap := VSeparator.new()
+	gap.custom_minimum_size = Vector2(10, 0)
+	skills.add_child(gap)
+	for i in InputController.BELT_SLOTS:
+		var potion := Button.new()
+		potion.text = "%d\n—" % (i + 1)
+		potion.custom_minimum_size = Vector2(70, 44)
+		potion.focus_mode = Control.FOCUS_NONE
+		potion.add_theme_font_size_override("font_size", 10)
+		potion.clip_text = true
+		potion.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var index := i
+		potion.pressed.connect(func() -> void: consumable_slot_clicked.emit(index))
+		skills.add_child(potion)
+		_belt_buttons.append(potion)
 
 	# Cast bar floats just above the action bar while a cast-time ability charges.
 	_cast_bar = _make_bar(Color(0.62, 0.48, 1.0), Color(0.12, 0.10, 0.2))

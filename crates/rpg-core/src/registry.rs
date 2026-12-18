@@ -12,7 +12,7 @@ use crate::economy::EconomyConfig;
 use crate::ids::{
     AbilityId, ClassId, ItemTemplateId, MonsterId, QuestId, RecipeId, SetId, StatusId, ZoneId,
 };
-use crate::items::{ItemTemplate, SetDef};
+use crate::items::{ItemKind, ItemTemplate, SetDef};
 use crate::monsters::{MonsterDef, MonsterRank};
 use crate::navigation::{zone_key_points, NavMap, ARENA_HALF_EXTENT};
 use crate::protocol::Vec2;
@@ -223,12 +223,23 @@ impl GameRegistry {
                 });
             }
             for ing in &recipe.ingredients {
-                if !self.items.contains_key(&ing.item_template_id) {
-                    return Err(RegistryError::BrokenReference {
-                        context: format!("recipe '{}' ingredient", recipe.id),
-                        target_kind: "item",
-                        target_id: ing.item_template_id.to_string(),
-                    });
+                match self.items.get(&ing.item_template_id) {
+                    None => {
+                        return Err(RegistryError::BrokenReference {
+                            context: format!("recipe '{}' ingredient", recipe.id),
+                            target_kind: "item",
+                            target_id: ing.item_template_id.to_string(),
+                        });
+                    }
+                    // Commissions escrow ingredients mid-lobby; the game server still counts
+                    // potions and stones on the hero until the match ends.
+                    Some(item) if item.kind.tracked_mid_match() => {
+                        return Err(RegistryError::InvalidData(format!(
+                            "recipe '{}' cannot use '{}' (potions and stones are not ingredients)",
+                            recipe.id, item.id
+                        )));
+                    }
+                    Some(_) => {}
                 }
             }
         }
@@ -276,6 +287,42 @@ impl GameRegistry {
                         boss.id
                     )));
                 }
+            }
+        }
+
+        for item in self.items.values() {
+            let is_consumable = item.kind == ItemKind::Consumable;
+            match &item.consumable {
+                None if is_consumable => {
+                    return Err(RegistryError::InvalidData(format!(
+                        "consumable '{}' needs a [items.consumable] effect",
+                        item.id
+                    )));
+                }
+                Some(_) if !is_consumable => {
+                    return Err(RegistryError::InvalidData(format!(
+                        "item '{}' has a consumable effect but is not kind = \"consumable\"",
+                        item.id
+                    )));
+                }
+                Some(def) if !def.is_valid() => {
+                    return Err(RegistryError::InvalidData(format!(
+                        "consumable '{}' needs an effect (0..=1 shares or a status), a cooldown group and cooldown_secs > 0",
+                        item.id
+                    )));
+                }
+                Some(def) => {
+                    if let Some(status) = &def.status_id
+                        && !self.statuses.contains_key(status)
+                    {
+                        return Err(RegistryError::BrokenReference {
+                            context: format!("consumable '{}'", item.id),
+                            target_kind: "status",
+                            target_id: status.to_string(),
+                        });
+                    }
+                }
+                None => {}
             }
         }
 
@@ -336,7 +383,33 @@ impl GameRegistry {
         for quest in self.quests.values() {
             self.validate_quest(quest)?;
         }
+        self.validate_merchant()?;
 
+        Ok(())
+    }
+
+    /// Every stocked item exists and costs more than the merchant pays for it, so buying and
+    /// selling back can never mint gold.
+    fn validate_merchant(&self) -> Result<(), RegistryError> {
+        let merchant = &self.economy.merchant;
+        for offer in &merchant.stock {
+            let Some(item) = self.items.get(&offer.item_template_id) else {
+                return Err(RegistryError::BrokenReference {
+                    context: "merchant stock".to_owned(),
+                    target_kind: "item",
+                    target_id: offer.item_template_id.to_string(),
+                });
+            };
+            if merchant
+                .sell_value(item)
+                .is_some_and(|value| offer.price_gold <= value)
+            {
+                return Err(RegistryError::InvalidData(format!(
+                    "merchant sells '{}' for {} gold, at or below what it pays for one",
+                    item.id, offer.price_gold
+                )));
+            }
+        }
         Ok(())
     }
 

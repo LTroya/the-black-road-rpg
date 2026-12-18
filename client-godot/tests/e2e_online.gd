@@ -97,7 +97,17 @@ func _run() -> void:
 	_check(second.ok and not third.ok and third.status in [409, 422], "Third profession is refused by the 2-profession cap (%s)" % third.error)
 
 	var recipes := await host.recipes()
-	var recipe_id := str(recipes.data[0].get("id", "")) if recipes.ok and recipes.data is Array and not recipes.data.is_empty() else ""
+	# A recipe needing a material the hero does not carry at all (the hero owns starter bark/resin).
+	var mats_inv := await host.inventory(hero.id)
+	var recipe_id := ""
+	if recipes.ok and recipes.data is Array and mats_inv.ok:
+		for r in recipes.data:
+			var missing := false
+			for ing in r.get("ingredients", []):
+				missing = missing or not _owns_template(mats_inv.data, str(ing.item_template_id))
+			if missing:
+				recipe_id = str(r.get("id", ""))
+				break
 	var no_mats := await host.create_craft_order(hero.id, "", recipe_id, 0)
 	_check(not no_mats.ok and no_mats.status == 422, "Posting a board Work Order without the materials is refused (%s)" % no_mats.error)
 	var board := await guest.work_orders(buddy.id)
@@ -120,7 +130,33 @@ func _run() -> void:
 		var got: bool = buddy_inv.ok and (offered_ids.is_empty() or buddy_inv.data.backpack.any(func(i: Dictionary) -> bool: return str(i.id) == offered_ids[0]))
 		_check(got, "Traded item now belongs to the guest")
 
+	var before_close := await host.inventory(hero.id)
+	var sellable: Dictionary = {}
+	if before_close.ok:
+		for item in before_close.data.get("backpack", []):
+			if item.get("sell_value_gold", null) != null:
+				sellable = item
+				break
+	_check(not sellable.is_empty(), "Backpack items carry the merchant's sell value")
+	if not sellable.is_empty():
+		var busy_sale := await host.sell_item(hero.id, str(sellable.id), 1)
+		_check(not busy_sale.ok and busy_sale.status == 409, "The merchant refuses trades mid-lobby (%s)" % busy_sale.error)
+
 	_check((await host.close_lobby(lobby_id)).ok, "Host closes the lobby")
+	if not sellable.is_empty():
+		var gold_before := int(before_close.data.get("gold", 0))
+		var sale := await host.sell_item(hero.id, str(sellable.id), 1)
+		_check(sale.ok and int(sale.data.get("gold", 0)) == gold_before + int(sellable.sell_value_gold), "Selling to the merchant pays its value (%s)" % sale.error)
+		var stock := await host.merchant_stock()
+		var offer: Dictionary = {}
+		if stock.ok and stock.data is Array and not stock.data.is_empty():
+			offer = stock.data[0]
+		_check(not offer.is_empty(), "The merchant lists its stock (%s)" % stock.error)
+		if sale.ok and not offer.is_empty() and int(sale.data.gold) >= int(offer.price_gold):
+			var bought := await host.buy_item(hero.id, str(offer.item_template_id), 1)
+			_check(bought.ok and int(bought.data.get("gold", 0)) == int(sale.data.gold) - int(offer.price_gold) and _owns_template(bought.data, str(offer.item_template_id)), "Buying from the merchant spends gold and delivers the item (%s)" % bought.error)
+		else:
+			print("  (not enough gold to test a purchase)")
 	var no_points := await host.respec_stats(hero.id)
 	_check(not no_points.ok and no_points.status == 409 and no_points.error.contains("no allocated"), "A respec with nothing allocated is refused (%s)" % no_points.error)
 	var removal := await host.request(HTTPClient.METHOD_DELETE, "/characters/%s" % hero.id)

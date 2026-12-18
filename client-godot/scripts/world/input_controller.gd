@@ -14,6 +14,10 @@ signal stop_requested()
 signal select_entity_requested(entity_id: int)
 signal hover_entity_changed(entity_id: int)
 signal cast_ability_requested(slot: String, hovered_entity_id: int, ground_pos: Vector3)
+## Potion belt keys 1-4 (`index` 0-3).
+signal consumable_requested(index: int)
+
+const BELT_SLOTS := 4
 
 const GROUND_COLLISION_MASK := 1
 const ENTITY_COLLISION_MASK := 2
@@ -80,6 +84,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		for slot in Protocol.HOTKEY_SLOTS:
 			if event.is_action_pressed("ability_%s" % slot):
 				_emit_ability(slot)
+				get_viewport().set_input_as_handled()
+				return
+		for i in BELT_SLOTS:
+			if event.is_action_pressed("consumable_%d" % (i + 1)):
+				consumable_requested.emit(i)
 				get_viewport().set_input_as_handled()
 				return
 

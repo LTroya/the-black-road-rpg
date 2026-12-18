@@ -674,3 +674,45 @@ value = 120.0
 stat = "intelligence"
 op = "flat"
 value = 6.0
+
+# --- Consumables: potions share the "potion" cooldown, elixirs the "elixir" one ---
+
+[[items]]
+id = "draught_minor_healing"
+display_name = "Minor Healing Draught"
+description = "Bitter bark tea that knits shallow wounds. Restores 30% of your health."
+rarity = "common"
+kind = "consumable"
+max_stack = 20
+bind_policy = { type = "unbound" }
+consumable = { heal_max_hp_pct = 0.3, cooldown_group = "potion", cooldown_secs = 20.0 }
+
+[[items]]
+id = "draught_healing"
+display_name = "Healing Draught"
+description = "Resin and phoenix ash, still warm. Restores 45% of your health."
+rarity = "uncommon"
+kind = "consumable"
+max_stack = 20
+bind_policy = { type = "unbound" }
+consumable = { heal_max_hp_pct = 0.45, cooldown_group = "potion", cooldown_secs = 20.0, required_level = 15 }
+
+[[items]]
+id = "draught_restoration"
+display_name = "Restoration Draught"
+description = "Amber-sweet tonic that clears the head. Restores 40% of your rage, energy or mana."
+rarity = "common"
+kind = "consumable"
+max_stack = 20
+bind_policy = { type = "unbound" }
+consumable = { restore_resource_pct = 0.4, cooldown_group = "potion", cooldown_secs = 20.0 }
+
+[[items]]
+id = "elixir_of_the_grove"
+display_name = "Elixir of the Grove"
+description = "Distilled mossheart. For ten minutes: +8% maximum health and +10% armor."
+rarity = "uncommon"
+kind = "consumable"
+max_stack = 10
+bind_policy = { type = "unbound" }
+consumable = { status_id = "elixir_of_the_grove", cooldown_group = "elixir", cooldown_secs = 30.0, required_level = 5 }

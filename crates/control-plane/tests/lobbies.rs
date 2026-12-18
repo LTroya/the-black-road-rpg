@@ -58,6 +58,21 @@ async fn players_can_run_full_locked_lobby_lifecycle_and_verify_join_tokens(
             .create()
             .await?;
     }
+    Item::factory()
+        .for_(Item::owner, &host_hero)
+        .template("draught_minor_healing")
+        .quantity(3)
+        .slot_index(2)
+        .create()
+        .await?;
+    Item::factory()
+        .for_(Item::owner, &host_hero)
+        .template("draught_minor_healing")
+        .quantity(5)
+        .in_bank()
+        .slot_index(0)
+        .create()
+        .await?;
 
     // Host creates an open lobby and auto-joins ready with their character...
     let created = app
@@ -160,6 +175,9 @@ async fn players_can_run_full_locked_lobby_lifecycle_and_verify_join_tokens(
     assert_eq!(loadout.summoning_items.len(), 1);
     assert_eq!(loadout.summoning_items[0].item_template_id.as_str(), "stone_kronos_echo");
     assert_eq!(loadout.summoning_items[0].quantity, 2, "stones in the bags reach Titan altars");
+    assert_eq!(loadout.consumables.len(), 1);
+    assert_eq!(loadout.consumables[0].item_template_id.as_str(), "draught_minor_healing");
+    assert_eq!(loadout.consumables[0].quantity, 3, "only backpack potions reach the potion belt");
 
     // Ally fetches a signed join token (also used for reconnects)...
     let ally_token_resp = app

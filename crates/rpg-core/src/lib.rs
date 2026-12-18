@@ -2,6 +2,7 @@ pub mod abilities;
 pub mod casting;
 pub mod classes;
 pub mod combat;
+pub mod consumables;
 pub mod crafting;
 pub mod economy;
 pub mod ids;

@@ -62,6 +62,9 @@ pub struct CharacterLoadout {
     /// and consume them mid-match.
     #[serde(default)]
     pub summoning_items: Vec<ItemCount>,
+    /// Potions and elixirs in the hero's backpack (`ItemKind::Consumable`).
+    #[serde(default)]
+    pub consumables: Vec<ItemCount>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +148,8 @@ pub enum CheckpointReason {
     Waypoint,
     QuestCompleted,
     TitanSummoned,
+    /// Potions or elixirs drunk mid-match (saved at once so Layer 1 never lags the belt).
+    ItemsConsumed,
     LobbyClosed,
     Periodic,
 }
@@ -467,8 +472,9 @@ pub enum ClientIntent {
         slot: HotkeySlot,
         target: CastTarget,
     },
+    /// Drink a potion or elixir the hero carries (by template: stacks are interchangeable).
     UseConsumable {
-        item_instance_id: ItemInstanceId,
+        item_template_id: ItemTemplateId,
     },
     TravelWaypoint {
         destination_zone: ZoneId,
@@ -567,6 +573,30 @@ pub struct EntityDescriptor {
     /// Castable hotbar (players only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub abilities: Vec<AbilitySlotInfo>,
+    /// Potion belt: the consumables this hero can drink (players only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumables: Vec<ConsumableSlotInfo>,
+}
+
+/// One consumable on a hero's potion belt, with presentation copy for thin clients.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConsumableSlotInfo {
+    pub item_template_id: ItemTemplateId,
+    pub display_name: String,
+    pub description: String,
+    pub rarity: ItemRarity,
+    /// How many the hero carries; `None` for sandbox heroes (unlimited).
+    pub quantity: Option<u32>,
+    pub cooldown_group: String,
+    pub cooldown_secs: f32,
+    pub required_level: u8,
+}
+
+/// A potion belt cooldown group still cooling down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConsumableCooldownSnapshot {
+    pub cooldown_group: String,
+    pub remaining_secs: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -609,6 +639,9 @@ pub struct EntitySnapshot {
     pub cooldowns: Vec<AbilityCooldownSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub casting: Option<CastingSnapshot>,
+    /// Potion belt groups still cooling down (players only; empty = all ready).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumable_cooldowns: Vec<ConsumableCooldownSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -719,6 +752,24 @@ pub enum CombatEvent {
         awakened_by: EntityId,
         /// The stone came out of a persisted hero's bags.
         stone_consumed: bool,
+    },
+    /// A hero drank a potion or elixir. `remaining` is what it still carries (`None` = sandbox).
+    ConsumableUsed {
+        entity: EntityId,
+        item_template_id: ItemTemplateId,
+        display_name: String,
+        hp_restored: f32,
+        resource_restored: f32,
+        #[serde(default)]
+        status_id: Option<StatusId>,
+        remaining: Option<u32>,
+        cooldown_group: String,
+        cooldown_secs: f32,
+    },
+    /// A hero's potion belt changed outside a drink (potions looted mid-match); the full belt.
+    BeltUpdated {
+        entity: EntityId,
+        consumables: Vec<ConsumableSlotInfo>,
     },
     /// The altar can awaken its Titan again (it was slain, or it sank back after a wipe).
     AltarReady {

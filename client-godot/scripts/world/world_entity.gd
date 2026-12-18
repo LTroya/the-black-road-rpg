@@ -49,6 +49,9 @@ var active_statuses: Array = []
 ## Server hotbar (`Protocol.normalize_hotbar`), slot -> remaining cooldown, and current cast.
 var abilities: Array = []
 var cooldowns: Dictionary = {}
+## Potion belt (`Protocol.normalize_belt`) and its group cooldowns (`{"potion": secs}`).
+var belt: Array = []
+var consumable_cooldowns: Dictionary = {}
 var casting: Dictionary = {}
 
 var _snapshots: Array[Dictionary] = []
@@ -134,6 +137,11 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 	if not hotbar.is_empty():
 		abilities = hotbar
 	cooldowns = snap.get("cooldowns", {})
+	# Descriptors carry the belt, snapshots the belt's cooldowns.
+	if snap.has("consumables"):
+		belt = snap["consumables"]
+	if snap.has("consumable_cooldowns"):
+		consumable_cooldowns = snap["consumable_cooldowns"]
 	casting = snap.get("casting", {})
 
 	var maybe_name := str(snap.get("display_name", ""))
@@ -789,3 +797,19 @@ static func _default_label(id: int, role: VisualRole) -> String:
 			return "Dummy #%d" % id
 		_:
 			return "Entity #%d" % id
+
+
+## Belt entry `index` (0-based, keys 1-4), or `{}`.
+func belt_slot(index: int) -> Dictionary:
+	return belt[index] if index >= 0 and index < belt.size() else {}
+
+
+## After a `consumable_used` event: what the hero still carries (-1 = unlimited).
+func set_belt_quantity(item_template_id: String, remaining: int) -> void:
+	for slot in belt:
+		if str(slot.get("item_template_id", "")) == item_template_id:
+			slot["quantity"] = remaining
+
+
+func consumable_cooldown(slot: Dictionary) -> float:
+	return float(consumable_cooldowns.get(str(slot.get("cooldown_group", "")), 0.0))

@@ -222,7 +222,18 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
 
         let mut items_consumed = 0;
         for spent in &checkpoint.consumed {
-            items_consumed += consume(spent.character_id.0, spent.item_template_id.as_str(), spent.quantity).await?;
+            let taken = consume(spent.character_id.0, spent.item_template_id.as_str(), spent.quantity).await?;
+            if taken < spent.quantity {
+                tracing::warn!(
+                    checkpoint = %checkpoint.checkpoint_id,
+                    character = %spent.character_id.0,
+                    item = spent.item_template_id.as_str(),
+                    spent = spent.quantity,
+                    taken,
+                    "a hero spent items mid-match that its bags no longer hold"
+                );
+            }
+            items_consumed += taken;
         }
 
         Ok(CheckpointReceipt {
@@ -252,7 +263,14 @@ async fn consume(character_id: Uuid, template_id: &str, quantity: u32) -> larave
         .pluck(Item::id)
         .await?;
     let mut stacks = lock_items(&stack_ids).await?;
-    stacks.sort_by_key(|item| (item.quantity, item.id));
+    // Backpack first (the potion belt drinks from it), then the smallest stacks.
+    stacks.sort_by_key(|item| {
+        (
+            item.container != Container::Backpack,
+            item.quantity,
+            item.id,
+        )
+    });
 
     let mut left = quantity as i32;
     for mut stack in stacks {

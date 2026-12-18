@@ -27,8 +27,10 @@ pub struct PersonalLoot {
     pub quest: Option<QuestProgress>,
     /// The quest update finished the quest (saved right away so it can be turned in).
     pub quest_completed: bool,
-    /// Items spent mid-match (a Titan's summoning stone; saved right away).
+    /// Items spent mid-match (a Titan's summoning stone, potions and elixirs).
     pub consumed: Vec<ItemCount>,
+    /// A summoning stone was spent on an altar (saved right away).
+    pub titan_summoned: bool,
 }
 
 impl PersonalLoot {
@@ -45,10 +47,19 @@ impl PersonalLoot {
             quest: None,
             quest_completed: false,
             consumed: Vec::new(),
+            titan_summoned: false,
         }
     }
 
     pub fn stone_spent(character_id: CharacterId, item_template_id: ItemTemplateId) -> Self {
+        Self {
+            titan_summoned: true,
+            ..Self::consumed(character_id, item_template_id)
+        }
+    }
+
+    /// One potion or elixir drunk (flushed at once, `CheckpointReason::ItemsConsumed`).
+    pub fn consumed(character_id: CharacterId, item_template_id: ItemTemplateId) -> Self {
         Self {
             consumed: vec![ItemCount {
                 item_template_id,
@@ -125,6 +136,7 @@ impl RoomSim {
             if let Some(character_id) = character_id
                 && (!items.is_empty() || gold > 0 || xp > 0)
             {
+                self.stock_looted(recipient, character_id, &items);
                 self.pending_loot.push(PersonalLoot {
                     source_monster_id: Some(monster_id.clone()),
                     items,

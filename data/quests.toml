@@ -11,7 +11,7 @@ display_name = "The Black Road"
 summary = "The outpost's scouts have gone quiet. Walk the Black Road and see what stirs in the ash."
 min_level = 1
 objectives = [{ kind = "reach_zone", zone_id = "ashen_road" }]
-rewards = { xp = 60, gold = 10 }
+rewards = { xp = 60, gold = 10, items = [{ item_template_id = "draught_minor_healing", quantity = 3 }, { item_template_id = "draught_restoration", quantity = 2 }] }
 
 [[quests]]
 id = "q_thin_the_grove"

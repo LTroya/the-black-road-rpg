@@ -35,6 +35,7 @@ func _process(_delta: float) -> bool:
 		_test_live_game_server_roundtrip(live_url, GameTransport.WireFormat.MSGPACK)
 		_test_live_waypoint_travel(live_url)
 		_test_live_titan_awakening(live_url)
+		_test_live_potion_belt(live_url)
 
 	print("=== Summary: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -544,6 +545,7 @@ func _test_main_scene_instantiation() -> void:
 
 	var main: MainClient = instance
 	var hud: GameHUD = main.hud
+	_test_potion_belt(main, hud)
 	_assert(main.online_panel != null and not main.online_panel.visible, "Online panel is created hidden under the HUD")
 	main._toggle_online_panel()
 	_assert(main.online_panel.visible and main.online_panel.screen == OnlinePanel.Screen.LOGIN, "L opens the online panel on the login screen when logged out")
@@ -610,6 +612,52 @@ func _test_main_scene_instantiation() -> void:
 		_assert(main.zone_manager.current_zone_id == zone and ResourceLoader.exists("res://scenes/zones/%s.tscn" % zone), "%s has its own zone scene" % zone)
 	_test_zone_obstacles(main)
 	instance.free()
+
+
+## Potion belt (keys 1-4): server-driven slots, quantities, shared cooldown and drink feedback.
+func _test_potion_belt(main: MainClient, hud: GameHUD) -> void:
+	var belt := Protocol.normalize_belt([
+		{"item_template_id": "draught_minor_healing", "display_name": "Minor Healing Draught", "quantity": 3, "cooldown_group": "potion", "cooldown_secs": 20.0, "rarity": "common"},
+		{"item_template_id": "elixir_of_the_grove", "display_name": "Elixir of the Grove", "quantity": null, "cooldown_group": "elixir", "cooldown_secs": 30.0},
+	])
+	_assert(belt.size() == 2 and int(belt[0]["quantity"]) == 3 and int(belt[1]["quantity"]) == -1, "Belt slots keep quantities (null = unlimited sandbox)")
+	_assert(Protocol._normalize_group_cooldowns([{"cooldown_group": "potion", "remaining_secs": 12.5}]) == {"potion": 12.5}, "Snapshot potion cooldowns become a group map")
+	_assert(Protocol.intent_use_consumable("draught_healing") == {"type": "use_consumable", "item_template_id": "draught_healing"}, "UseConsumable intent names the item template")
+	var lines := CharacterWindow.consumable_effect_lines({"heal_max_hp_pct": 0.3, "cooldown_group": "potion", "cooldown_secs": 20.0, "required_level": 15})
+	_assert(lines[0] == "Use: restores 30% health" and "Requires level 15" in lines, "Item tooltips explain what a potion does")
+
+	var hero: WorldEntity = main._entities.get(main._local_entity_id, null)
+	_assert(hero != null and hero.belt.size() == 2, "The offline hero gets a sandbox potion belt")
+	var saved_belt: Array = hero.belt.duplicate(true)
+	main._handle_combat_event({"type": "belt_updated", "entity": hero.entity_id, "consumables": [
+		{"item_template_id": "draught_healing", "display_name": "Healing Draught", "quantity": 2, "cooldown_group": "potion", "cooldown_secs": 20.0, "rarity": "uncommon"}]})
+	_assert(hero.belt.size() == 1 and str(hero.belt[0]["item_template_id"]) == "draught_healing" and int(hero.belt[0]["quantity"]) == 2, "Looted potions refresh the belt (belt_updated)")
+	hero.belt = saved_belt
+	if hero == null:
+		return
+	hud.update_player_vitals(hero)
+	_assert(hud.get_belt_button_text(0) == "1\nMinor Healing Draught", "Belt key 1 shows the first potion (got '%s')" % hud.get_belt_button_text(0))
+	_assert(hud.get_belt_button_text(3) == "4\n—", "Empty belt keys show a dash")
+
+	var mock := main.mock_transport
+	mock._hero_hp = mock._hero_max_hp * 0.25
+	mock.step_tick(MockServerTransport.TICK_DT)
+	var hp_before := hero.hp
+	main._on_consumable_requested(0)
+	mock.step_tick(MockServerTransport.TICK_DT)
+	_assert(hero.hp > hp_before + 1.0, "Key 1 drinks the healing draught (%.0f -> %.0f)" % [hp_before, hero.hp])
+	_assert(hero.consumable_cooldown(hero.belt_slot(1)) > 19.0, "The restoration draught shares the potion cooldown")
+	hud.update_player_vitals(hero)
+	_assert(hud.get_belt_button_text(1).ends_with("20s"), "Belt buttons count down the shared cooldown (got '%s')" % hud.get_belt_button_text(1))
+	_assert(hud.get_combat_log_text().contains("You drank Minor Healing Draught"), "Drinking is logged")
+
+	main._handle_combat_event({"type": "consumable_used", "entity": main._local_entity_id, "item_template_id": "draught_minor_healing",
+		"display_name": "Minor Healing Draught", "hp_restored": 0.0, "resource_restored": 0.0, "status_id": null, "remaining": 2,
+		"cooldown_group": "potion", "cooldown_secs": 20.0})
+	hud.update_player_vitals(hero)
+	_assert(hud.get_belt_button_text(0).begins_with("1 ×2"), "consumable_used updates what the hero still carries (got '%s')" % hud.get_belt_button_text(0))
+	mock._potion_cd = 0.0
+	mock._hero_hp = mock._hero_max_hp
 
 
 ## Server obstacles (`Welcome.obstacles`) become exactly one prop each, where the server collides.
@@ -888,6 +936,40 @@ func _test_character_window_paper_doll() -> void:
 	_assert(broke.disabled, "Respec is disabled when the hero cannot afford it")
 	for b in [paid, free, broke]:
 		b.free()
+
+	# Crafting with one's own materials: Craft only for known professions, disabled below the level.
+	var brew := {"id": "brew_minor_healing_draught", "profession": "alchemist", "required_profession_level": 1, "output_name": "Minor Healing Draught", "output_quantity": 3,
+		"ingredients": [{"item_template_id": "mat_living_bark", "quantity": 2}], "ingredient_names": ["Living Bark"]}
+	var elixir := brew.duplicate(true)
+	elixir["required_profession_level"] = 10
+	var forge := brew.duplicate(true)
+	forge["profession"] = "blacksmith"
+	var can_brew := win._recipe_row("char-1", brew, {"alchemist": 3})
+	var too_low := win._recipe_row("char-1", elixir, {"alchemist": 3})
+	var not_mine := win._recipe_row("char-1", forge, {"alchemist": 3})
+	_assert(_button_texts(can_brew).has("Craft") and _label_text(can_brew).contains("Minor Healing Draught ×3"), "Known recipes offer Craft and show the output count")
+	var low_btn: Button = too_low.find_children("*", "Button", true, false)[0]
+	_assert(low_btn.disabled and low_btn.tooltip_text.contains("level 10"), "Craft is disabled below the recipe's profession level")
+	_assert(_button_texts(not_mine).is_empty(), "Other professions' recipes have no Craft button")
+	for row in [can_brew, too_low, not_mine]:
+		row.free()
+
+	# Merchant: stock priced by the server, Buy disabled when the purse is short, sellable stacks listed.
+	bark["sell_value_gold"] = 2
+	var quest_letter := {"id": "item-3", "template_id": "q_letter", "quantity": 1, "sell_value_gold": null, "template": {"display_name": "Sealed Letter", "rarity": "common", "kind": "quest_item"}}
+	win._inventory["backpack"] = [bark, quest_letter]
+	win._stock = [{"item_template_id": "draught_minor_healing", "price_gold": 12, "template": {"display_name": "Minor Healing Draught", "rarity": "common", "kind": "consumable"}}]
+	win._render_merchant_rows("char-1")
+	var shop_text := _label_text(win._shop_tab)
+	var shop_buttons := _button_texts(win._shop_tab)
+	_assert(shop_text.contains("you have 42 g") and shop_text.contains("Minor Healing Draught") and shop_text.contains("12 g"), "Merchant lists its stock and the hero's gold")
+	_assert(shop_buttons.has("Buy 1") and shop_buttons.has("Sell 1 (2 g)") and shop_buttons.has("Sell all (10 g)"), "Merchant offers Buy and Sell buttons (%s)" % str(shop_buttons))
+	_assert(not shop_text.contains("Sealed Letter"), "Items the merchant refuses are not offered for sale")
+	var buy_five: Button = null
+	for btn in win._shop_tab.find_children("*", "Button", true, false):
+		if (btn as Button).text == "Buy 5":
+			buy_five = btn
+	_assert(buy_five != null and buy_five.disabled, "Buying more than the purse covers is disabled")
 	win.free()
 	api.free()
 
@@ -1098,5 +1180,58 @@ func _test_live_titan_awakening(url: String) -> void:
 	_assert(altars.size() == 1 and altars[0]["ready"] and altars[0]["stones_carried"] == -1, "Live Welcome carries the dormant Titan's altar (sandbox: no stone count)")
 	_assert(not state["awakened"].is_empty() and not bool(state["awakened"].get("stone_consumed", true)), "Using the altar awakens the Titan without consuming a stone in the sandbox")
 	_assert(bool(state["boss_spawned"]), "The awakened Titan spawns as a boss entity")
+	ws.disconnect_transport()
+	ws.free()
+
+
+## Sandbox Warlord (rage starts empty, unlimited belt): a healing draught at full HP is refused,
+## a restoration draught restores rage and starts the shared potion cooldown, a second drink is refused.
+func _test_live_potion_belt(url: String) -> void:
+	var ws := WebSocketTransport.new()
+	root.add_child(ws)
+	var state := {"belt": [], "used": [], "errors": [], "cooldowns": {}, "me": 0}
+	ws.welcome_received.connect(func(w: Dictionary) -> void:
+		state["me"] = int(w.get("your_entity_id", 0))
+		for ent in w.get("entities", []):
+			if int(ent.get("id", 0)) == int(state["me"]):
+				state["belt"] = ent.get("consumables", [])
+	)
+	ws.snapshot_received.connect(func(s: Dictionary) -> void:
+		for ent in s.get("entities", []):
+			if int(ent.get("id", 0)) == int(state["me"]):
+				var groups: Dictionary = ent.get("consumable_cooldowns", {})
+				for group in groups:
+					state["cooldowns"][str(group)] = float(groups[group])
+		for ev in s.get("events", []):
+			if str(ev.get("type", "")) == "consumable_used" and int(ev.get("entity", 0)) == int(state["me"]):
+				state["used"].append(ev)
+	)
+	ws.server_error_received.connect(func(code: String, _msg: String) -> void:
+		state["errors"].append(code)
+	)
+	ws.connect_to_endpoint(url, GameTransport.WireFormat.JSON, {"display_name": "GodotDrinker", "class_id": "spartan_warlord", "level": 20})
+
+	var step := 0
+	var step_ms := Time.get_ticks_msec()
+	var start_ms := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start_ms < 8000 and step < 4:
+		ws._process(0.016)
+		if int(state["me"]) != 0 and Time.get_ticks_msec() - step_ms > 400:
+			step_ms = Time.get_ticks_msec()
+			match step:
+				0: ws.send_intent(Protocol.intent_use_consumable("draught_minor_healing"))
+				1: ws.send_intent(Protocol.intent_use_consumable("draught_restoration"))
+				2: ws.send_intent(Protocol.intent_use_consumable("draught_restoration"))
+			step += 1
+		OS.delay_msec(16)
+
+	var ids: Array = []
+	for slot in state["belt"]:
+		ids.append(str(slot.get("item_template_id", "")))
+	_assert(ids.has("draught_minor_healing") and ids.has("draught_restoration"), "Live Welcome gives a sandbox hero the potion belt (%s)" % str(ids))
+	_assert(state["errors"].size() >= 1 and state["errors"][0] == "consumable_no_effect", "Live server refuses a healing draught at full health (%s)" % str(state["errors"]))
+	_assert(state["used"].size() == 1 and float(state["used"][0].get("resource_restored", 0.0)) > 0.0, "Live restoration draught restores rage (%s)" % str(state["used"]))
+	_assert(state["errors"].has("consumable_on_cooldown"), "Live second drink hits the shared potion cooldown (%s)" % str(state["errors"]))
+	_assert(float(state["cooldowns"].get("potion", 0.0)) > 0.0, "Live snapshots carry the potion group cooldown")
 	ws.disconnect_transport()
 	ws.free()

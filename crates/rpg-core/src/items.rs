@@ -96,6 +96,15 @@ pub enum ItemKind {
     QuestItem,
 }
 
+impl ItemKind {
+    /// Kinds the game server counts on a hero for the whole match (potion belt, Titan stones):
+    /// they may not leave the hero through Layer 1 while it is in an active lobby, or the
+    /// checkpoint that spends them would find nothing left to take.
+    pub fn tracked_mid_match(self) -> bool {
+        matches!(self, Self::Consumable | Self::SummoningStone)
+    }
+}
+
 /// Template-level binding policy for newly dropped or crafted items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -247,6 +256,9 @@ pub struct ItemTemplate {
     /// Client-only mesh/attachment ID (bone socket determined by `equip_slot`).
     #[serde(default)]
     pub visual_mesh_id: Option<String>,
+    /// What drinking it does (`kind = "consumable"` only).
+    #[serde(default)]
+    pub consumable: Option<crate::consumables::ConsumableDef>,
 }
 
 fn default_one() -> u32 {

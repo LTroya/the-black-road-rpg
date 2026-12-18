@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rpg_core::casting::{class_hotbar, status_stat_modifiers, ActiveStatus};
 use rpg_core::classes::{AutoAttackResourceGain, ClassDef, ResourceType};
@@ -6,8 +6,9 @@ use rpg_core::ids::{AbilityId, BossId, ClassId, EntityId, MonsterId};
 use rpg_core::monsters::{MonsterDef, MonsterRank, MONSTER_BASE_STATS};
 use rpg_core::navigation::PathFollower;
 use rpg_core::protocol::{
-    AbilityCooldownSnapshot, AbilitySlotInfo, CastTarget, CastingSnapshot, EntityDescriptor,
-    EntityKind, EntitySnapshot, Vec2,
+    AbilityCooldownSnapshot, AbilitySlotInfo, CastTarget, CastingSnapshot,
+    ConsumableCooldownSnapshot, ConsumableSlotInfo, EntityDescriptor, EntityKind, EntitySnapshot,
+    Vec2,
 };
 use rpg_core::progression::{apply_xp, max_total_xp, total_xp_for_level, XpProgress};
 use rpg_core::registry::GameRegistry;
@@ -173,6 +174,10 @@ pub struct SimEntity {
     pub statuses: Vec<ActiveStatus>,
     pub hotbar: Vec<AbilitySlotInfo>,
     pub ability_cooldowns: HashMap<AbilityId, f32>,
+    /// Potion belt (players only; quantities fall as the hero drinks).
+    pub belt: Vec<ConsumableSlotInfo>,
+    /// Seconds left per consumable cooldown group.
+    pub consumable_cooldowns: BTreeMap<String, f32>,
     pub casting: Option<ActiveCast>,
     pub queued_cast: Option<QueuedCast>,
     /// Seconds spent dead (corpse timer for monsters, respawn timer for players).
@@ -232,6 +237,8 @@ impl SimEntity {
             statuses: Vec::new(),
             hotbar: class_hotbar(class_def, registry),
             ability_cooldowns: HashMap::new(),
+            belt: Vec::new(),
+            consumable_cooldowns: BTreeMap::new(),
             casting: None,
             queued_cast: None,
             dead_secs: 0.0,
@@ -291,6 +298,8 @@ impl SimEntity {
             statuses: Vec::new(),
             hotbar: Vec::new(),
             ability_cooldowns: HashMap::new(),
+            belt: Vec::new(),
+            consumable_cooldowns: BTreeMap::new(),
             casting: None,
             queued_cast: None,
             dead_secs: 0.0,
@@ -359,6 +368,8 @@ impl SimEntity {
             statuses: Vec::new(),
             hotbar: Vec::new(),
             ability_cooldowns: HashMap::new(),
+            belt: Vec::new(),
+            consumable_cooldowns: BTreeMap::new(),
             casting: None,
             queued_cast: None,
             dead_secs: 0.0,
@@ -566,6 +577,7 @@ impl SimEntity {
             attack_range: self.attack_range,
             move_speed: self.stats.move_speed,
             abilities: self.hotbar.clone(),
+            consumables: self.belt.clone(),
         }
     }
 
@@ -595,6 +607,14 @@ impl SimEntity {
                 remaining_secs: c.remaining_secs.max(0.0),
                 total_secs: c.total_secs,
             }),
+            consumable_cooldowns: self
+                .consumable_cooldowns
+                .iter()
+                .map(|(group, remaining)| ConsumableCooldownSnapshot {
+                    cooldown_group: group.clone(),
+                    remaining_secs: *remaining,
+                })
+                .collect(),
         }
     }
 }

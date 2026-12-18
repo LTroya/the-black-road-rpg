@@ -1,10 +1,14 @@
 pub mod auth_registrations;
 pub mod auth_tokens;
 pub mod catalog;
+pub mod catalog_merchant;
 pub mod catalog_recipes;
+pub mod character_crafts;
 pub mod character_equipment;
 pub mod character_inventory;
 pub mod character_items;
+pub mod character_merchant_purchases;
+pub mod character_merchant_sales;
 pub mod character_professions;
 pub mod character_quest_turn_ins;
 pub mod character_quests;

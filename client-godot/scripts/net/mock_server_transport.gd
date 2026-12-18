@@ -34,6 +34,7 @@ var _hero_move_target := Vector3(0.0, 0.0, 6.0)
 var _hero_has_move_target: bool = false
 var _hero_attack_target_id: int = 0
 var _hero_hp: float = 1200.0
+var _potion_cd: float = 0.0
 var _hero_max_hp: float = 1200.0
 var _hero_resource: float = 35.0
 var _hero_resource_type: String = ""
@@ -43,6 +44,14 @@ var _hero_max_resource: float = 100.0
 var _hero_attack_cd: float = 0.0
 ## Offline sandbox hotbar (generic stand-ins, not class abilities: real rules live in game-server).
 ## `vfx_id`s reuse the live styles so the sandbox exercises the same effects.
+## Sandbox potion belt (unlimited, one shared "potion" cooldown) and what each drink restores.
+const MOCK_BELT := [
+	{"item_template_id": "draught_minor_healing", "display_name": "Minor Healing Draught", "description": "Restores 30% of your health.", "rarity": "common", "quantity": -1, "cooldown_group": "potion", "cooldown_secs": 20.0, "required_level": 1},
+	{"item_template_id": "draught_restoration", "display_name": "Restoration Draught", "description": "Restores 40% of your resource.", "rarity": "common", "quantity": -1, "cooldown_group": "potion", "cooldown_secs": 20.0, "required_level": 1},
+]
+const MOCK_BELT_EFFECTS := {"draught_minor_healing": [0.3, 0.0], "draught_restoration": [0.0, 0.4]}
+const MOCK_POTION_COOLDOWN := 20.0
+
 const MOCK_HOTBAR := [
 	{"slot": "q", "ability_id": "mock_q_strike", "display_name": "Strike", "target_type": "single_enemy", "range": 4.5, "radius": 0.0, "cast_time_secs": 0.0, "cooldown_secs": 4.0, "resource_cost": 0.0, "vfx_id": "vfx_shield_bash"},
 	{"slot": "w", "ability_id": "mock_w_cleave", "display_name": "Cleave", "target_type": "single_enemy", "range": 5.5, "radius": 0.0, "cast_time_secs": 0.0, "cooldown_secs": 6.0, "resource_cost": 0.0, "vfx_id": "vfx_eviscerate"},
@@ -103,6 +112,7 @@ func connect_to_endpoint(
 			"move_speed": HERO_MOVE_SPEED,
 			"active_statuses": [],
 			"abilities": MOCK_HOTBAR.duplicate(true),
+			"consumables": MOCK_BELT.duplicate(true),
 		}
 	]
 	for id in _dummies.keys():
@@ -209,6 +219,8 @@ func send_intent(intent: Dictionary) -> bool:
 				intent.get("target", {})
 			)
 			return true
+		"use_consumable":
+			return _handle_mock_drink(str(intent.get("item_template_id", "")))
 		_:
 			return true
 
@@ -227,6 +239,7 @@ func step_tick(dt: float) -> void:
 	_hero_attack_cd = maxf(0.0, _hero_attack_cd - dt)
 	for slot in _hero_ability_cds.keys():
 		_hero_ability_cds[slot] = maxf(0.0, float(_hero_ability_cds[slot]) - dt)
+	_potion_cd = maxf(0.0, _potion_cd - dt)
 
 	if _hero_attack_target_id != 0 and _dummies.has(_hero_attack_target_id):
 		var dummy: Dictionary = _dummies[_hero_attack_target_id]
@@ -503,6 +516,7 @@ func _emit_snapshot() -> void:
 			"max_resource": _hero_max_resource,
 			"active_statuses": [],
 			"cooldowns": _active_cooldowns(),
+			"consumable_cooldowns": {"potion": _potion_cd} if _potion_cd > 0.0 else {},
 			"casting": {},
 		}
 	]
@@ -530,6 +544,43 @@ func _emit_snapshot() -> void:
 	})
 
 
+## Mirrors the server's potion rules closely enough for offline UI work (shared cooldown,
+## no waste at full bars); the real checks live in `rpg_core::consumables`.
+func _handle_mock_drink(item_id: String) -> bool:
+	if not MOCK_BELT_EFFECTS.has(item_id):
+		server_error_received.emit("not_consumable", "'%s' is not a consumable" % item_id)
+		return false
+	if _potion_cd > 0.0:
+		server_error_received.emit("consumable_on_cooldown", "Potions are ready in %ds" % ceili(_potion_cd))
+		return false
+	var effect: Array = MOCK_BELT_EFFECTS[item_id]
+	var healed := minf(_hero_max_hp - _hero_hp, _hero_max_hp * float(effect[0]))
+	var restored := minf(_hero_max_resource - _hero_resource, _hero_max_resource * float(effect[1]))
+	if healed <= 0.0 and restored <= 0.0:
+		server_error_received.emit("consumable_no_effect", "It would have no effect")
+		return false
+	_hero_hp += healed
+	_hero_resource += restored
+	_potion_cd = MOCK_POTION_COOLDOWN
+	var name := item_id
+	for slot in MOCK_BELT:
+		if slot["item_template_id"] == item_id:
+			name = slot["display_name"]
+	_pending_events.append({
+		"type": "consumable_used",
+		"entity": HERO_ID,
+		"item_template_id": item_id,
+		"display_name": name,
+		"hp_restored": healed,
+		"resource_restored": restored,
+		"status_id": null,
+		"remaining": null,
+		"cooldown_group": "potion",
+		"cooldown_secs": MOCK_POTION_COOLDOWN,
+	})
+	return true
+
+
 func _active_cooldowns() -> Dictionary:
 	var out := {}
 	for slot in _hero_ability_cds.keys():
@@ -541,6 +592,7 @@ func _active_cooldowns() -> Dictionary:
 func _reset_world() -> void:
 	_tick = 0
 	_accumulator = 0.0
+	_potion_cd = 0.0
 	_hero_pos = Vector3(0.0, 0.0, 6.0)
 	_hero_facing = PI
 	_hero_move_target = _hero_pos

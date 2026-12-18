@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use laravel::db::{self, Json, col, values};
 use laravel::model::{create, update};
 use laravel::str::Uuid;
@@ -112,12 +114,23 @@ pub async fn propose(account_id: Uuid, params: ProposeTrade, registry: &GameRegi
     if params.offered_gold > initiator.gold_u64() {
         invalid!(offered_gold => "Your character does not have that much gold.");
     }
+    let held =
+        held_mid_match(&offered, &initiator, registry).or_else(|| held_mid_match(&requested, &recipient, registry));
+    if let Some(item) = held {
+        laravel::abort!(409, mid_match_message(item));
+    }
+    let item_quantities: BTreeMap<Uuid, i32> = offered
+        .iter()
+        .chain(requested.iter())
+        .map(|item| (item.id, item.quantity))
+        .collect();
 
     let trade = create!(TradeOffer {
         initiator_id: initiator.id,
         recipient_id: recipient.id,
         offered_item_ids: params.offered_item_ids,
         requested_item_ids: params.requested_item_ids,
+        item_quantities,
         offered_gold: params.offered_gold as i64,
         requested_gold: params.requested_gold as i64,
     })
@@ -164,7 +177,23 @@ pub async fn accept(trade_id: Uuid, account_id: Uuid, registry: &GameRegistry) -
                 if let Err(error) = item.to_core().can_trade_to(CharacterId(to.id), now) {
                     laravel::abort!(409, "{}: {error}", item.template_id);
                 }
+                if trade
+                    .item_quantities
+                    .get(&item.id)
+                    .is_some_and(|quantity| *quantity != item.quantity)
+                {
+                    laravel::abort!(
+                        409,
+                        "The {} stack changed size since this trade was proposed; propose it again.",
+                        item.template_id
+                    );
+                }
             }
+        }
+        let held =
+            held_mid_match(&offered, &initiator, registry).or_else(|| held_mid_match(&requested, &recipient, registry));
+        if let Some(item) = held {
+            laravel::abort!(409, mid_match_message(item));
         }
 
         let offered_gold = trade.offered_gold;
@@ -315,4 +344,25 @@ async fn lock_trade(trade_id: Uuid) -> laravel::Result<TradeOffer> {
     }
 
     TradeOffer::find_or_fail(trade_id).await
+}
+
+/// The first potion or Titan stone a hero in an active lobby would hand over: the game server
+/// counts those for the whole match, so they stay put until the hero leaves.
+fn held_mid_match<'a>(items: &'a [Item], owner: &Character, registry: &GameRegistry) -> Option<&'a Item> {
+    if !owner.is_in_active_lobby() {
+        return None;
+    }
+    items.iter().find(|item| {
+        registry
+            .items
+            .get(&item.template_key())
+            .is_some_and(|template| template.kind.tracked_mid_match())
+    })
+}
+
+fn mid_match_message(item: &Item) -> String {
+    format!(
+        "{} is on the hero's potion belt or altar list until the match ends; trade it after leaving the lobby.",
+        item.template_id
+    )
 }

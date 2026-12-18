@@ -373,3 +373,96 @@ async fn the_board_caps_open_work_orders_per_character(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn crafters_brew_from_their_own_materials_and_level_their_profession(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let alchemist = create!(Character::factory() { account: &account }).await?;
+    db::table("character_professions")
+        .insert(values! {
+            character_id: alchemist.id,
+            profession: "alchemist",
+            level: 1_i16,
+            xp: 0_i64,
+        })
+        .await?;
+    let materials = [("mat_living_bark", 3, false), ("mat_living_bark", 2, true), ("mat_amber_resin", 1, false)];
+    for (index, (template, quantity, banked)) in materials.into_iter().enumerate() {
+        let factory = Item::factory()
+            .for_(Item::owner, &alchemist)
+            .template(template)
+            .quantity(quantity)
+            .slot_index(index as i16);
+        if banked { factory.in_bank() } else { factory }.create().await?;
+    }
+
+    let brewed = app
+        .post(format!("/api/characters/{}/crafts", alchemist.id))
+        .acting_as(&account)
+        .json(json!({ "recipe_id": "brew_minor_healing_draught" }))
+        .await;
+    brewed
+        .assert_created()
+        .assert_json_path("crafted.0.template_id", "draught_minor_healing")
+        .assert_json_path("crafted.0.quantity", 3)
+        .assert_json_path("crafted.0.crafted_by_character_id", alchemist.id.to_string())
+        .assert_json_path("professions.professions.0.xp", 120);
+
+    let bark: Vec<(Container, i32)> = Item::query()
+        .filter(Item::owner_character_id.eq(alchemist.id) & Item::template_id.eq("mat_living_bark"))
+        .get()
+        .await?
+        .into_iter()
+        .map(|item| (item.container, item.quantity))
+        .collect();
+    assert_eq!(bark.iter().map(|(_, q)| q).sum::<i32>(), 3);
+    assert!(bark.contains(&(Container::Backpack, 1)), "backpack bark is used first: {bark:?}");
+
+    // The resin is gone now, so a second brew is refused and changes nothing.
+    app.post(format!("/api/characters/{}/crafts", alchemist.id))
+        .acting_as(&account)
+        .json(json!({ "recipe_id": "brew_minor_healing_draught" }))
+        .await
+        .assert_unprocessable();
+    // Blacksmithing is not one of this hero's professions.
+    app.post(format!("/api/characters/{}/crafts", alchemist.id))
+        .acting_as(&account)
+        .json(json!({ "recipe_id": RECIPE }))
+        .await
+        .assert_status(409);
+    // Level 10 alchemy is still out of reach.
+    app.post(format!("/api/characters/{}/crafts", alchemist.id))
+        .acting_as(&account)
+        .json(json!({ "recipe_id": "brew_elixir_of_the_grove" }))
+        .await
+        .assert_status(409);
+    app.post(format!("/api/characters/{}/crafts", alchemist.id))
+        .acting_as(&Account::factory().create().await?)
+        .json(json!({ "recipe_id": "brew_minor_healing_draught" }))
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn crafting_waits_until_the_hero_leaves_the_lobby(app: Application) -> laravel::Result<()> {
+    let table = table(45).await?;
+    app.post(format!("/api/characters/{}/crafts", table.crafter.id))
+        .acting_as(&table.bob)
+        .json(json!({ "recipe_id": RECIPE }))
+        .await
+        .assert_unprocessable();
+
+    let lobby = Lobby::factory().for_(Lobby::host, &table.bob).in_progress().create().await?;
+    let busy = Character::factory()
+        .for_(Character::account, &table.bob)
+        .in_lobby(lobby.id)
+        .create()
+        .await?;
+    app.post(format!("/api/characters/{}/crafts", busy.id))
+        .acting_as(&table.bob)
+        .json(json!({ "recipe_id": RECIPE }))
+        .await
+        .assert_status(409);
+    Ok(())
+}

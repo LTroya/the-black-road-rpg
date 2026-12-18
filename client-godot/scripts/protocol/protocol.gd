@@ -104,10 +104,11 @@ static func intent_cast_ability(slot: String, target: Dictionary) -> Dictionary:
 	}
 
 
-static func intent_use_consumable(item_instance_id: String) -> Dictionary:
+## Drink a potion / elixir from the belt (by template; the server checks stock and cooldown).
+static func intent_use_consumable(item_template_id: String) -> Dictionary:
 	return {
 		"type": "use_consumable",
-		"item_instance_id": item_instance_id,
+		"item_template_id": item_template_id,
 	}
 
 
@@ -310,7 +311,31 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"move_speed": float(raw.get("move_speed", 6.5)),
 		"active_statuses": [],
 		"abilities": normalize_hotbar(raw.get("abilities", [])),
+		"consumables": normalize_belt(raw.get("consumables", [])),
 	}
+
+
+## `ConsumableSlotInfo`s of a hero's potion belt; `quantity` -1 = unlimited (sandbox heroes).
+static func normalize_belt(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		var quantity: Variant = d.get("quantity", null)
+		out.append({
+			"item_template_id": str(d.get("item_template_id", "")),
+			"display_name": str(d.get("display_name", d.get("item_template_id", ""))),
+			"description": str(d.get("description", "")),
+			"rarity": str(d.get("rarity", "common")),
+			"quantity": -1 if quantity == null else int(quantity),
+			"cooldown_group": str(d.get("cooldown_group", "")),
+			"cooldown_secs": float(d.get("cooldown_secs", 0.0)),
+			"required_level": int(d.get("required_level", 1)),
+		})
+	return out
 
 
 ## `XpProgress` (presentation copy of the server's level curve: the client never computes XP).
@@ -388,8 +413,20 @@ static func normalize_entity_snapshot(raw: Dictionary) -> Dictionary:
 		"max_resource": maxf(1.0, float(raw.get("max_resource", 100.0))),
 		"active_statuses": statuses,
 		"cooldowns": _normalize_cooldowns(raw.get("cooldowns", [])),
+		"consumable_cooldowns": _normalize_group_cooldowns(raw.get("consumable_cooldowns", [])),
 		"casting": raw.get("casting", {}) if typeof(raw.get("casting")) == TYPE_DICTIONARY else {},
 	}
+
+
+## `[{cooldown_group, remaining_secs}]` -> `{"potion": 12.5}` (absent group = ready).
+static func _normalize_group_cooldowns(raw: Variant) -> Dictionary:
+	var out := {}
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) == TYPE_DICTIONARY:
+			out[str(entry.get("cooldown_group", ""))] = float(entry.get("remaining_secs", 0.0))
+	return out
 
 
 ## `[{slot, remaining_secs}]` -> `{"q": 3.2, ...}` (absent slot = ready).

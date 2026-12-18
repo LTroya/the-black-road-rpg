@@ -4,8 +4,9 @@ use serde_json::json;
 
 use crate::http::guards::ApiTokenGuard;
 use crate::http::handlers::{
-    auth_registrations, auth_tokens, catalog, catalog_recipes, character_equipment, character_inventory,
-    character_items, character_professions, character_quest_turn_ins, character_quests, character_stats, characters,
+    auth_registrations, auth_tokens, catalog, catalog_merchant, catalog_recipes, character_crafts, character_equipment,
+    character_inventory, character_items, character_merchant_purchases, character_merchant_sales,
+    character_professions, character_quest_turn_ins, character_quests, character_stats, characters,
     craft_order_fulfillments, craft_orders, lobbies, lobby_join_tokens, lobby_members,
     lobby_starts, loot_checkpoints, trade_acceptances, trades, work_orders,
 };
@@ -14,6 +15,7 @@ pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
     route.get("/catalog", catalog::show);
     route.get("/catalog/recipes", catalog_recipes::index);
+    route.get("/catalog/merchant", catalog_merchant::index);
 
     route.post("/auth/register", auth_registrations::store);
     route.post("/auth/login", auth_tokens::store);
@@ -41,6 +43,11 @@ pub fn routes(route: &mut Router) {
             );
             route.patch("/characters/{character}/items/{item}", character_items::update);
             route.delete("/characters/{character}/items/{item}", character_items::destroy);
+            route.post("/characters/{character}/merchant-sales", character_merchant_sales::store);
+            route.post(
+                "/characters/{character}/merchant-purchases",
+                character_merchant_purchases::store,
+            );
 
             route.get("/characters/{character}/professions", character_professions::index);
             route.post("/characters/{character}/professions", character_professions::store);
@@ -48,6 +55,8 @@ pub fn routes(route: &mut Router) {
                 "/characters/{character}/professions/{profession}",
                 character_professions::destroy,
             );
+
+            route.post("/characters/{character}/crafts", character_crafts::store);
 
             route.get("/characters/{character}/quests", character_quests::index);
             route.post("/characters/{character}/quests", character_quests::store);

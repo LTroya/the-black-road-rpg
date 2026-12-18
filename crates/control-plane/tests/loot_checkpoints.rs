@@ -1,5 +1,5 @@
 use app::config::rpg::Rpg;
-use app::models::{Account, BindState, Character, Item, Lobby, LobbyMember, LobbyStatus};
+use app::models::{Account, BindState, Character, Container, Item, Lobby, LobbyMember, LobbyStatus};
 use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
 use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId, ZoneId};
@@ -261,6 +261,53 @@ async fn waypoint_checkpoints_unlock_zones_once(app: Application) -> laravel::Re
 
     post(&app, &waypoint(&raid, &["nowhere"])).await.assert_unprocessable();
     assert_eq!(Character::find_or_fail(raid.tank.id).await?.unlocked_waypoints.0.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn drunk_potions_come_out_of_the_backpack_before_the_bank(app: Application) -> laravel::Result<()> {
+    let raid = raid().await?;
+    Item::factory()
+        .for_(Item::owner, &raid.tank)
+        .template("draught_minor_healing")
+        .quantity(1)
+        .in_bank()
+        .slot_index(0)
+        .create()
+        .await?;
+    Item::factory()
+        .for_(Item::owner, &raid.tank)
+        .template("draught_minor_healing")
+        .quantity(4)
+        .slot_index(0)
+        .create()
+        .await?;
+    let mut drunk = waypoint(&raid, &[]);
+    drunk.reason = CheckpointReason::Periodic;
+    drunk.consumed = vec![ItemConsumption {
+        character_id: CharacterId(raid.tank.id),
+        item_template_id: ItemTemplateId::from("draught_minor_healing"),
+        quantity: 3,
+    }];
+
+    post(&app, &drunk)
+        .await
+        .assert_ok()
+        .assert_json_path("items_consumed", 3);
+    let mut left: Vec<(Container, i32)> = Item::query()
+        .filter(Item::owner_character_id.eq(raid.tank.id) & Item::template_id.eq("draught_minor_healing"))
+        .get()
+        .await?
+        .iter()
+        .map(|item| (item.container, item.quantity))
+        .collect();
+    left.sort_by_key(|(_, quantity)| *quantity);
+    assert_eq!(
+        left,
+        vec![(Container::Backpack, 1), (Container::Bank, 1)],
+        "the belt drinks from the backpack; the bank stack is untouched"
+    );
 
     Ok(())
 }

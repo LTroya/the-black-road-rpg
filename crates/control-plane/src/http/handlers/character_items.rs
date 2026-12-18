@@ -30,10 +30,11 @@ pub async fn destroy(
     Authenticated(account): Authenticated<Account>,
     character: Character,
     item: Item,
+    registry: Inject<GameRegistry>,
 ) -> laravel::Result<NoContent> {
     account.authorize(CharacterPolicy::update, &character).await?;
 
-    inventory::destroy(character.id, account.id, item.id).await?;
+    inventory::destroy(character.id, account.id, item.id, &registry).await?;
 
     Ok(NoContent)
 }

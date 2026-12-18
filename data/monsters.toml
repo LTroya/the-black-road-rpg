@@ -24,6 +24,18 @@ gold_min = 2
 gold_max = 6
 
 [[monsters.loot.drops]]
+item_template_id = "draught_minor_healing"
+chance = 0.12
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "draught_restoration"
+chance = 0.08
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
 item_template_id = "mat_living_bark"
 chance = 0.85
 min_quantity = 1
@@ -70,6 +82,18 @@ respawn_secs = 45.0
 [monsters.loot]
 gold_min = 10
 gold_max = 25
+
+[[monsters.loot.drops]]
+item_template_id = "draught_minor_healing"
+chance = 0.45
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "elixir_of_the_grove"
+chance = 0.15
+min_quantity = 1
+max_quantity = 1
 
 [[monsters.loot.drops]]
 item_template_id = "mat_living_bark"
@@ -304,6 +328,18 @@ gold_min = 4
 gold_max = 10
 
 [[monsters.loot.drops]]
+item_template_id = "draught_healing"
+chance = 0.1
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "draught_restoration"
+chance = 0.08
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
 item_template_id = "mat_amber_resin"
 chance = 0.35
 min_quantity = 1
@@ -342,6 +378,18 @@ respawn_secs = 28.0
 [monsters.loot]
 gold_min = 6
 gold_max = 14
+
+[[monsters.loot.drops]]
+item_template_id = "draught_healing"
+chance = 0.1
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "draught_restoration"
+chance = 0.1
+min_quantity = 1
+max_quantity = 1
 
 [[monsters.loot.drops]]
 item_template_id = "mat_runed_whetstone"
@@ -400,6 +448,18 @@ vfx_id = "vfx_cinder_dive"
 [monsters.loot]
 gold_min = 20
 gold_max = 40
+
+[[monsters.loot.drops]]
+item_template_id = "draught_healing"
+chance = 0.5
+min_quantity = 1
+max_quantity = 2
+
+[[monsters.loot.drops]]
+item_template_id = "elixir_of_the_grove"
+chance = 0.2
+min_quantity = 1
+max_quantity = 1
 
 [[monsters.loot.drops]]
 item_template_id = "mat_runed_whetstone"
@@ -641,6 +701,18 @@ gold_min = 8
 gold_max = 18
 
 [[monsters.loot.drops]]
+item_template_id = "draught_healing"
+chance = 0.12
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
+item_template_id = "draught_restoration"
+chance = 0.12
+min_quantity = 1
+max_quantity = 1
+
+[[monsters.loot.drops]]
 item_template_id = "mat_runed_whetstone"
 chance = 0.25
 min_quantity = 1
@@ -697,6 +769,18 @@ vfx_id = "vfx_undertow"
 [monsters.loot]
 gold_min = 30
 gold_max = 60
+
+[[monsters.loot.drops]]
+item_template_id = "draught_healing"
+chance = 0.6
+min_quantity = 1
+max_quantity = 3
+
+[[monsters.loot.drops]]
+item_template_id = "elixir_of_the_grove"
+chance = 0.25
+min_quantity = 1
+max_quantity = 1
 
 [[monsters.loot.drops]]
 item_template_id = "mat_runed_whetstone"

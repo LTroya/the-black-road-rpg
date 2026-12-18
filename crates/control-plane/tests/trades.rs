@@ -1,4 +1,4 @@
-use app::models::{Account, BindState, Character, Container, Item, TradeOffer, TradeStatus};
+use app::models::{Account, BindState, Character, Container, Item, Lobby, TradeOffer, TradeStatus};
 use laravel::model::{create, row};
 use laravel::testing::prelude::*;
 
@@ -276,5 +276,59 @@ async fn trades_respect_soulbinding_and_the_party_loot_window(app: Application) 
         .assert_unprocessable()
         .assert_invalid(&["recipient_id"]);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn potions_stay_on_a_hero_in_a_lobby_and_shrunken_stacks_void_the_trade(app: Application) -> laravel::Result<()> {
+    let (alice, bob) = (Account::factory().create().await?, Account::factory().create().await?);
+    let lobby = Lobby::factory().for_(Lobby::host, &alice).in_progress().create().await?;
+    let fighter = Character::factory()
+        .for_(Character::account, &alice)
+        .in_lobby(lobby.id)
+        .create()
+        .await?;
+    let friend = hero(&bob, 0).await?;
+    let potions = Item::factory()
+        .for_(Item::owner, &fighter)
+        .template("draught_minor_healing")
+        .quantity(5)
+        .create()
+        .await?;
+    let mut bark = Item::factory()
+        .for_(Item::owner, &fighter)
+        .template("mat_living_bark")
+        .quantity(6)
+        .slot_index(1)
+        .create()
+        .await?;
+
+    let offer = |item: &Item| {
+        json!({
+            "initiator_id": fighter.id,
+            "recipient_id": friend.id,
+            "offered_item_ids": [item.id],
+        })
+    };
+    app.post("/api/trades")
+        .acting_as(&alice)
+        .json(offer(&potions))
+        .await
+        .assert_status(409);
+    app.delete(format!("/api/characters/{}/items/{}", fighter.id, potions.id))
+        .acting_as(&alice)
+        .await
+        .assert_status(409);
+
+    let proposed = app.post("/api/trades").acting_as(&alice).json(offer(&bark)).await;
+    proposed.assert_created();
+    let trade_id = proposed.json()["id"].as_str().unwrap_or_default().to_owned();
+    laravel::model::update!(bark { quantity: 1 }).await?;
+    app.post(format!("/api/trades/{trade_id}/acceptance"))
+        .acting_as(&bob)
+        .await
+        .assert_status(409);
+    assert_eq!(Item::find_or_fail(bark.id).await?.owner_character_id, fighter.id);
+    assert_eq!(Item::find_or_fail(potions.id).await?.quantity, 5);
     Ok(())
 }

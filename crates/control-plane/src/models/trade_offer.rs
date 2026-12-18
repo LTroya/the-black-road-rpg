@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use laravel::db::Json;
 use laravel::model::model;
 use laravel::prelude::*;
@@ -22,6 +24,9 @@ pub struct TradeOffer {
     pub offered_item_ids: Json<Vec<Uuid>>,
     #[default]
     pub requested_item_ids: Json<Vec<Uuid>>,
+    /// Stack sizes when the trade was proposed; a stack that changed since refuses the trade.
+    #[default]
+    pub item_quantities: Json<BTreeMap<Uuid, i32>>,
     #[default]
     pub offered_gold: i64,
     #[default]

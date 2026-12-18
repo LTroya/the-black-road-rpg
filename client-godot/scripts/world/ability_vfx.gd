@@ -17,6 +17,10 @@ const STYLES := {
 	"vfx_aegis_wall": {"style": "barrier", "color": Color(1.0, 0.84, 0.35), "accent": Color(1.0, 0.95, 0.7)},
 	"vfx_sanctuary_mark": {"style": "mark", "color": Color(1.0, 0.88, 0.45), "accent": Color(1.0, 1.0, 0.85)},
 	"vfx_holy_mend": {"style": "heal", "color": Color(0.45, 1.0, 0.55), "accent": Color(1.0, 0.95, 0.6)},
+	# Potion belt (picked from what the drink did: health, resource or an elixir buff).
+	"vfx_drink_heal": {"style": "heal", "color": Color(0.85, 0.2, 0.25), "accent": Color(0.45, 1.0, 0.55)},
+	"vfx_drink_restore": {"style": "heal", "color": Color(0.35, 0.6, 1.0), "accent": Color(0.8, 0.9, 1.0)},
+	"vfx_drink_elixir": {"style": "heal", "color": Color(0.55, 0.9, 0.3), "accent": Color(1.0, 0.9, 0.45)},
 	"vfx_purify": {"style": "cleanse", "color": Color(0.85, 0.95, 1.0), "accent": Color(1.0, 1.0, 1.0)},
 	"vfx_rebirth": {"style": "pillar", "color": Color(1.0, 0.92, 0.6), "accent": Color(1.0, 1.0, 1.0)},
 	"vfx_shadowstep": {"style": "blink", "color": Color(0.45, 0.2, 0.7), "accent": Color(0.12, 0.06, 0.18)},

@@ -221,6 +221,15 @@ pub fn validate_fulfill_craft_order(
     if order.requester_id == crafter_id {
         return Err(ProfessionError::OwnWorkOrder);
     }
+    validate_craft_recipe(recipe, crafter_professions)
+}
+
+/// Whether a crafter knows the recipe's profession at a high enough level: the check shared by
+/// commissions, Work Orders and crafting with one's own materials.
+pub fn validate_craft_recipe(
+    recipe: &RecipeDef,
+    crafter_professions: &[CharacterProfession],
+) -> Result<(), ProfessionError> {
     let prof = crafter_professions
         .iter()
         .find(|p| p.profession == recipe.profession)

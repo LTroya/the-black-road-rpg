@@ -112,6 +112,7 @@ impl RoomSim {
                 count.quantity -= 1;
             }
             if let Some(character_id) = self.characters.get(&actor).copied() {
+                self.ledger_spend_stone(character_id, &item);
                 self.pending_loot
                     .push(PersonalLoot::stone_spent(character_id, item.clone()));
             }

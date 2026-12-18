@@ -4,9 +4,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::{SinkExt, StreamExt};
 use game_server::config::ServerConfig;
 use game_server::start_server;
-use rpg_core::ids::{AccountId, CharacterId, ClassId, EntityId, LobbyId};
+use rpg_core::ids::{AccountId, CharacterId, ClassId, EntityId, ItemTemplateId, LobbyId};
 use rpg_core::protocol::{
-    sign_join_token, CharacterLoadout, ClientIntent, ClientMessage, CombatEvent, EntityKind,
+    sign_join_token, CharacterLoadout, ClientIntent, ClientMessage, CombatEvent, EntityKind, ItemCount,
     JoinTokenClaims, ServerMessage, Vec2,
 };
 use rpg_core::stats::{ModifierOp, PrimaryStats, StatKind, StatModifier};
@@ -459,6 +459,10 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 unlocked_waypoints: Vec::new(),
                 quests: Vec::new(),
                 summoning_items: Vec::new(),
+                consumables: vec![ItemCount {
+                    item_template_id: ItemTemplateId::from("draught_minor_healing"),
+                    quantity: 2,
+                }],
                 gear_modifiers: vec![StatModifier {
                     stat: StatKind::MaxHp,
                     op: ModifierOp::Flat,
@@ -517,6 +521,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
                 unlocked_waypoints: Vec::new(),
                 quests: Vec::new(),
                 summoning_items: Vec::new(),
+                consumables: Vec::new(),
                 gear_modifiers: Vec::new(),
             }),
             lobby_config: None,
@@ -557,6 +562,12 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             let me = entities.iter().find(|e| e.id == your_entity_id).unwrap();
             assert_eq!(me.display_name, "Persisted Hero");
             assert!((me.max_hp - plain_cleric_hp - 500.0).abs() < 1.0, "gear max_hp applied");
+            let belt: Vec<_> = me
+                .consumables
+                .iter()
+                .map(|c| (c.item_template_id.as_str(), c.quantity))
+                .collect();
+            assert_eq!(belt, [("draught_minor_healing", Some(2))], "potion belt from the loadout");
         }
         other => panic!("expected Welcome in signed lobby room, got {other:?}"),
     }
@@ -670,6 +681,7 @@ async fn lobby_rooms_enforce_the_signed_lobby_config() {
                     unlocked_waypoints: Vec::new(),
                     quests: Vec::new(),
                     summoning_items: Vec::new(),
+                    consumables: Vec::new(),
                     gear_modifiers: Vec::new(),
                 }),
                 lobby_config: Some(solo.clone()),

@@ -166,6 +166,23 @@ func recipes() -> Dictionary:
 	return await request(HTTPClient.METHOD_GET, "/catalog/recipes")
 
 
+## Crafts a recipe from the hero's own backpack/bank materials (profession and level checked by the server).
+func craft(character_id: String, recipe_id: String) -> Dictionary:
+	return await request(HTTPClient.METHOD_POST, "/characters/%s/crafts" % character_id, {"recipe_id": recipe_id})
+
+
+func merchant_stock() -> Dictionary:
+	return await request(HTTPClient.METHOD_GET, "/catalog/merchant")
+
+
+func sell_item(character_id: String, item_id: String, quantity: int) -> Dictionary:
+	return await request(HTTPClient.METHOD_POST, "/characters/%s/merchant-sales" % character_id, {"item_id": item_id, "quantity": maxi(1, quantity)})
+
+
+func buy_item(character_id: String, item_template_id: String, quantity: int) -> Dictionary:
+	return await request(HTTPClient.METHOD_POST, "/characters/%s/merchant-purchases" % character_id, {"item_template_id": item_template_id, "quantity": maxi(1, quantity)})
+
+
 func craft_orders() -> Dictionary:
 	return await request(HTTPClient.METHOD_GET, "/craft-orders")
 

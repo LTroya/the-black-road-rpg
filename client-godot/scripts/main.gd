@@ -24,6 +24,12 @@ const CAST_ERROR_TEXT := {
 	"too_far_from_altar": "Stand at the altar",
 	"titan_already_awake": "The Titan is already awake",
 	"unknown_altar": "There is no altar here",
+	"consumable_on_cooldown": "Potion not ready yet",
+	"consumable_no_effect": "It would have no effect now",
+	"no_consumable_left": "None left on your belt",
+	"level_too_low": "Your level is too low",
+	"dead": "You are dead",
+	"already_in_room": "This hero is already in the match",
 }
 ## Bosses farther than this from the hero don't take over the top bar.
 const BOSS_BAR_RANGE := 45.0
@@ -167,6 +173,7 @@ func _wire_input() -> void:
 	input_controller.select_entity_requested.connect(_on_select_entity_requested)
 	input_controller.hover_entity_changed.connect(_on_hover_entity_changed)
 	input_controller.cast_ability_requested.connect(_on_cast_ability_requested)
+	input_controller.consumable_requested.connect(_on_consumable_requested)
 
 
 func _wire_hud() -> void:
@@ -175,6 +182,7 @@ func _wire_hud() -> void:
 	hud.hero_class_changed.connect(_on_hero_class_changed)
 	hud.disconnect_requested.connect(_disconnect_active)
 	hud.ability_slot_clicked.connect(func(slot: String) -> void: input_controller.trigger_ability_slot(slot))
+	hud.consumable_slot_clicked.connect(_on_consumable_requested)
 	hud.toggle_camera_lock_requested.connect(func() -> void: iso_camera.set_camera_locked(not iso_camera.camera_locked))
 	hud.online_requested.connect(_toggle_online_panel)
 	hud.character_window_requested.connect(_toggle_character_window)
@@ -654,6 +662,14 @@ func _handle_combat_event(ev: Dictionary) -> void:
 		"loot_dropped":
 			_on_loot_dropped(ev)
 
+		"consumable_used":
+			_on_consumable_used(ev)
+
+		"belt_updated":
+			var owner: WorldEntity = _entities.get(int(ev.get("entity", 0)), null)
+			if owner != null:
+				owner.belt = Protocol.normalize_belt(ev.get("consumables", []))
+
 		"titan_awakened":
 			_on_titan_awakened(ev)
 
@@ -1046,6 +1062,40 @@ func _on_cast_ability_requested(slot: String, hovered_entity_id: int, ground_pos
 		target = Protocol.cast_target_point(ground_pos)
 
 	_active_transport.send_intent(Protocol.intent_cast_ability(slot, target))
+
+
+## Belt key 1-4: asks the server to drink that consumable (it checks stock and cooldown).
+func _on_consumable_requested(index: int) -> void:
+	if _active_transport == null or not _active_transport.is_transport_connected():
+		return
+	var hero: WorldEntity = _entities.get(_local_entity_id, null)
+	var slot: Dictionary = hero.belt_slot(index) if hero != null else {}
+	if slot.is_empty():
+		return
+	_active_transport.send_intent(Protocol.intent_use_consumable(str(slot.get("item_template_id", ""))))
+
+
+func _on_consumable_used(ev: Dictionary) -> void:
+	var drinker: WorldEntity = _entities.get(int(ev.get("entity", 0)), null)
+	if drinker == null:
+		return
+	var remaining: Variant = ev.get("remaining", null)
+	drinker.set_belt_quantity(str(ev.get("item_template_id", "")), -1 if remaining == null else int(remaining))
+	var cam := iso_camera.get_camera()
+	var head := drinker.get_head_world_position()
+	var healed := float(ev.get("hp_restored", 0.0))
+	var restored := float(ev.get("resource_restored", 0.0))
+	if healed >= 1.0:
+		hud.spawn_floating_text(cam, head, "+%d" % roundi(healed), Color(0.32, 0.96, 0.52), false)
+	if restored >= 1.0:
+		hud.spawn_floating_text(cam, head + Vector3.UP * 0.35, "+%d %s" % [roundi(restored), WorldEntity.resource_name(drinker.resource_type)], WorldEntity.resource_color(drinker.resource_type), false)
+	var vfx := "vfx_drink_heal" if healed >= 1.0 else ("vfx_drink_restore" if restored >= 1.0 else "vfx_drink_elixir")
+	AbilityVfx.spawn_resolved(vfx_root, vfx, drinker.global_position, drinker.global_position, 0.9, [drinker.global_position])
+	var who := "You" if drinker.entity_id == _local_entity_id else drinker.display_name
+	var left := "" if remaining == null else " (%d left)" % int(remaining)
+	hud.push_combat_log("[color=#9be89b]%s drank %s%s[/color]" % [who, str(ev.get("display_name", "")), left])
+	if drinker.entity_id == _local_entity_id:
+		hud.update_player_vitals(drinker)
 
 
 func _spawn_click_indicator(world_pos: Vector3, color: Color) -> void:

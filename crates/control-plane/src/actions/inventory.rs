@@ -25,13 +25,17 @@ pub struct ItemView {
     pub item: Item,
     pub effective_bind_state: BindState,
     pub template: Option<ItemTemplate>,
+    /// What the town merchant pays for one (`None`: it will not buy it).
+    pub sell_value_gold: Option<u64>,
 }
 
 impl ItemView {
     pub fn new(item: Item, registry: &GameRegistry) -> Self {
+        let template = registry.items.get(&item.template_key()).cloned();
         Self {
             effective_bind_state: item.effective_bind_state(),
-            template: registry.items.get(&item.template_key()).cloned(),
+            sell_value_gold: template.as_ref().and_then(|t| registry.economy.merchant.sell_value(t)),
+            template,
             item,
         }
     }
@@ -160,23 +164,43 @@ pub async fn loadout(
         gear_modifiers: bonuses.modifiers,
         unlocked_waypoints: character.unlocked_waypoints.0.iter().map(ZoneId::new).collect(),
         quests: crate::actions::quests::loadout(character.id).await?,
-        summoning_items: summoning_items(character.id, registry).await?,
+        summoning_items: carried_items(
+            character.id,
+            registry,
+            ItemKind::SummoningStone,
+            &[Container::Backpack, Container::Bank],
+        )
+        .await?,
+        consumables: carried_items(
+            character.id,
+            registry,
+            ItemKind::Consumable,
+            &[Container::Backpack],
+        )
+        .await?,
     })
 }
 
-/// Summoning stones in the backpack and bank, so Titan altars can check them mid-match.
-async fn summoning_items(character_id: Uuid, registry: &GameRegistry) -> laravel::Result<Vec<ItemCount>> {
-    let stones: Vec<String> = registry
+/// Totals per template of one item kind in the given containers: summoning stones (backpack
+/// and bank) so Titan altars can check them mid-match, and potions (backpack only) for the
+/// potion belt.
+async fn carried_items(
+    character_id: Uuid,
+    registry: &GameRegistry,
+    kind: ItemKind,
+    containers: &[Container],
+) -> laravel::Result<Vec<ItemCount>> {
+    let templates: Vec<String> = registry
         .items
         .values()
-        .filter(|template| template.kind == ItemKind::SummoningStone)
+        .filter(|template| template.kind == kind)
         .map(|template| template.id.to_string())
         .collect();
     let stacks = Item::query()
         .filter(
             Item::owner_character_id.eq(character_id)
-                & Item::container.is_in([Container::Backpack, Container::Bank])
-                & Item::template_id.is_in(&stones),
+                & Item::container.is_in(containers.iter().copied())
+                & Item::template_id.is_in(&templates),
         )
         .get()
         .await?;
@@ -367,13 +391,21 @@ pub async fn move_item(
     .await
 }
 
-pub async fn destroy(character_id: Uuid, account_id: Uuid, item_id: Uuid) -> laravel::Result<()> {
+pub async fn destroy(
+    character_id: Uuid,
+    account_id: Uuid,
+    item_id: Uuid,
+    registry: &GameRegistry,
+) -> laravel::Result<()> {
     db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
         let item = lock_owned_item(item_id, character.id).await?;
 
         if !matches!(item.container, Container::Backpack | Container::Bank) {
             laravel::abort!(409, "Unequip or release the item before destroying it.");
+        }
+        if character.is_in_active_lobby() && template_for(&item, registry)?.kind.tracked_mid_match() {
+            laravel::abort!(409, "Potions and Titan stones can be destroyed after the match.");
         }
 
         item.delete().await?;
@@ -579,7 +611,7 @@ pub(crate) fn template_for<'a>(item: &Item, registry: &'a GameRegistry) -> larav
         .ok_or_else(|| laravel::abort_with(409, "Item template is no longer in the catalog."))
 }
 
-async fn lock_owned_item(item_id: Uuid, character_id: Uuid) -> laravel::Result<Item> {
+pub(crate) async fn lock_owned_item(item_id: Uuid, character_id: Uuid) -> laravel::Result<Item> {
     let exists = db::table("item_instances")
         .filter(col("id").eq(item_id) & col("owner_character_id").eq(character_id))
         .lock_for_update()
@@ -592,7 +624,7 @@ async fn lock_owned_item(item_id: Uuid, character_id: Uuid) -> laravel::Result<I
     Item::find_or_fail(item_id).await
 }
 
-fn ensure_outside_lobby(character: &Character, action: &str) -> laravel::Result<()> {
+pub(crate) fn ensure_outside_lobby(character: &Character, action: &str) -> laravel::Result<()> {
     if character.is_in_active_lobby() {
         laravel::abort!(409, "Cannot {action} while in an active lobby.");
     }

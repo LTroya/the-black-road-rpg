@@ -1,5 +1,6 @@
 mod abilities;
 mod ai;
+mod consumables;
 pub mod entity;
 mod loot;
 pub mod prng;
@@ -7,6 +8,7 @@ mod quests;
 mod titans;
 mod travel;
 
+use consumables::CarriedLedger;
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -14,6 +16,7 @@ use std::sync::Arc;
 use rpg_core::abilities::DamageSchool;
 use rpg_core::casting::{advance_periodic, tick_statuses, CastError};
 use rpg_core::combat::{auto_attack_interval_secs, auto_attack_raw_damage, DamageRequest};
+use rpg_core::consumables::{ConsumableError, consumable_belt};
 use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
 use rpg_core::navigation::{ARENA_HALF_EXTENT, NavMap};
 use rpg_core::protocol::{
@@ -61,6 +64,10 @@ pub enum SimError {
     Travel(#[from] TravelError),
     #[error(transparent)]
     Awaken(#[from] AwakenError),
+    #[error(transparent)]
+    Consumable(#[from] ConsumableError),
+    #[error("this hero is already in the room")]
+    AlreadyInRoom,
 }
 
 /// Who joins the room: a sandbox hero (client-chosen class/level) or a Layer 1 character whose
@@ -81,6 +88,9 @@ pub struct PlayerJoin {
     pub quests: Vec<QuestProgress>,
     /// Summoning stones in the hero's bags (Titan altars).
     pub summoning_items: Vec<ItemCount>,
+    /// Potions and elixirs in the hero's backpack (persisted heroes; sandbox heroes get an
+    /// unlimited belt of every consumable).
+    pub consumables: Vec<ItemCount>,
 }
 
 impl PlayerJoin {
@@ -96,6 +106,7 @@ impl PlayerJoin {
             waypoints: Vec::new(),
             quests: Vec::new(),
             summoning_items: Vec::new(),
+            consumables: Vec::new(),
         }
     }
 }
@@ -128,6 +139,11 @@ pub struct RoomSim {
     quests: BTreeMap<EntityId, Vec<QuestProgress>>,
     /// Summoning stones carried by persisted heroes (`sim::titans`).
     stones: BTreeMap<EntityId, Vec<ItemCount>>,
+    /// What each persisted hero still carries, kept across reconnects and travel
+    /// (`sim::consumables`).
+    carried: BTreeMap<CharacterId, CarriedLedger>,
+    /// Simulated seconds since the room opened (cooldowns that outlive a reconnect).
+    elapsed_secs: f64,
     zone_changed: bool,
 }
 
@@ -163,6 +179,8 @@ impl RoomSim {
             waypoints: BTreeMap::new(),
             quests: BTreeMap::new(),
             stones: BTreeMap::new(),
+            carried: BTreeMap::new(),
+            elapsed_secs: 0.0,
             zone_changed: false,
         };
 
@@ -221,8 +239,14 @@ impl RoomSim {
             waypoints,
             quests,
             summoning_items,
+            consumables,
         } = join;
         let class_id = &class_id;
+        if let Some(character_id) = character_id
+            && self.characters.values().any(|c| *c == character_id)
+        {
+            return Err(SimError::AlreadyInRoom);
+        }
         let current_players = self.player_count();
         if current_players >= self.config.max_players as usize {
             return Err(SimError::RoomFull {
@@ -258,6 +282,18 @@ impl RoomSim {
         if character_id.is_some() {
             player.apply_loadout(allocated, &gear_modifiers, &self.registry);
         }
+        let (consumables, summoning_items) = match character_id {
+            Some(character_id) => {
+                let carried = self.reconcile_carried(character_id, consumables, summoning_items);
+                player.consumable_cooldowns = carried.cooldowns;
+                (carried.consumables, carried.stones)
+            }
+            None => (consumables, summoning_items),
+        };
+        player.belt = consumable_belt(
+            self.registry.items.values(),
+            character_id.is_some().then_some(consumables.as_slice()),
+        );
         if let Some(character_id) = character_id {
             self.characters.insert(id, character_id);
         }
@@ -366,8 +402,8 @@ impl RoomSim {
                 Ok(())
             }
             ClientIntent::CastAbility { slot, target } => self.request_cast(actor_id, slot, target),
-            ClientIntent::UseConsumable { .. } => {
-                Err(SimError::IntentNotImplemented("use_consumable"))
+            ClientIntent::UseConsumable { item_template_id } => {
+                self.use_consumable(actor_id, item_template_id)
             }
             ClientIntent::TravelWaypoint { destination_zone } => self.travel(actor_id, destination_zone),
             ClientIntent::AwakenTitan { boss_id } => self.awaken_titan(actor_id, boss_id),
@@ -387,6 +423,7 @@ impl RoomSim {
     pub fn step(&mut self, dt_secs: f32) -> ServerSnapshot {
         self.tick = self.tick.saturating_add(1);
         let dt = dt_secs.max(0.0);
+        self.elapsed_secs += f64::from(dt);
 
         let entity_ids: Vec<EntityId> = self.entities.keys().copied().collect();
 
@@ -396,6 +433,10 @@ impl RoomSim {
         for entity in self.entities.values_mut() {
             entity.attack_cooldown_secs = (entity.attack_cooldown_secs - dt).max(0.0);
             entity.ability_cooldowns.retain(|_, remaining| {
+                *remaining -= dt;
+                *remaining > 0.0
+            });
+            entity.consumable_cooldowns.retain(|_, remaining| {
                 *remaining -= dt;
                 *remaining > 0.0
             });
