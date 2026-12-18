@@ -30,6 +30,12 @@ const CAST_ERROR_TEXT := {
 	"level_too_low": "Your level is too low",
 	"dead": "You are dead",
 	"already_in_room": "This hero is already in the match",
+	"equip_requirements": "You can't wear that yet",
+	"bag_full": "Your bag is full",
+	"wrong_slot": "That doesn't go there",
+	"unknown_bag_item": "That item is gone",
+	"empty_slot": "Nothing worn there",
+	"not_sandbox": "Saved heroes use the inventory (I)",
 }
 ## Goodbyes a game-server room sends before it lets the hero go (the socket closes right after).
 const ROOM_GOODBYE_TEXT := {
@@ -260,6 +266,12 @@ func _setup_online() -> void:
 	character_window.visible = false
 	character_window.setup(control_plane)
 	hud.add_child(character_window)
+	character_window.sandbox_equip_requested.connect(func(uid: int) -> void:
+		if _active_transport != null and _active_transport.is_transport_connected():
+			_active_transport.send_intent(Protocol.intent_equip_sandbox_item(uid)))
+	character_window.sandbox_unequip_requested.connect(func(slot: String) -> void:
+		if _active_transport != null and _active_transport.is_transport_connected():
+			_active_transport.send_intent(Protocol.intent_unequip_sandbox_item(slot)))
 
 	travel_menu = TravelMenu.new()
 	travel_menu.name = "TravelMenu"
@@ -425,8 +437,13 @@ func _on_pong_received(rtt_ms: int, _server_tick: int, transport: GameTransport)
 func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void:
 	if transport != _active_transport:
 		return
+	var previous_hero := _local_entity_id
 	_clear_world_entities()
 	_local_entity_id = int(welcome.get("your_entity_id", 0))
+	# Travel keeps the hero (and its sandbox bag); a new hero starts with an empty bag.
+	if _local_entity_id != previous_hero:
+		character_window.set_sandbox_bag({})
+	character_window.set_sandbox_mode(_online_join.is_empty())
 	var zone_id := str(welcome.get("zone_id", ZoneManager.DEFAULT_ZONE_ID))
 	zone_manager.ensure_zone_loaded(zone_id)
 	zone_manager.set_obstacles(welcome.get("obstacles", []))
@@ -733,6 +750,10 @@ func _handle_combat_event(ev: Dictionary) -> void:
 		"loot_dropped":
 			_on_loot_dropped(ev)
 
+		"sandbox_bag_updated":
+			if int(ev.get("recipient", 0)) == _local_entity_id:
+				character_window.set_sandbox_bag(ev)
+
 		"consumable_used":
 			_on_consumable_used(ev)
 
@@ -863,7 +884,7 @@ func _on_loot_dropped(ev: Dictionary) -> void:
 	if lines.is_empty():
 		return
 	var saved := bool(ev.get("saved", false))
-	var footnote := "Saved to your hero — appears in your bags shortly (I)" if saved else "Sandbox hero: log in (L) and join a lobby to keep loot"
+	var footnote := "Saved to your hero — appears in your bags shortly (I)" if saved else "Sandbox: in your bag (I) to try on — not saved"
 	hud.show_loot_toast("Loot from %s" % (source.display_name if source != null else "the fallen"), lines, footnote)
 	var names: PackedStringArray = []
 	for entry in lines:

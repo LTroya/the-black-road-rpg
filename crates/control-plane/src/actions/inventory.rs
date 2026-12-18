@@ -251,15 +251,11 @@ pub async fn equip(
         let target = match slot {
             Some(slot) if EquipSlot::from(slot).accepts(template_slot) => slot,
             Some(_) => invalid!(slot => "This item does not fit that Paper-Doll slot."),
-            None => {
-                let compatible = template_slot.compatible_slots();
-                compatible
-                    .iter()
-                    .copied()
-                    .map(Slot::from)
-                    .find(|candidate| !equipped.iter().any(|i| i.equip_slot == Some(*candidate)))
-                    .unwrap_or_else(|| Slot::from(compatible[0]))
-            }
+            None => Slot::from(
+                template_slot.default_target(|candidate| {
+                    equipped.iter().any(|i| i.equip_slot == Some(Slot::from(candidate)))
+                }),
+            ),
         };
 
         if let Some(mut occupant) = equipped.into_iter().find(|i| i.equip_slot == Some(target)) {

@@ -81,6 +81,21 @@ static func intent_attack_move(world_pos: Vector3) -> Dictionary:
 	}
 
 
+## Sandbox heroes: wear an item from the room-only sandbox bag (`uid` from `sandbox_bag_updated`).
+static func intent_equip_sandbox_item(uid: int) -> Dictionary:
+	return {
+		"type": "equip_sandbox_item",
+		"uid": uid,
+	}
+
+
+static func intent_unequip_sandbox_item(slot: String) -> Dictionary:
+	return {
+		"type": "unequip_sandbox_item",
+		"slot": slot,
+	}
+
+
 static func intent_stop() -> Dictionary:
 	return {
 		"type": "stop",

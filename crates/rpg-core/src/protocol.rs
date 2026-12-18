@@ -8,14 +8,14 @@ use thiserror::Error;
 use crate::abilities::{AbilityDef, HotkeySlot, TargetType};
 use crate::ids::{
     AbilityId, AccountId, BossId, CharacterId, ClassId, CraftOrderId, EntityId, ItemInstanceId,
-    ItemTemplateId, LobbyId, MonsterId, RecipeId, StatusId, ZoneId,
+    ItemTemplateId, LobbyId, MonsterId, RecipeId, SetId, StatusId, ZoneId,
 };
 use crate::classes::ResourceType;
-use crate::items::ItemRarity;
+use crate::items::{ActiveSetBonus, EquipRequirements, EquipSlot, ItemKind, ItemRarity};
 use crate::monsters::MonsterRank;
 use crate::progression::{XpProgress, XP_MAX_PER_AWARD};
 use crate::quests::{QuestProgress, QuestView};
-use crate::stats::{PrimaryStats, StatModifier};
+use crate::stats::{DerivedStats, PrimaryStats, StatModifier};
 use crate::world::{LobbyConfig, TravelOption};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -167,6 +167,38 @@ pub struct LootItem {
     pub display_name: String,
     #[serde(default)]
     pub rarity: Option<ItemRarity>,
+}
+
+/// One stack in a sandbox bag, with the catalog copy a client needs to show and compare it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BagItemView {
+    /// Room-local handle (sandbox items have no database id).
+    pub uid: u32,
+    pub item_template_id: ItemTemplateId,
+    pub quantity: u32,
+    pub display_name: String,
+    #[serde(default)]
+    pub description: String,
+    pub rarity: ItemRarity,
+    pub kind: ItemKind,
+    #[serde(default)]
+    pub equip_slot: Option<EquipSlot>,
+    #[serde(default)]
+    pub requirements: EquipRequirements,
+    #[serde(default)]
+    pub stat_modifiers: Vec<StatModifier>,
+    #[serde(default)]
+    pub set_id: Option<SetId>,
+    /// The hero meets the requirements right now (equipment only).
+    #[serde(default)]
+    pub can_equip: bool,
+}
+
+/// A worn sandbox item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BagSlotView {
+    pub slot: EquipSlot,
+    pub item: BagItemView,
 }
 
 /// One personal drop rolled by Layer 2 for a single recipient.
@@ -533,6 +565,17 @@ pub enum ClientIntent {
     AttackMove {
         pos: Vec2,
     },
+    /// Sandbox heroes only: wear an item from the room-only sandbox bag (`slot`: a ring finger,
+    /// or `None` for the first free compatible slot). Persisted heroes change gear in Layer 1.
+    EquipSandboxItem {
+        uid: u32,
+        #[serde(default)]
+        slot: Option<EquipSlot>,
+    },
+    /// Sandbox heroes only: take a worn item back into the sandbox bag.
+    UnequipSandboxItem {
+        slot: EquipSlot,
+    },
     Stop,
     CastAbility {
         slot: HotkeySlot,
@@ -773,6 +816,15 @@ pub enum CombatEvent {
         boss: EntityId,
         phase: u8,
         name: String,
+    },
+    /// A sandbox hero's bag changed (loot, equip, unequip). Nothing in it is saved: it lives in
+    /// the room and is gone when the hero leaves. `stats` are the hero's stats with that gear.
+    SandboxBagUpdated {
+        recipient: EntityId,
+        backpack: Vec<BagItemView>,
+        equipped: Vec<BagSlotView>,
+        sets: Vec<ActiveSetBonus>,
+        stats: DerivedStats,
     },
     /// Personal loot rolled for one player from one kill. `saved` is false in sandbox rooms
     /// (no Layer 1 character), so the client can say the drop is not persisted.

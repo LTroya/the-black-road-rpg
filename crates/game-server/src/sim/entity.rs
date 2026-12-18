@@ -424,6 +424,35 @@ impl SimEntity {
         }
     }
 
+    /// Replaces what a player wears (sandbox bags): milestone passives for its level plus `gear`.
+    /// HP and resource keep their share of the new maximums.
+    pub fn set_gear(&mut self, gear: Vec<StatModifier>, registry: &GameRegistry) {
+        let EntityArchetype::Player {
+            class_id,
+            level,
+            gear: worn,
+            ..
+        } = &mut self.archetype
+        else {
+            return;
+        };
+        let mut modifiers = registry
+            .classes
+            .get(class_id)
+            .map(|class_def| registry.milestone_passive_modifiers(class_def, *level))
+            .unwrap_or_default();
+        modifiers.extend_from_slice(&gear);
+        *worn = gear;
+        let hp_share = self.hp / self.stats.max_hp.max(1.0);
+        let resource_share = self.resource / self.stats.max_resource.max(1.0);
+        self.stat_profile.modifiers = modifiers;
+        self.refresh_stats(registry);
+        if self.is_alive() {
+            self.hp = (self.stats.max_hp * hp_share).max(1.0);
+        }
+        self.resource = self.stats.max_resource * resource_share;
+    }
+
     /// Sets a player's total experience (at least the start of its level).
     pub fn set_total_xp(&mut self, total: u64) {
         if let EntityArchetype::Player { level, xp, .. } = &mut self.archetype {

@@ -133,6 +133,9 @@ impl RoomSim {
                     saved: character_id.is_some(),
                 });
             }
+            if character_id.is_none() {
+                self.stow_sandbox_loot(recipient, &items);
+            }
             if let Some(character_id) = character_id
                 && (!items.is_empty() || gold > 0 || xp > 0)
             {

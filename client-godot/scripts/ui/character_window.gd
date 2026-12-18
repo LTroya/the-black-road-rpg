@@ -4,7 +4,12 @@ extends Control
 ## Craft Commissions, quests and the town merchant. Pure presentation over the Layer 1 API — the control plane validates and executes
 ## every move inside one ACID transaction and the window simply re-renders its answer.
 
+## Sandbox heroes (no login): the room-only bag. The game server decides every equip.
+signal sandbox_equip_requested(uid: int)
+signal sandbox_unequip_requested(slot: String)
+
 const PAPER_DOLL_SLOTS := ["weapon", "offhand", "helm", "chest", "boots", "amulet", "ring1", "ring2"]
+const SANDBOX_BAG_SLOTS := 30
 ## Mirrors `rpg_core::crafting::ProfessionKind` (protocol enum, not catalog content).
 const PROFESSIONS := ["blacksmith", "armorsmith", "alchemist", "jewelcrafter", "enchanter"]
 const STAT_ROWS := [
@@ -22,6 +27,12 @@ const STAT_ROWS := [
 
 var api: ControlPlaneApi = null
 var character: Dictionary = {}
+## Last `sandbox_bag_updated` event for the local sandbox hero (empty: no bag yet).
+var sandbox_bag: Dictionary = {}
+## True while playing a sandbox hero (no saved character in the world).
+var sandbox_mode: bool = false
+## Newest derived stats the room sent for the sandbox hero (bag or point updates).
+var _live_stats: Dictionary = {}
 var lobby: Dictionary = {}
 
 var _tabs: TabContainer = null
@@ -108,6 +119,8 @@ func refresh() -> void:
 		return
 	if api == null or not api.is_authenticated() or character.is_empty():
 		_render_placeholder()
+		if sandbox_mode and _tabs.current_tab == 0:
+			_render_sandbox_inventory()
 		return
 	match _tabs.current_tab:
 		0:
@@ -813,6 +826,125 @@ func _tab_box(tab_name: String) -> VBoxContainer:
 	box.name = tab_name
 	box.add_theme_constant_override("separation", 8)
 	return box
+
+
+func set_sandbox_bag(bag: Dictionary) -> void:
+	sandbox_bag = bag
+	if bag.get("stats", null) is Dictionary:
+		_live_stats = bag["stats"]
+	if visible:
+		refresh()
+
+
+
+func set_sandbox_mode(on: bool) -> void:
+	if sandbox_mode == on:
+		return
+	sandbox_mode = on
+	if not on:
+		sandbox_bag = {}
+		_live_stats = {}
+	if visible:
+		refresh()
+
+
+## A sandbox bag entry (`BagItemView`) in the shape the item labels and tooltips expect.
+static func sandbox_item(view: Dictionary) -> Dictionary:
+	return {
+		"template_id": str(view.get("item_template_id", "")),
+		"quantity": int(view.get("quantity", 1)),
+		"effective_bind_state": "sandbox_not_saved",
+		"template": {
+			"display_name": str(view.get("display_name", "")),
+			"description": str(view.get("description", "")),
+			"rarity": str(view.get("rarity", "common")),
+			"kind": str(view.get("kind", "")),
+			"equip_slot": view.get("equip_slot", null),
+			"requirements": view.get("requirements", {}),
+			"stat_modifiers": view.get("stat_modifiers", []),
+			"set_id": view.get("set_id", null),
+		},
+	}
+
+
+## "Requires level 16, 40 Strength" from an item's `EquipRequirements`.
+static func requirements_text(req: Variant) -> String:
+	var r: Dictionary = req if req is Dictionary else {}
+	var parts: Array[String] = []
+	if int(r.get("min_level", 0)) > 1:
+		parts.append("level %d" % int(r["min_level"]))
+	for pair in [["min_strength", "Strength"], ["min_agility", "Agility"], ["min_intelligence", "Intelligence"]]:
+		if int(r.get(pair[0], 0)) > 0:
+			parts.append("%d %s" % [int(r[pair[0]]), pair[1]])
+	return "Requires " + ", ".join(parts) if not parts.is_empty() else "Can't wear this yet"
+
+
+func _render_sandbox_inventory() -> void:
+	UiKit.clear(_inv_tab)
+	var doll := VBoxContainer.new()
+	doll.custom_minimum_size = Vector2(320, 0)
+	_inv_tab.add_child(doll)
+	doll.add_child(UiKit.label("Sandbox hero", 15, UiKit.GOLD))
+	doll.add_child(UiKit.wrap_prose(UiKit.label("Loot and stat points can be used right away, but nothing is saved: they are gone when you leave. Log in (L) to keep them.", 12, UiKit.MUTED)))
+	doll.add_child(UiKit.label("Equipped", 13, UiKit.MUTED))
+	var worn := {}
+	for entry in sandbox_bag.get("equipped", []):
+		worn[str(entry.get("slot", ""))] = entry.get("item", {})
+	for slot in PAPER_DOLL_SLOTS:
+		var r := UiKit.row(6)
+		var slot_label := UiKit.label(UiKit.pretty_id(slot), 12, UiKit.MUTED)
+		slot_label.custom_minimum_size = Vector2(70, 0)
+		r.add_child(slot_label)
+		if worn.has(slot):
+			r.add_child(_item_label(sandbox_item(worn[slot]), 180))
+			var off := UiKit.button("Unequip")
+			var captured: String = slot
+			off.pressed.connect(func() -> void: sandbox_unequip_requested.emit(captured))
+			r.add_child(off)
+		else:
+			r.add_child(UiKit.label("— empty —", 12, Color(0.45, 0.47, 0.52)))
+		doll.add_child(r)
+	doll.add_child(HSeparator.new())
+	var stats: Dictionary = _live_stats
+	if not stats.is_empty():
+		doll.add_child(UiKit.label("Stats with this build", 13, UiKit.MUTED))
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 16)
+		doll.add_child(grid)
+		for row in STAT_ROWS:
+			var key: String = row[0]
+			var factor := 100.0 if key.ends_with("_chance") else 1.0
+			grid.add_child(UiKit.label(row[1], 12, UiKit.MUTED))
+			grid.add_child(UiKit.label(row[2] % (float(stats.get(key, 0.0)) * factor), 12, UiKit.TEXT))
+	for set_bonus in sandbox_bag.get("sets", []):
+		var tiers: Array = set_bonus.get("active_tiers", [])
+		var line := "%s: %d pieces" % [str(set_bonus.get("display_name", "")), int(set_bonus.get("pieces_equipped", 0))]
+		if not tiers.is_empty():
+			line += " · active %s" % ", ".join(tiers.map(func(t: Variant) -> String: return "%dpc" % int(t)))
+		doll.add_child(UiKit.label(line, 12, Color(1.0, 0.75, 0.35)))
+
+	var bags := VBoxContainer.new()
+	bags.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inv_tab.add_child(bags)
+	var backpack: Array = sandbox_bag.get("backpack", [])
+	bags.add_child(UiKit.label("Sandbox bag %d/%d  (not saved)" % [backpack.size(), SANDBOX_BAG_SLOTS], 13, UiKit.MUTED))
+	var pack := UiKit.scroll_list(420)
+	bags.add_child(pack.scroll)
+	if backpack.is_empty():
+		pack.list.add_child(UiKit.wrap_prose(UiKit.label("Empty. Defeat monsters: their loot lands here for this session.", 12, UiKit.MUTED)))
+	for view in backpack:
+		var r := UiKit.row(6)
+		r.add_child(_item_label(sandbox_item(view), 320))
+		if view.get("equip_slot", null) != null:
+			var wear := UiKit.button("Equip")
+			var uid := int(view.get("uid", 0))
+			wear.disabled = not bool(view.get("can_equip", false))
+			if wear.disabled:
+				wear.tooltip_text = requirements_text(view.get("requirements", {}))
+			wear.pressed.connect(func() -> void: sandbox_equip_requested.emit(uid))
+			r.add_child(wear)
+		pack.list.add_child(r)
 
 
 func _render_placeholder() -> void:

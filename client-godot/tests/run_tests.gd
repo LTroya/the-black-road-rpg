@@ -587,6 +587,46 @@ func _test_mock_server_30hz_loop() -> void:
 	mock.free()
 
 
+func _test_sandbox_bag(main: MainClient) -> void:
+	_assert(Protocol.intent_equip_sandbox_item(7) == {"type": "equip_sandbox_item", "uid": 7}, "Equip from the sandbox bag sends the item's uid")
+	_assert(Protocol.intent_unequip_sandbox_item("ring1") == {"type": "unequip_sandbox_item", "slot": "ring1"}, "Unequip sends the slot")
+	var win := main.character_window
+	_assert(win.sandbox_mode, "A hero without a lobby is a sandbox hero")
+	var hood := {"uid": 2, "item_template_id": "grovewarden_hood", "quantity": 1, "display_name": "Grovewarden Hood", "description": "", "rarity": "uncommon",
+		"kind": "armor", "equip_slot": "helm", "requirements": {"min_level": 1}, "stat_modifiers": [{"stat": "max_hp", "op": "flat", "value": 40.0}], "set_id": "grovewarden_set", "can_equip": true}
+	var talon := {"uid": 3, "item_template_id": "cinderborn_talon", "quantity": 1, "display_name": "Cinderborn Talon", "description": "", "rarity": "rare",
+		"kind": "weapon", "equip_slot": "weapon", "requirements": {"min_level": 16, "min_agility": 30}, "stat_modifiers": [], "set_id": null, "can_equip": false}
+	var bark := {"uid": 4, "item_template_id": "mat_living_bark", "quantity": 3, "display_name": "Living Bark", "description": "", "rarity": "common",
+		"kind": "material", "equip_slot": null, "requirements": {}, "stat_modifiers": [], "set_id": null, "can_equip": false}
+	var mail := hood.duplicate(true)
+	mail.merge({"uid": 1, "item_template_id": "grovewarden_barkmail", "display_name": "Grovewarden Barkmail", "equip_slot": "chest"}, true)
+	var bag := {"type": "sandbox_bag_updated", "recipient": main._local_entity_id, "backpack": [hood, talon, bark], "equipped": [{"slot": "chest", "item": mail}],
+		"sets": [{"display_name": "Grovewarden Regalia", "pieces_equipped": 1, "active_tiers": []}], "stats": {"max_hp": 260.0, "armor": 40.0, "crit_chance": 0.05}}
+	main._handle_combat_event({"type": "sandbox_bag_updated", "recipient": main._local_entity_id + 999, "backpack": [], "equipped": []})
+	_assert(win.sandbox_bag.is_empty(), "Another hero's bag update is ignored")
+	main._handle_combat_event(bag)
+	_assert(win.sandbox_bag.get("backpack", []).size() == 3, "The local hero's bag update is kept for the character window")
+	main._toggle_character_window()
+	var text := _label_text(win)
+	_assert(text.contains("Sandbox hero") and text.contains("Grovewarden Barkmail") and text.contains("Living Bark x3") and text.contains("Sandbox bag 3/30"), "I shows the sandbox paper doll and bag without logging in")
+	_assert(text.contains("Grovewarden Regalia: 1 pieces") and text.contains("260"), "The window shows the server's stats and set progress for this gear")
+	var equip_buttons: Array = win.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Equip")
+	_assert(equip_buttons.size() == 2 and not equip_buttons[0].disabled and equip_buttons[1].disabled, "Gear offers Equip, disabled when the hero can't wear it; materials offer none")
+	_assert(equip_buttons[1].tooltip_text == "Requires level 16, 30 Agility", "A disabled Equip says what is missing (%s)" % equip_buttons[1].tooltip_text)
+	var asked: Array = []
+	win.sandbox_equip_requested.connect(func(uid: int) -> void: asked.append(uid))
+	win.sandbox_unequip_requested.connect(func(slot: String) -> void: asked.append(slot))
+	equip_buttons[0].pressed.emit()
+	for b in win.find_children("*", "Button", true, false):
+		if b.text == "Unequip":
+			b.pressed.emit()
+	_assert(asked == [2, "chest"], "Equip and Unequip ask the server by uid and slot (%s)" % [asked])
+	main._toggle_character_window()
+	var sandbox_toasts := main.hud.get_toast_count()
+	main._handle_combat_event({"type": "loot_dropped", "recipient": main._local_entity_id, "source": 0, "items": [{"item_template_id": "grovewarden_hood", "quantity": 1}], "gold": 0, "saved": false})
+	_assert(main.hud.get_toast_count() == sandbox_toasts + 1, "Sandbox loot still pops a toast")
+
+
 func _test_maps_and_attack_move(main: MainClient, hud: GameHUD) -> void:
 	_assert(Protocol.intent_attack_move(Vector3(3.0, 0.0, -4.0)) == {"type": "attack_move", "pos": {"x": 3.0, "z": -4.0}}, "A + click sends an attack_move intent")
 	_assert(is_equal_approx(hud._hud_root.scale.x, GameHUD.UI_SCALE) and hud._hud_root.size.x * GameHUD.UI_SCALE >= hud._hud_root.get_viewport_rect().size.x - 1.0, "The HUD is drawn smaller but still spans the screen")
@@ -669,6 +709,7 @@ func _test_main_scene_instantiation() -> void:
 	var hud: GameHUD = main.hud
 	_test_potion_belt(main, hud)
 	_test_maps_and_attack_move(main, hud)
+	_test_sandbox_bag(main)
 	_assert(main.online_panel != null and not main.online_panel.visible, "Online panel is created hidden under the HUD")
 	main._toggle_online_panel()
 	_assert(main.online_panel.visible and main.online_panel.screen == OnlinePanel.Screen.LOGIN, "L opens the online panel on the login screen when logged out")

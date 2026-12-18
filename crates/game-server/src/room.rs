@@ -61,6 +61,7 @@ impl RoomError {
             Self::Sim(SimError::Awaken(err)) => err.code(),
             Self::Sim(SimError::Consumable(err)) => err.code(),
             Self::Sim(SimError::AlreadyInRoom) => "already_in_room",
+            Self::Sim(SimError::Bag(err)) => err.code(),
             Self::TooManyRooms { .. } => "too_many_rooms",
             Self::RoomClosed => "room_closed",
             Self::Stopping => "server_stopping",

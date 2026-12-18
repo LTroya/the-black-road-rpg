@@ -5,6 +5,7 @@ pub mod entity;
 mod loot;
 pub mod prng;
 mod quests;
+pub mod sandbox_bag;
 mod titans;
 mod travel;
 
@@ -70,6 +71,8 @@ pub enum SimError {
     Consumable(#[from] ConsumableError),
     #[error("this hero is already in the room")]
     AlreadyInRoom,
+    #[error(transparent)]
+    Bag(#[from] sandbox_bag::BagError),
 }
 
 /// Who joins the room: a sandbox hero (client-chosen class/level) or a Layer 1 character whose
@@ -144,6 +147,8 @@ pub struct RoomSim {
     /// What each persisted hero still carries, kept across reconnects and travel
     /// (`sim::consumables`).
     carried: BTreeMap<CharacterId, CarriedLedger>,
+    /// Loot kept by sandbox heroes for this room only (`sim::sandbox_bag`).
+    sandbox_bags: BTreeMap<EntityId, sandbox_bag::SandboxBag>,
     /// Simulated seconds since the room opened (cooldowns that outlive a reconnect).
     elapsed_secs: f64,
     zone_changed: bool,
@@ -182,6 +187,7 @@ impl RoomSim {
             quests: BTreeMap::new(),
             stones: BTreeMap::new(),
             carried: BTreeMap::new(),
+            sandbox_bags: BTreeMap::new(),
             elapsed_secs: 0.0,
             zone_changed: false,
         };
@@ -329,6 +335,7 @@ impl RoomSim {
         self.waypoints.remove(&id);
         self.quests.remove(&id);
         self.stones.remove(&id);
+        self.sandbox_bags.remove(&id);
         let removed = self.entities.remove(&id);
         let Some(removed) = removed else {
             return false;
@@ -438,6 +445,8 @@ impl RoomSim {
                 self.use_consumable(actor_id, item_template_id)
             }
             ClientIntent::TravelWaypoint { destination_zone } => self.travel(actor_id, destination_zone),
+            ClientIntent::EquipSandboxItem { uid, slot } => self.equip_sandbox_item(actor_id, uid, slot),
+            ClientIntent::UnequipSandboxItem { slot } => self.unequip_sandbox_item(actor_id, slot),
             ClientIntent::AwakenTitan { boss_id } => self.awaken_titan(actor_id, boss_id),
             ClientIntent::RequestDirectTrade { .. } => {
                 Err(SimError::IntentNotImplemented("request_direct_trade"))

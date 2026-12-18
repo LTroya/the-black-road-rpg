@@ -53,6 +53,17 @@ impl EquipSlot {
     pub fn accepts(self, template_slot: EquipSlot) -> bool {
         template_slot.compatible_slots().contains(&self)
     }
+
+    /// Where an item declaring `self` goes when the player did not pick a slot: the first free
+    /// compatible slot, else the first one (its occupant is swapped back to the bags).
+    pub fn default_target(self, occupied: impl Fn(EquipSlot) -> bool) -> EquipSlot {
+        let compatible = self.compatible_slots();
+        compatible
+            .iter()
+            .copied()
+            .find(|&slot| !occupied(slot))
+            .unwrap_or(compatible[0])
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
