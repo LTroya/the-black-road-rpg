@@ -402,6 +402,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now,
             expires_at: now + 300,
+            token_id: uuid::Uuid::new_v4(),
             loadout: None,
             lobby_config: None,
         },
@@ -434,6 +435,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now - 600,
             expires_at: now - 10,
+            token_id: uuid::Uuid::new_v4(),
             loadout: None,
             lobby_config: None,
         },
@@ -466,6 +468,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now,
             expires_at: now + 300,
+            token_id: uuid::Uuid::new_v4(),
             loadout: Some(CharacterLoadout {
                 display_name: "Persisted Hero".into(),
                 class_id: ClassId::from("cleric"),
@@ -528,6 +531,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now,
             expires_at: now + 300,
+            token_id: uuid::Uuid::new_v4(),
             loadout: Some(CharacterLoadout {
                 display_name: "Plain".into(),
                 class_id: ClassId::from("cleric"),
@@ -706,6 +710,7 @@ async fn lobby_rooms_enforce_the_signed_lobby_config() {
                 game_server_addr: url.clone(),
                 issued_at: now,
                 expires_at: now + 300,
+                token_id: uuid::Uuid::new_v4(),
                 loadout: Some(CharacterLoadout {
                     display_name: name.into(),
                     class_id: ClassId::from("cleric"),
@@ -725,9 +730,10 @@ async fn lobby_rooms_enforce_the_signed_lobby_config() {
         .unwrap()
     };
 
+    let crasher_token = token("Crasher");
     let mut joined = Vec::new();
     let mut sockets = Vec::new();
-    for name in ["Solo", "Crasher"] {
+    for (name, join_token) in [("Solo", token("Solo")), ("Crasher", crasher_token.clone())] {
         let (mut ws, _) = connect_async(&url).await.unwrap();
         send_json(
             &mut ws,
@@ -736,7 +742,7 @@ async fn lobby_rooms_enforce_the_signed_lobby_config() {
                 class_id: ClassId::from("cleric"),
                 level: Some(1),
                 room_id: None,
-                join_token: Some(token(name)),
+                join_token: Some(join_token),
             },
         )
         .await;
@@ -748,6 +754,35 @@ async fn lobby_rooms_enforce_the_signed_lobby_config() {
         ServerMessage::Error { code, .. } => assert_eq!(code, "room_full"),
         other => panic!("a 1-player lobby must refuse a second hero, got {other:?}"),
     }
+
+    // A refused entry does not spend the token: once the seat frees up it still works.
+    let mut solo = sockets.remove(0);
+    solo.close(None).await.unwrap();
+    let mut welcomed = false;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (mut ws, _) = connect_async(&url).await.unwrap();
+        send_json(
+            &mut ws,
+            &ClientMessage::Hello {
+                display_name: "Crasher".into(),
+                class_id: ClassId::from("cleric"),
+                level: Some(1),
+                room_id: None,
+                join_token: Some(crasher_token.clone()),
+            },
+        )
+        .await;
+        match recv_json(&mut ws).await {
+            ServerMessage::Welcome { .. } => {
+                welcomed = true;
+                break;
+            }
+            ServerMessage::Error { code, .. } if code == "room_full" => continue,
+            other => panic!("the refused token should still open the room, got {other:?}"),
+        }
+    }
+    assert!(welcomed, "the seat never freed up");
 }
 
 #[tokio::test]

@@ -115,7 +115,9 @@ func _run() -> void:
 
 	var tradeable: Array = []
 	for item in inv.get("backpack", []):
-		if str(item.get("effective_bind_state", "")) != "soulbound":
+		# Potions and Titan stones stay on a hero until the match ends (the game server counts them).
+		var kind := str(item.get("template", {}).get("kind", ""))
+		if str(item.get("effective_bind_state", "")) != "soulbound" and not kind in ["consumable", "summoning_stone"]:
 			tradeable.append(item)
 	if tradeable.is_empty():
 		print("  (no tradeable item dropped; trading gold only)")

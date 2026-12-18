@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rpg_core::ids::{CharacterId, EntityId, LobbyId, ZoneId};
-use rpg_core::protocol::{ClientIntent, ServerMessage};
+use rpg_core::protocol::{ClientIntent, JoinTokenClaims, ServerMessage};
 use rpg_core::registry::GameRegistry;
 use rpg_core::world::LobbyConfig;
 use serde::Serialize;
@@ -27,6 +27,8 @@ pub const ROOM_IDLE_SECS: f32 = 90.0;
 pub const ROOM_HEARTBEAT_SECS: f32 = 5.0;
 /// How long shutdown waits for the final loot deliveries.
 const SHUTDOWN_FLUSH_WAIT: Duration = Duration::from_secs(20);
+/// How long an ending room waits for a slow client's queue to take its goodbye.
+const GOODBYE_SEND_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Error)]
 pub enum RoomError {
@@ -36,6 +38,8 @@ pub enum RoomError {
     TooManyRooms { max_rooms: usize },
     #[error("room actor is no longer running")]
     RoomClosed,
+    #[error("the game server is restarting; enter the world again in a moment")]
+    Stopping,
 }
 
 impl RoomError {
@@ -56,6 +60,7 @@ impl RoomError {
             Self::Sim(SimError::AlreadyInRoom) => "already_in_room",
             Self::TooManyRooms { .. } => "too_many_rooms",
             Self::RoomClosed => "room_closed",
+            Self::Stopping => "server_stopping",
         }
     }
 }
@@ -177,9 +182,11 @@ pub struct RoomManager {
     config: ServerConfig,
     loot_sink: Option<LootSink>,
     rooms: RwLock<HashMap<LobbyId, RoomHandle>>,
-    /// Join tokens already spent (hero, issued_at) until they expire: one connection per token,
-    /// so a reconnect always carries a fresh loadout from Layer 1.
-    used_tokens: Mutex<HashMap<(CharacterId, i64), i64>>,
+    /// Join tokens already spent (hero, token id, issued_at) until they expire: one connection per
+    /// token, so a reconnect always carries a fresh loadout from Layer 1.
+    used_tokens: Mutex<HashMap<(CharacterId, Uuid, i64), i64>>,
+    /// Set once shutdown starts: no new rooms or joins while the last loot is being flushed.
+    stopping: AtomicBool,
     /// Tokens issued before this process started may describe bags that were emptied since.
     booted_at: i64,
 }
@@ -213,6 +220,7 @@ impl RoomManager {
             loot_sink,
             rooms: RwLock::new(map),
             used_tokens: Mutex::new(HashMap::new()),
+            stopping: AtomicBool::new(false),
             booted_at: unix_now(),
         }))
     }
@@ -226,26 +234,34 @@ impl RoomManager {
     }
 
     /// Spends a verified join token: refused when it was used before or predates this process.
-    pub async fn claim_token(
-        &self,
-        character: CharacterId,
-        issued_at: i64,
-        expires_at: i64,
-    ) -> Result<(), TokenUseError> {
-        if issued_at < self.booted_at {
+    pub async fn claim_token(&self, claims: &JoinTokenClaims) -> Result<(), TokenUseError> {
+        if claims.issued_at < self.booted_at {
             return Err(TokenUseError::BeforeRestart);
         }
         let now = unix_now();
         let mut used = self.used_tokens.lock().await;
         used.retain(|_, expiry| *expiry >= now);
-        if used.insert((character, issued_at), expires_at).is_some() {
+        if used.insert(token_key(claims), claims.expires_at).is_some() {
             return Err(TokenUseError::AlreadyUsed);
         }
         Ok(())
     }
 
+    /// Gives a claimed token back when its hero never got in (room full, server stopping), so the
+    /// player can retry with it.
+    pub async fn release_token(&self, claims: &JoinTokenClaims) {
+        self.used_tokens.lock().await.remove(&token_key(claims));
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
     /// Stops every room (their loot is queued for delivery) and waits for the flusher.
     pub async fn shutdown(&self) {
+        if self.stopping.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let handles: Vec<RoomHandle> = self.rooms.write().await.drain().map(|(_, h)| h).collect();
         for handle in handles {
             handle.shutdown().await;
@@ -262,6 +278,9 @@ impl RoomManager {
         room_id: LobbyId,
         lobby_config: Option<LobbyConfig>,
     ) -> Result<RoomHandle, RoomError> {
+        if self.is_stopping() {
+            return Err(RoomError::Stopping);
+        }
         {
             let rooms = self.rooms.read().await;
             if let Some(handle) = rooms.get(&room_id).filter(|h| h.is_running()) {
@@ -270,6 +289,10 @@ impl RoomManager {
         }
 
         let mut rooms = self.rooms.write().await;
+        // `shutdown` drains the map under this lock: re-check so no room is born after it.
+        if self.is_stopping() {
+            return Err(RoomError::Stopping);
+        }
         // Rooms end on their own (idle, lobby closed); forget their handles.
         rooms.retain(|_, handle| handle.is_running());
         if let Some(handle) = rooms.get(&room_id) {
@@ -465,18 +488,23 @@ fn end_room(
             _ => "The match room closed.".to_owned(),
         },
     });
-    for tx in clients.values() {
-        let _ = tx.try_send(Arc::clone(&goodbye));
-    }
-    let ids: Vec<EntityId> = clients.keys().copied().collect();
-    for id in ids {
-        clients.remove(&id);
+    // A slow client's queue may be full of snapshots: wait (briefly) for room rather than drop
+    // the goodbye. Each task owns the last sender, so the socket closes right after it.
+    for (id, tx) in clients.drain() {
+        let goodbye = Arc::clone(&goodbye);
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(GOODBYE_SEND_WAIT, tx.send(goodbye)).await;
+        });
         sim.despawn_entity(id);
     }
     hand_over_loot(sim, loot_sink);
     if is_lobby && let Some(sink) = loot_sink {
         sink.ended(sim.room_id);
     }
+}
+
+fn token_key(claims: &JoinTokenClaims) -> (CharacterId, Uuid, i64) {
+    (claims.character_id, claims.token_id, claims.issued_at)
 }
 
 fn unix_now() -> i64 {
@@ -621,5 +649,31 @@ fn remove_client(
     if sim.despawn_entity(entity_id) {
         let msg = Arc::new(ServerMessage::EntityDespawned { entity_id });
         let _ = broadcast_message(clients, msg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::resolve_default_data_dir;
+
+    #[tokio::test]
+    async fn no_room_opens_once_shutdown_starts() {
+        let registry = Arc::new(GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap());
+        let rooms = RoomManager::new(registry, ServerConfig::default()).unwrap();
+        let lobby = LobbyId::new_v4();
+        rooms.get_or_create_room(lobby, None).await.unwrap();
+
+        rooms.shutdown().await;
+
+        assert!(rooms.list_rooms().await.is_empty(), "every room ended");
+        assert!(matches!(
+            rooms.get_or_create_room(lobby, None).await,
+            Err(RoomError::Stopping)
+        ));
+        assert!(matches!(
+            rooms.get_or_create_room(SANDBOX_ROOM_ID, None).await,
+            Err(RoomError::Stopping)
+        ));
     }
 }

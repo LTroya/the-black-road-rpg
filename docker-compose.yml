@@ -61,6 +61,9 @@ services:
     restart: unless-stopped
     # On SIGTERM every room sends its heroes home and posts their last loot before exiting.
     stop_grace_period: 30s
+    # Compose stops dependents first: the game server flushes its loot while the app still answers.
+    depends_on:
+      - app
     environment:
       GAME_SERVER_BIND: "0.0.0.0:8100"
       RPG_DATA_DIR: "/app/data"

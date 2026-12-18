@@ -436,10 +436,39 @@ async fn closing_a_lobby_mid_match_waits_for_its_room_to_end(app: Application) -
 }
 
 #[laravel::test]
+async fn a_close_stuck_on_a_room_that_went_silent_finishes_on_its_own(app: Application) -> laravel::Result<()> {
+    let (host, lobby, hero) = locked_lobby().await?;
+    room_report(&app, &lobby, false).await.assert_ok();
+    app.delete(format!("/api/lobbies/{}", lobby.id))
+        .acting_as(&host)
+        .await
+        .assert_ok()
+        .assert_json_path("closing", true);
+
+    // A slow control plane is not a dead room: the close keeps waiting.
+    app.travel(40.seconds());
+    app.get("/api/characters").acting_as(&host).await.assert_ok();
+    assert_eq!(Character::find_or_fail(hero.id).await?.active_lobby_id, Some(lobby.id));
+
+    // The game server died before sending `ended`: the next request from anyone releases the heroes.
+    app.travel(30.seconds());
+    let stranger = Account::factory().create().await?;
+    app.get("/api/characters").acting_as(&stranger).await.assert_ok();
+    assert_eq!(Character::find_or_fail(hero.id).await?.active_lobby_id, None);
+    app.get(format!("/api/lobbies/{}", lobby.id))
+        .acting_as(&host)
+        .await
+        .assert_json_path("status", "closed")
+        .assert_json_path("closing", false);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_silent_room_does_not_keep_a_lobby_from_closing(app: Application) -> laravel::Result<()> {
     let (host, lobby, hero) = locked_lobby().await?;
     room_report(&app, &lobby, false).await.assert_ok();
-    app.travel(30.seconds());
+    app.travel(70.seconds());
 
     app.delete(format!("/api/lobbies/{}", lobby.id))
         .acting_as(&host)

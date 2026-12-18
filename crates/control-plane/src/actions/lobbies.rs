@@ -384,8 +384,9 @@ pub async fn issue_join_token(
     .await
 }
 
-/// A room heartbeat older than this means no game server is running the lobby any more.
-const ROOM_LIVENESS_SECS: i64 = 20;
+/// A room heartbeat older than this means no game server is running the lobby any more. Rooms
+/// report every 5 s, so a slow control plane misses many heartbeats before a live room looks dead.
+const ROOM_LIVENESS_SECS: i64 = 60;
 
 fn room_is_live(lobby: &Lobby) -> bool {
     lobby
@@ -418,6 +419,28 @@ pub async fn close(lobby_id: Uuid, host: &Account) -> laravel::Result<LobbyDetai
     .await?;
 
     load_detail(lobby_id).await
+}
+
+/// Finishes every close whose room went silent (game server down, `ended` report lost): nothing
+/// else would ever release those heroes. Runs before each authenticated API request, so a player
+/// never acts on a lock that should already be gone.
+pub async fn finish_stale_closes() -> laravel::Result<()> {
+    let closing = Lobby::query()
+        .filter(Lobby::status.eq(LobbyStatus::InProgress) & Lobby::close_requested_at.is_not_null())
+        .get()
+        .await?;
+    for lobby in closing.iter().filter(|lobby| !room_is_live(lobby)) {
+        db::transaction(async |_| {
+            let mut lobby = lock_lobby(lobby.id).await?;
+            if lobby.status == LobbyStatus::InProgress && lobby.close_requested_at.is_some() && !room_is_live(&lobby) {
+                tracing::warn!(lobby_id = %lobby.id, "Finishing the close of a lobby whose room went silent");
+                finish_close(&mut lobby).await?;
+            }
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// Records a game-server room heartbeat (or its end) and tells the room whether to wind down.
@@ -506,6 +529,7 @@ async fn build_join_token(
         game_server_addr: game_server_addr.clone(),
         issued_at,
         expires_at,
+        token_id: laravel::str::uuid7(),
         loadout: Some(loadout),
         lobby_config: Some(lobby_config),
     };

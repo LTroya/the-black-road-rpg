@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use game_server::config::ServerConfig;
 use game_server::start_server;
 use tracing_subscriber::EnvFilter;
@@ -22,11 +24,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "Black Road RPG Layer 2 game-server listening"
     );
 
+    // On SIGTERM the rooms stop first: they send every hero home (which closes the WebSockets
+    // graceful shutdown would otherwise wait on) and hand their loot to the flusher, which
+    // `shutdown` waits for. No room can open after that.
+    let stopping = Arc::clone(&rooms);
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            tracing::info!("Shutting down: ending rooms and flushing loot");
+            stopping.shutdown().await;
+        })
         .await?;
-
-    // Send every hero home and save the loot their rooms still hold before exiting.
     rooms.shutdown().await;
 
     tracing::info!("Game server shut down cleanly");

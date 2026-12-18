@@ -25,6 +25,8 @@ pub struct CheckpointReceipt {
     pub waypoints_unlocked: usize,
     pub quests_completed: usize,
     pub items_consumed: u32,
+    /// Spent mid-match but no longer in the bags: taken as far as they go, never refused.
+    pub items_short: u32,
 }
 
 impl CheckpointReceipt {
@@ -39,6 +41,7 @@ impl CheckpointReceipt {
             waypoints_unlocked: 0,
             quests_completed: 0,
             items_consumed: 0,
+            items_short: 0,
         }
     }
 }
@@ -221,26 +224,22 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
         let quests_completed = crate::actions::quests::apply_updates(&checkpoint.quests, registry).await?;
 
         let mut items_consumed = 0;
+        let mut items_short = 0;
         for spent in &checkpoint.consumed {
             let taken = consume(spent.character_id.0, spent.item_template_id.as_str(), spent.quantity).await?;
             if taken < spent.quantity {
-                // The hero spent something its bags no longer hold (sold, traded or destroyed while the
-                // match ran): the whole checkpoint rolls back instead of minting the difference for free.
+                // Tracked items cannot leave a hero mid-lobby, so this means a bug or a lobby closed
+                // under a live room. Refusing would also throw away the rest of the party's loot in
+                // this checkpoint, so take what is there and leave a trail.
                 tracing::warn!(
                     checkpoint = %checkpoint.checkpoint_id,
                     character = %spent.character_id.0,
                     item = spent.item_template_id.as_str(),
                     spent = spent.quantity,
                     taken,
-                    "rejecting a checkpoint that spends items the hero no longer holds"
+                    "a hero spent items mid-match that its bags no longer hold"
                 );
-                laravel::abort!(
-                    409,
-                    "A hero spent {} x{} mid-match but only holds {}.",
-                    spent.item_template_id.as_str(),
-                    spent.quantity,
-                    taken
-                );
+                items_short += spent.quantity - taken;
             }
             items_consumed += taken;
         }
@@ -251,6 +250,7 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
             waypoints_unlocked,
             quests_completed,
             items_consumed,
+            items_short,
             items_granted,
             gold_granted: gold_total,
             xp_granted: checkpoint.xp.iter().map(|award| award.amount).sum(),

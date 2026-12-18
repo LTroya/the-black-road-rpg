@@ -354,6 +354,7 @@ mod tests {
             game_server_addr: "ws://127.0.0.1:8100/ws".into(),
             issued_at: 1_700_000_000,
             expires_at: 1_700_000_300,
+            token_id: uuid::Uuid::new_v4(),
             loadout: None,
             lobby_config: None,
         };

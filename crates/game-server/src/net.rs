@@ -189,10 +189,7 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                         return;
                     }
 
-                    if let Err(err) = rooms
-                        .claim_token(claims.character_id, claims.issued_at, claims.expires_at)
-                        .await
-                    {
+                    if let Err(err) = rooms.claim_token(&claims).await {
                         let _ = send_direct(
                             &mut ws_tx,
                             &ServerMessage::Error {
@@ -260,6 +257,9 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     let room = match rooms.get_or_create_room(requested_room, lobby_config).await {
         Ok(r) => r,
         Err(err) => {
+            if let Some(claims) = &verified_claims {
+                rooms.release_token(claims).await;
+            }
             let _ = send_direct(
                 &mut ws_tx,
                 &ServerMessage::Error {
@@ -302,6 +302,10 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     let ack = match room.join(join, outbound_tx).await {
         Ok(ack) => ack,
         Err(err) => {
+            // The hero never got in (room full, duplicate class...): the token stays usable.
+            if let Some(claims) = &verified_claims {
+                rooms.release_token(claims).await;
+            }
             let _ = send_direct(
                 &mut ws_tx,
                 &ServerMessage::Error {

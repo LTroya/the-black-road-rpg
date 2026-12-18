@@ -29,6 +29,10 @@ pub struct JoinTokenClaims {
     pub game_server_addr: String,
     pub issued_at: i64,
     pub expires_at: i64,
+    /// Unique per token, so two tokens issued to one hero in the same second stay distinct when
+    /// the game server spends them (each token opens a room once).
+    #[serde(default)]
+    pub token_id: uuid::Uuid,
     /// The persisted hero Layer 2 must spawn (class, level, points, worn gear); signed with the
     /// token so the client cannot inflate its own stats.
     #[serde(default)]

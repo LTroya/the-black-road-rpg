@@ -33,13 +33,14 @@ use rpg_core::protocol::{
 use rpg_core::progression::XP_MAX_PER_AWARD;
 use rpg_core::quests::QuestProgress;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::time::{Instant, MissedTickBehavior, interval};
 use uuid::Uuid;
 
 use crate::config::ServerConfig;
 use crate::sim::PersonalLoot;
 
-/// Give up on a checkpoint after this many failed deliveries (~10 min at the default interval).
+/// Give up on a checkpoint after this many failed deliveries. A room retries at most once per
+/// flush interval however often it loots, so this spans ~10 min at the default 15 s.
 const MAX_ATTEMPTS: u32 = 40;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Heartbeats are cheap and frequent; a slow control plane must not stall the checkpoint queue.
@@ -135,6 +136,10 @@ pub fn spawn(config: &ServerConfig) -> Option<LootSink> {
         client: Client::builder(TokioExecutor::new()).build_http(),
         pending: BTreeMap::new(),
         queues: BTreeMap::new(),
+        retry_at: BTreeMap::new(),
+        // A hair under the interval, so the periodic tick that follows a failure retries it.
+        retry_every: config.loot_flush_interval.mul_f32(0.9),
+        final_flush: false,
     };
     tracing::info!(endpoint = %flusher.checkpoints, "Personal loot checkpoints enabled");
     tokio::spawn(flusher.run(rx, config.loot_flush_interval));
@@ -142,7 +147,8 @@ pub fn spawn(config: &ServerConfig) -> Option<LootSink> {
 }
 
 /// Groups loot into checkpoints: one drop per item stack, gold and XP summed per character, at most
-/// `LOOT_CHECKPOINT_MAX_DROPS` drops each.
+/// `LOOT_CHECKPOINT_MAX_DROPS` drops each. Items spent mid-match go in a checkpoint of their own,
+/// after every drop: a potion looted and drunk in the same batch is in the bag before it is taken.
 pub fn build_checkpoints(
     room_id: LobbyId,
     loot: Vec<PersonalLoot>,
@@ -223,35 +229,51 @@ pub fn build_checkpoints(
             quantity,
         })
         .collect();
-    let mut totals = Some((gold, xp, waypoints, quests, consumed));
+    let checkpoint = |drops, gold, xp, waypoints, quests, consumed| LootCheckpoint {
+        checkpoint_id: Uuid::new_v4(),
+        lobby_id: room_id,
+        reason,
+        issued_at,
+        drops,
+        gold,
+        xp,
+        waypoints,
+        quests,
+        consumed,
+    };
+    let mut totals = Some((gold, xp, waypoints, quests));
     loop {
         let chunk = chunks.next().map(<[LootDrop]>::to_vec).unwrap_or_default();
-        let (gold_awards, xp_awards, unlocks, quest_updates, spent) =
-            totals.take().unwrap_or_default();
+        let (gold_awards, xp_awards, unlocks, quest_updates) = totals.take().unwrap_or_default();
         if chunk.is_empty()
             && gold_awards.is_empty()
             && xp_awards.is_empty()
             && unlocks.is_empty()
             && quest_updates.is_empty()
-            && spent.is_empty()
         {
             break;
         }
-        checkpoints.push(LootCheckpoint {
-            checkpoint_id: Uuid::new_v4(),
-            lobby_id: room_id,
-            reason,
-            issued_at,
-            drops: chunk,
-            gold: gold_awards,
-            xp: xp_awards,
-            waypoints: unlocks,
-            quests: quest_updates,
-            consumed: spent,
-        });
+        checkpoints.push(checkpoint(
+            chunk,
+            gold_awards,
+            xp_awards,
+            unlocks,
+            quest_updates,
+            Vec::new(),
+        ));
         if chunks.peek().is_none() {
             break;
         }
+    }
+    if !consumed.is_empty() {
+        checkpoints.push(checkpoint(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            consumed,
+        ));
     }
     checkpoints
 }
@@ -281,6 +303,11 @@ struct Flusher {
     client: HttpClient,
     pending: BTreeMap<LobbyId, Vec<PersonalLoot>>,
     queues: BTreeMap<LobbyId, VecDeque<Queued>>,
+    /// Rooms whose head delivery failed wait until then before trying again.
+    retry_at: BTreeMap<LobbyId, Instant>,
+    retry_every: Duration,
+    /// Shutting down: every queue gets one last attempt now, backoff or not.
+    final_flush: bool,
 }
 
 impl Flusher {
@@ -291,6 +318,7 @@ impl Flusher {
             tokio::select! {
                 message = rx.recv() => match message {
                     None => {
+                        self.final_flush = true;
                         self.flush_all(CheckpointReason::LobbyClosed).await;
                         break;
                     }
@@ -309,6 +337,7 @@ impl Flusher {
                         self.drain(room_id).await;
                     }
                     Some(Message::Shutdown(done)) => {
+                        self.final_flush = true;
                         self.flush_all(CheckpointReason::LobbyClosed).await;
                         let _ = done.send(());
                         break;
@@ -371,6 +400,10 @@ impl Flusher {
 
     /// Delivers a room's queue in order, stopping at the first delivery that must be retried.
     async fn drain(&mut self, room_id: LobbyId) {
+        if !self.final_flush && self.retry_at.get(&room_id).is_some_and(|at| Instant::now() < *at) {
+            return;
+        }
+        self.retry_at.remove(&room_id);
         while let Some(mut next) = self.queues.get_mut(&room_id).and_then(VecDeque::pop_front) {
             let delivery = match &mut next.item {
                 Outgoing::Checkpoint(checkpoint) => {
@@ -422,6 +455,7 @@ impl Flusher {
                     if let Some(queue) = self.queues.get_mut(&room_id) {
                         queue.push_front(next);
                     }
+                    self.retry_at.insert(room_id, Instant::now() + self.retry_every);
                     return;
                 }
             }
@@ -522,6 +556,7 @@ fn unix_now() -> i64 {
 #[cfg(test)]
 mod tests {
     use rpg_core::ids::{ItemTemplateId, MonsterId};
+    use rpg_core::protocol::ItemCount;
     use rpg_core::protocol::LootItem;
 
     use super::*;
@@ -591,6 +626,71 @@ mod tests {
         assert_ne!(large[0].checkpoint_id, large[1].checkpoint_id);
 
         assert!(build_checkpoints(room, Vec::new(), CheckpointReason::Periodic, 100).is_empty());
+
+        // A potion looted past the first 64 drops and drunk in the same batch: the drink rides
+        // its own checkpoint after every drop, so the bag always holds it by then.
+        let mut drinker = earned(a, 70, 4);
+        drinker.consumed = vec![ItemCount {
+            item_template_id: ItemTemplateId::from("draught_minor_healing"),
+            quantity: 1,
+        }];
+        let split = build_checkpoints(room, vec![drinker], CheckpointReason::ItemsConsumed, 100);
+        assert_eq!(split.len(), 3);
+        assert!(split[..2].iter().all(|c| c.consumed.is_empty()));
+        let last = split.last().unwrap();
+        assert!(last.drops.is_empty() && last.gold.is_empty() && last.xp.is_empty());
+        assert_eq!(last.consumed.len(), 1);
+        assert!(split.iter().all(|c| c.validate().is_ok()));
+    }
+
+    /// A control plane that is down for a while: a room that keeps looting does not burn its
+    /// retries in seconds; it waits for the flush interval between attempts.
+    #[tokio::test]
+    async fn retries_wait_for_the_flush_interval_however_often_the_room_loots() {
+        use std::sync::atomic::AtomicUsize;
+
+        use axum::Router;
+        use axum::http::StatusCode;
+        use axum::routing::post;
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route(
+            "/api/game-server/checkpoints",
+            post({
+                let attempts = Arc::clone(&attempts);
+                move || async move {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let sink = spawn(&ServerConfig {
+            control_plane_url: Some(format!("http://{addr}")),
+            join_token_secret: b"retry-test-secret".to_vec(),
+            loot_flush_interval: Duration::from_secs(600),
+            ..ServerConfig::default()
+        })
+        .unwrap();
+        let room = LobbyId::new_v4();
+        for gold in 1..=10 {
+            let mut loot = earned(CharacterId::new_v4(), 1, gold);
+            loot.boss_kill = true;
+            sink.send(LootBatch {
+                room_id: room,
+                loot: vec![loot],
+            });
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "ten immediate flushes made one attempt, then waited for the interval"
+        );
     }
 
     #[test]

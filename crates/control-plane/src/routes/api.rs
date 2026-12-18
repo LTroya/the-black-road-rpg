@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::guards::ApiTokenGuard;
+use crate::http::middleware::finish_stale_lobby_closes;
 use crate::http::handlers::{
     auth_registrations, auth_tokens, catalog, catalog_merchant, catalog_recipes, character_crafts, character_equipment,
     character_inventory, character_items, character_merchant_purchases, character_merchant_sales,
@@ -24,7 +25,7 @@ pub fn routes(route: &mut Router) {
     route.post("/game-server/rooms", room_reports::store);
 
     route
-        .middleware(Authenticate::via::<ApiTokenGuard>())
+        .middleware((Authenticate::via::<ApiTokenGuard>(), finish_stale_lobby_closes))
         .group(|route| {
             route.get("/auth/me", auth_tokens::show);
             route.post("/auth/logout", auth_tokens::destroy);

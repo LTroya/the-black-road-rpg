@@ -359,7 +359,7 @@ async fn titan_summons_consume_the_stone_from_the_bearers_bags(app: Application)
 }
 
 #[laravel::test]
-async fn checkpoints_that_spend_items_the_hero_no_longer_holds_are_refused(app: Application) -> laravel::Result<()> {
+async fn a_shortfall_takes_what_the_bags_hold_and_keeps_the_rest(app: Application) -> laravel::Result<()> {
     let raid = raid().await?;
     Item::factory()
         .for_(Item::owner, &raid.tank)
@@ -380,15 +380,19 @@ async fn checkpoints_that_spend_items_the_hero_no_longer_holds_are_refused(app: 
         quantity: 2,
     }];
 
-    post(&app, &drunk).await.assert_status(409);
+    post(&app, &drunk)
+        .await
+        .assert_ok()
+        .assert_json_path("items_consumed", 1)
+        .assert_json_path("items_short", 1);
 
-    let left: Vec<i32> = Item::query()
-        .filter(Item::owner_character_id.eq(raid.tank.id))
-        .pluck(Item::quantity)
-        .await?;
-    assert_eq!(left, vec![1], "nothing was taken from the bags");
-    assert_eq!(Character::find_or_fail(raid.tank.id).await?.gold, 0, "the whole checkpoint rolled back");
-    app.assert_database_empty("loot_checkpoints").await;
+    app.assert_database_empty("item_instances").await;
+    assert_eq!(
+        Character::find_or_fail(raid.tank.id).await?.gold,
+        50,
+        "the party's other rewards in the checkpoint still land"
+    );
+    app.assert_database_count("loot_checkpoints", 1).await;
 
     Ok(())
 }
