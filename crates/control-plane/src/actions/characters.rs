@@ -166,6 +166,7 @@ pub async fn respec_stats(
             paid_respecs += paid,
         })
         .await?;
+        crate::actions::inventory::unequip_unwearable(&character, registry).await?;
 
         Ok(character)
     })

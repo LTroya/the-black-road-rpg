@@ -3,7 +3,7 @@ use laravel::model::{create, joined, update};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use rpg_core::ids::{AccountId, CharacterId, ClassId, LobbyId};
-use rpg_core::protocol::{JoinTokenClaims, sign_join_token};
+use rpg_core::protocol::{JoinTokenClaims, RoomReport, RoomReportReply, sign_join_token};
 use rpg_core::registry::GameRegistry;
 use rpg_core::world::{
     LobbyMemberSnapshot, LobbyValidationError, validate_lobby_join, validate_lobby_start,
@@ -40,6 +40,8 @@ pub struct LobbyDetail {
     #[serde(flatten)]
     pub lobby: Lobby,
     pub host_username: String,
+    /// The host closed the lobby mid-match; it finishes closing once the game-server room ends.
+    pub closing: bool,
     pub member_count: usize,
     pub members: Vec<LobbyMemberDetail>,
 }
@@ -88,6 +90,7 @@ pub async fn load_detail(lobby_id: Uuid) -> laravel::Result<LobbyDetail> {
         .collect();
 
     Ok(LobbyDetail {
+        closing: lobby.status == LobbyStatus::InProgress && lobby.close_requested_at.is_some(),
         member_count: members.len(),
         lobby,
         host_username,
@@ -352,6 +355,9 @@ pub async fn issue_join_token(
     if lobby.status != LobbyStatus::InProgress {
         laravel::abort!(409, "Join tokens are only issued for in-progress lobbies.");
     }
+    if lobby.close_requested_at.is_some() {
+        laravel::abort!(409, "This lobby is closing.");
+    }
 
     let Some(character) = lobby
         .members()
@@ -378,6 +384,18 @@ pub async fn issue_join_token(
     .await
 }
 
+/// A room heartbeat older than this means no game server is running the lobby any more.
+const ROOM_LIVENESS_SECS: i64 = 20;
+
+fn room_is_live(lobby: &Lobby) -> bool {
+    lobby
+        .room_seen_at
+        .is_some_and(|seen| laravel::now().timestamp().as_second() - seen.as_second() <= ROOM_LIVENESS_SECS)
+}
+
+/// Closing a lobby whose match is still running would free its heroes while the game server keeps
+/// spending their potions and stones, so the room is asked to end first; its `ended` report (queued
+/// behind its last loot) or a silent room finishes the close.
 pub async fn close(lobby_id: Uuid, host: &Account) -> laravel::Result<LobbyDetail> {
     db::transaction(async |_| {
         let mut lobby = lock_lobby(lobby_id).await?;
@@ -385,39 +403,87 @@ pub async fn close(lobby_id: Uuid, host: &Account) -> laravel::Result<LobbyDetai
             laravel::abort!(403, "Only the lobby host can close this lobby.");
         }
 
-        let member_ids: Vec<Uuid> = lobby
-            .members()
-            .query()
-            .order_by(Character::id.asc())
-            .pluck(Character::id)
-            .await?;
-
-        if !member_ids.is_empty() {
-            db::table("characters")
-                .filter(col("id").is_in(&member_ids))
-                .order_by(col("id").asc())
-                .lock_for_update()
-                .pluck::<Uuid>("id")
+        if lobby.status == LobbyStatus::InProgress && room_is_live(&lobby) {
+            if lobby.close_requested_at.is_none() {
+                update!(lobby {
+                    close_requested_at: Some(laravel::now()),
+                })
                 .await?;
-
-            db::table("characters")
-                .filter(col("id").is_in(&member_ids) & col("active_lobby_id").eq(lobby.id))
-                .update(values! { active_lobby_id: None::<Uuid> })
-                .await?;
+            }
+            return Ok(());
         }
 
-        if lobby.status != LobbyStatus::Closed {
-            update!(lobby {
-                status: LobbyStatus::Closed,
-            })
-            .await?;
-        }
-
-        Ok(())
+        finish_close(&mut lobby).await
     })
     .await?;
 
     load_detail(lobby_id).await
+}
+
+/// Records a game-server room heartbeat (or its end) and tells the room whether to wind down.
+pub async fn record_room_report(report: RoomReport) -> laravel::Result<RoomReportReply> {
+    db::transaction(async |_| {
+        let mut lobby = lock_lobby(report.lobby_id.0).await?;
+
+        if report.ended {
+            if lobby.close_requested_at.is_some() && lobby.status != LobbyStatus::Closed {
+                finish_close(&mut lobby).await?;
+            } else if lobby.room_seen_at.is_some() {
+                update!(lobby {
+                    room_seen_at: None,
+                })
+                .await?;
+            }
+            return Ok(RoomReportReply { close: false });
+        }
+
+        if lobby.status != LobbyStatus::InProgress {
+            return Ok(RoomReportReply { close: true });
+        }
+
+        update!(lobby {
+            room_seen_at: Some(laravel::now()),
+        })
+        .await?;
+
+        Ok(RoomReportReply {
+            close: lobby.close_requested_at.is_some(),
+        })
+    })
+    .await
+}
+
+async fn finish_close(lobby: &mut Lobby) -> laravel::Result<()> {
+    let member_ids: Vec<Uuid> = lobby
+        .members()
+        .query()
+        .order_by(Character::id.asc())
+        .pluck(Character::id)
+        .await?;
+
+    if !member_ids.is_empty() {
+        db::table("characters")
+            .filter(col("id").is_in(&member_ids))
+            .order_by(col("id").asc())
+            .lock_for_update()
+            .pluck::<Uuid>("id")
+            .await?;
+
+        db::table("characters")
+            .filter(col("id").is_in(&member_ids) & col("active_lobby_id").eq(lobby.id))
+            .update(values! { active_lobby_id: None::<Uuid> })
+            .await?;
+    }
+
+    if lobby.status != LobbyStatus::Closed {
+        update!(lobby {
+            status: LobbyStatus::Closed,
+            room_seen_at: None,
+        })
+        .await?;
+    }
+
+    Ok(())
 }
 
 async fn build_join_token(

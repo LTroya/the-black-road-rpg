@@ -8,7 +8,7 @@ use crate::http::handlers::{
     character_inventory, character_items, character_merchant_purchases, character_merchant_sales,
     character_professions, character_quest_turn_ins, character_quests, character_stats, characters,
     craft_order_fulfillments, craft_orders, lobbies, lobby_join_tokens, lobby_members,
-    lobby_starts, loot_checkpoints, trade_acceptances, trades, work_orders,
+    lobby_starts, loot_checkpoints, room_reports, trade_acceptances, trades, work_orders,
 };
 
 pub fn routes(route: &mut Router) {
@@ -21,6 +21,7 @@ pub fn routes(route: &mut Router) {
     route.post("/auth/login", auth_tokens::store);
 
     route.post("/game-server/checkpoints", loot_checkpoints::store);
+    route.post("/game-server/rooms", room_reports::store);
 
     route
         .middleware(Authenticate::via::<ApiTokenGuard>())

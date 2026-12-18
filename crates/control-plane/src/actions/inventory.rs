@@ -330,6 +330,38 @@ pub async fn unequip(character_id: Uuid, account_id: Uuid, slot: Slot) -> larave
     .await
 }
 
+/// Moves gear whose requirements the hero no longer meets (after a respec refunded its stat points)
+/// from the Paper-Doll back to the bags, spilling past a full backpack rather than failing.
+pub(crate) async fn unequip_unwearable(character: &Character, registry: &GameRegistry) -> laravel::Result<usize> {
+    let base = character.derived_stats(registry).or_abort(409)?.primary;
+    let equipped_ids = Item::query()
+        .filter(Item::owner_character_id.eq(character.id) & Item::container.eq(Container::Equipped))
+        .pluck(Item::id)
+        .await?;
+    let mut unwearable = Vec::new();
+    for item in lock_items(&equipped_ids).await? {
+        if template_for(&item, registry)?.requirements.check(character.level_u8(), base).is_err() {
+            unwearable.push(item);
+        }
+    }
+    if unwearable.is_empty() {
+        return Ok(0);
+    }
+
+    let mut storage = Storage::load(character.id).await?;
+    let moved = unwearable.len();
+    for mut item in unwearable {
+        let (container, slot_index) = storage.take_any(true).or_abort(500)?;
+        update!(item {
+            container,
+            equip_slot: None::<Slot>,
+            slot_index,
+        })
+        .await?;
+    }
+    Ok(moved)
+}
+
 pub async fn move_item(
     character_id: Uuid,
     account_id: Uuid,

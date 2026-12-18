@@ -37,9 +37,16 @@ func restore_session() -> bool:
 	token = str(cfg.get_value("session", "token", ""))
 	if token.is_empty():
 		return false
+	return await refresh_account()
+
+
+## Confirms the bearer token with `/auth/me`. Only a 401 ends the session (see `request`): a
+## network error or a server restart keeps it for the next try.
+func refresh_account() -> bool:
+	if not is_authenticated():
+		return false
 	var res := await request(HTTPClient.METHOD_GET, "/auth/me")
 	if not res.ok:
-		_forget_session()
 		return false
 	account = res.data if res.data is Dictionary else {}
 	session_changed.emit(account)

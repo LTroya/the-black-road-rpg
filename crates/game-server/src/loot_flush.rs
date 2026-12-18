@@ -1,12 +1,21 @@
 //! Personal-loot checkpointing: rooms hand earned loot to this background task, which signs it
-//! (`rpg_core::protocol::sign_loot_checkpoint`) and posts it to Layer 1. Boss kills flush at once;
-//! everything else is batched. Checkpoint ids stay stable across retries, so Layer 1 stores each
-//! batch exactly once even if a response is lost.
+//! (`rpg_core::protocol::sign_loot_checkpoint`) and posts it to Layer 1. Boss kills, Titan
+//! summons, quests, waypoints and drinks flush at once; everything else is batched. Checkpoint ids
+//! stay stable across retries, so Layer 1 stores each batch exactly once even if a response is
+//! lost.
+//!
+//! Deliveries are ordered per room: a checkpoint waiting for a retry holds back the later ones
+//! (a drink must never land before the drop that put the potion in the bag). Lobby rooms also
+//! report here: a heartbeat every few seconds (Layer 1 may answer "close") and, once a room is
+//! gone, an `ended` report queued behind its last checkpoints. On shutdown every room's loot is
+//! flushed before the process exits.
 //!
 //! The control plane is reached over the private Docker network, so this is a plain-HTTP client
 //! with no TLS stack (and no crypto-provider setup to get wrong).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http_body_util::{BodyExt, Full};
@@ -18,12 +27,12 @@ use hyper_util::rt::TokioExecutor;
 use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId};
 use rpg_core::protocol::{
     CheckpointReason, GoldAward, ItemConsumption, LOOT_CHECKPOINT_MAX_DROPS,
-    LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, QuestUpdate, WaypointUnlock, XpAward,
-    sign_loot_checkpoint,
+    LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, QuestUpdate, RoomReport,
+    RoomReportReply, WaypointUnlock, XpAward, sign_loot_checkpoint, sign_room_report,
 };
 use rpg_core::progression::XP_MAX_PER_AWARD;
 use rpg_core::quests::QuestProgress;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{MissedTickBehavior, interval};
 use uuid::Uuid;
 
@@ -33,6 +42,8 @@ use crate::sim::PersonalLoot;
 /// Give up on a checkpoint after this many failed deliveries (~10 min at the default interval).
 const MAX_ATTEMPTS: u32 = 40;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Heartbeats are cheap and frequent; a slow control plane must not stall the checkpoint queue.
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(3);
 
 type HttpClient = Client<HttpConnector, Full<Bytes>>;
 
@@ -42,15 +53,56 @@ pub struct LootBatch {
     pub loot: Vec<PersonalLoot>,
 }
 
+#[derive(Debug)]
+enum Message {
+    Loot(LootBatch),
+    /// A lobby room is alive with `players` connected; `close` is raised when Layer 1 answers
+    /// that the host closed the lobby.
+    Heartbeat {
+        room_id: LobbyId,
+        players: u32,
+        close: Arc<AtomicBool>,
+    },
+    /// The room is gone: its remaining loot is flushed, then Layer 1 hears that it ended.
+    Ended(LobbyId),
+    /// The server is stopping: flush every room, try each queued delivery once more, then stop.
+    Shutdown(oneshot::Sender<()>),
+}
+
 /// Cheap, cloneable handle rooms use to hand off loot without blocking their tick.
 #[derive(Debug, Clone)]
 pub struct LootSink {
-    tx: mpsc::UnboundedSender<LootBatch>,
+    tx: mpsc::UnboundedSender<Message>,
 }
 
 impl LootSink {
     pub fn send(&self, batch: LootBatch) {
-        if self.tx.send(batch).is_err() {
+        self.push(Message::Loot(batch));
+    }
+
+    pub fn heartbeat(&self, room_id: LobbyId, players: u32, close: Arc<AtomicBool>) {
+        self.push(Message::Heartbeat {
+            room_id,
+            players,
+            close,
+        });
+    }
+
+    pub fn ended(&self, room_id: LobbyId) {
+        self.push(Message::Ended(room_id));
+    }
+
+    /// Flushes everything still pending and waits (at most `wait`) for the deliveries.
+    pub async fn shutdown(&self, wait: Duration) {
+        let (done_tx, done_rx) = oneshot::channel();
+        self.push(Message::Shutdown(done_tx));
+        if tokio::time::timeout(wait, done_rx).await.is_err() {
+            tracing::error!("Loot flusher did not finish before shutdown; some loot may be unsaved");
+        }
+    }
+
+    fn push(&self, message: Message) {
+        if self.tx.send(message).is_err() {
             tracing::error!("Loot flusher stopped; personal loot dropped");
         }
     }
@@ -62,27 +114,29 @@ pub fn spawn(config: &ServerConfig) -> Option<LootSink> {
         tracing::warn!("RPG_CONTROL_PLANE_URL is not set; personal loot will not be saved");
         return None;
     };
-    let endpoint: hyper::Uri = match format!("{base_url}/api/game-server/checkpoints").parse() {
-        Ok(uri) => uri,
-        Err(err) => {
+    let parse = |path: &str| format!("{base_url}{path}").parse::<hyper::Uri>();
+    let (checkpoints, rooms) = match (parse("/api/game-server/checkpoints"), parse("/api/game-server/rooms")) {
+        (Ok(checkpoints), Ok(rooms)) => (checkpoints, rooms),
+        (Err(err), _) | (_, Err(err)) => {
             tracing::error!(%base_url, error = %err, "Invalid RPG_CONTROL_PLANE_URL; personal loot will not be saved");
             return None;
         }
     };
-    if endpoint.scheme_str() != Some("http") {
+    if checkpoints.scheme_str() != Some("http") {
         tracing::error!(%base_url, "RPG_CONTROL_PLANE_URL must be an internal http:// address; personal loot will not be saved");
         return None;
     }
     let (tx, rx) = mpsc::unbounded_channel();
     let flusher = Flusher {
-        endpoint,
+        checkpoints,
+        rooms,
         host: config.control_plane_host.clone(),
         secret: config.join_token_secret.clone(),
         client: Client::builder(TokioExecutor::new()).build_http(),
         pending: BTreeMap::new(),
-        outbox: Vec::new(),
+        queues: BTreeMap::new(),
     };
-    tracing::info!(endpoint = %flusher.endpoint, "Personal loot checkpoints enabled");
+    tracing::info!(endpoint = %flusher.checkpoints, "Personal loot checkpoints enabled");
     tokio::spawn(flusher.run(rx, config.loot_flush_interval));
     Some(LootSink { tx })
 }
@@ -203,49 +257,63 @@ pub fn build_checkpoints(
 }
 
 enum Delivery {
-    Stored,
+    Stored(String),
     Retry(String),
     Rejected(String),
 }
 
+/// One delivery waiting in a room's queue.
+enum Outgoing {
+    Checkpoint(LootCheckpoint),
+    Ended,
+}
+
+struct Queued {
+    item: Outgoing,
+    attempts: u32,
+}
+
 struct Flusher {
-    endpoint: hyper::Uri,
+    checkpoints: hyper::Uri,
+    rooms: hyper::Uri,
     host: Option<String>,
     secret: Vec<u8>,
     client: HttpClient,
     pending: BTreeMap<LobbyId, Vec<PersonalLoot>>,
-    outbox: Vec<(LootCheckpoint, u32)>,
+    queues: BTreeMap<LobbyId, VecDeque<Queued>>,
 }
 
 impl Flusher {
-    async fn run(mut self, mut rx: mpsc::UnboundedReceiver<LootBatch>, every: Duration) {
+    async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Message>, every: Duration) {
         let mut ticker = interval(every);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                batch = rx.recv() => {
-                    let Some(batch) = batch else {
+                message = rx.recv() => match message {
+                    None => {
                         self.flush_all(CheckpointReason::LobbyClosed).await;
                         break;
-                    };
-                    let boss_kill = batch.loot.iter().any(|l| l.boss_kill);
-                    let waypoint = batch.loot.iter().any(|l| l.waypoint.is_some());
-                    let quest_done = batch.loot.iter().any(|l| l.quest_completed);
-                    let stone_spent = batch.loot.iter().any(|l| l.titan_summoned);
-                    let drunk = batch.loot.iter().any(|l| !l.consumed.is_empty());
-                    self.pending.entry(batch.room_id).or_default().extend(batch.loot);
-                    if stone_spent {
-                        self.flush_room(batch.room_id, CheckpointReason::TitanSummoned).await;
-                    } else if boss_kill {
-                        self.flush_room(batch.room_id, CheckpointReason::BossKill).await;
-                    } else if quest_done {
-                        self.flush_room(batch.room_id, CheckpointReason::QuestCompleted).await;
-                    } else if waypoint {
-                        self.flush_room(batch.room_id, CheckpointReason::Waypoint).await;
-                    } else if drunk {
-                        self.flush_room(batch.room_id, CheckpointReason::ItemsConsumed).await;
                     }
-                }
+                    Some(Message::Loot(batch)) => self.take_loot(batch).await,
+                    Some(Message::Heartbeat { room_id, players, close }) => {
+                        if self.heartbeat(room_id, players).await {
+                            close.store(true, Ordering::Release);
+                        }
+                    }
+                    Some(Message::Ended(room_id)) => {
+                        self.queue_pending(room_id, CheckpointReason::LobbyClosed);
+                        self.queues.entry(room_id).or_default().push_back(Queued {
+                            item: Outgoing::Ended,
+                            attempts: 0,
+                        });
+                        self.drain(room_id).await;
+                    }
+                    Some(Message::Shutdown(done)) => {
+                        self.flush_all(CheckpointReason::LobbyClosed).await;
+                        let _ = done.send(());
+                        break;
+                    }
+                },
                 _ = ticker.tick() => {
                     self.flush_all(CheckpointReason::Periodic).await;
                 }
@@ -253,60 +321,158 @@ impl Flusher {
         }
     }
 
+    async fn take_loot(&mut self, batch: LootBatch) {
+        let boss_kill = batch.loot.iter().any(|l| l.boss_kill);
+        let waypoint = batch.loot.iter().any(|l| l.waypoint.is_some());
+        let quest_done = batch.loot.iter().any(|l| l.quest_completed);
+        let stone_spent = batch.loot.iter().any(|l| l.titan_summoned);
+        let drunk = batch.loot.iter().any(|l| !l.consumed.is_empty());
+        self.pending.entry(batch.room_id).or_default().extend(batch.loot);
+        let reason = if stone_spent {
+            CheckpointReason::TitanSummoned
+        } else if boss_kill {
+            CheckpointReason::BossKill
+        } else if quest_done {
+            CheckpointReason::QuestCompleted
+        } else if waypoint {
+            CheckpointReason::Waypoint
+        } else if drunk {
+            CheckpointReason::ItemsConsumed
+        } else {
+            return;
+        };
+        self.queue_pending(batch.room_id, reason);
+        self.drain(batch.room_id).await;
+    }
+
     async fn flush_all(&mut self, reason: CheckpointReason) {
         let rooms: Vec<LobbyId> = self.pending.keys().copied().collect();
         for room_id in rooms {
-            self.flush_room(room_id, reason).await;
+            self.queue_pending(room_id, reason);
         }
-        let retries = std::mem::take(&mut self.outbox);
-        for (checkpoint, attempts) in retries {
-            self.deliver(checkpoint, attempts).await;
+        let queued: Vec<LobbyId> = self.queues.keys().copied().collect();
+        for room_id in queued {
+            self.drain(room_id).await;
         }
     }
 
-    async fn flush_room(&mut self, room_id: LobbyId, reason: CheckpointReason) {
+    fn queue_pending(&mut self, room_id: LobbyId, reason: CheckpointReason) {
         let Some(loot) = self.pending.remove(&room_id) else {
             return;
         };
+        let queue = self.queues.entry(room_id).or_default();
         for checkpoint in build_checkpoints(room_id, loot, reason, unix_now()) {
-            self.deliver(checkpoint, 0).await;
+            queue.push_back(Queued {
+                item: Outgoing::Checkpoint(checkpoint),
+                attempts: 0,
+            });
         }
     }
 
-    async fn deliver(&mut self, mut checkpoint: LootCheckpoint, attempts: u32) {
-        checkpoint.issued_at = unix_now();
-        match self.post(&checkpoint).await {
-            Delivery::Stored => tracing::info!(
-                checkpoint_id = %checkpoint.checkpoint_id,
-                lobby_id = %checkpoint.lobby_id,
-                drops = checkpoint.drops.len(),
-                gold_awards = checkpoint.gold.len(),
-                xp_awards = checkpoint.xp.len(),
-                "Personal loot checkpoint saved"
-            ),
-            Delivery::Rejected(reason) => tracing::error!(
-                checkpoint_id = %checkpoint.checkpoint_id,
-                %reason,
-                "Control plane rejected loot checkpoint"
-            ),
-            Delivery::Retry(reason) if attempts + 1 >= MAX_ATTEMPTS => tracing::error!(
-                checkpoint_id = %checkpoint.checkpoint_id,
-                %reason,
-                "Giving up on loot checkpoint"
-            ),
-            Delivery::Retry(reason) => {
-                tracing::warn!(checkpoint_id = %checkpoint.checkpoint_id, %reason, attempts, "Loot checkpoint will be retried");
-                self.outbox.push((checkpoint, attempts + 1));
+    /// Delivers a room's queue in order, stopping at the first delivery that must be retried.
+    async fn drain(&mut self, room_id: LobbyId) {
+        while let Some(mut next) = self.queues.get_mut(&room_id).and_then(VecDeque::pop_front) {
+            let delivery = match &mut next.item {
+                Outgoing::Checkpoint(checkpoint) => {
+                    checkpoint.issued_at = unix_now();
+                    self.post_checkpoint(checkpoint).await
+                }
+                Outgoing::Ended => {
+                    let report = RoomReport {
+                        lobby_id: room_id,
+                        players: 0,
+                        ended: true,
+                        issued_at: unix_now(),
+                    };
+                    self.post_report(&report, REQUEST_TIMEOUT).await
+                }
+            };
+            let label = match &next.item {
+                Outgoing::Checkpoint(checkpoint) => checkpoint.checkpoint_id.to_string(),
+                Outgoing::Ended => "room ended report".to_owned(),
+            };
+            match delivery {
+                Delivery::Stored(_) => {
+                    if let Outgoing::Checkpoint(checkpoint) = &next.item {
+                        tracing::info!(
+                            checkpoint_id = %checkpoint.checkpoint_id,
+                            lobby_id = %checkpoint.lobby_id,
+                            drops = checkpoint.drops.len(),
+                            gold_awards = checkpoint.gold.len(),
+                            xp_awards = checkpoint.xp.len(),
+                            consumed = checkpoint.consumed.len(),
+                            "Personal loot checkpoint saved"
+                        );
+                    }
+                }
+                Delivery::Rejected(reason) => {
+                    tracing::error!(delivery = %label, %reason, "Control plane rejected the delivery");
+                }
+                Delivery::Retry(reason) if next.attempts + 1 >= MAX_ATTEMPTS => {
+                    tracing::error!(delivery = %label, %reason, "Giving up on the delivery");
+                }
+                Delivery::Retry(reason) => {
+                    tracing::warn!(
+                        delivery = %label,
+                        %reason,
+                        attempts = next.attempts,
+                        "Delivery will be retried; later ones for this room wait"
+                    );
+                    next.attempts += 1;
+                    if let Some(queue) = self.queues.get_mut(&room_id) {
+                        queue.push_front(next);
+                    }
+                    return;
+                }
+            }
+        }
+        self.queues.remove(&room_id);
+    }
+
+    /// Tells Layer 1 the room is alive; `true` when it answers that the lobby is closing.
+    async fn heartbeat(&self, room_id: LobbyId, players: u32) -> bool {
+        let report = RoomReport {
+            lobby_id: room_id,
+            players,
+            ended: false,
+            issued_at: unix_now(),
+        };
+        match self.post_report(&report, HEARTBEAT_TIMEOUT).await {
+            Delivery::Stored(text) => serde_json::from_str::<RoomReportReply>(&text)
+                .map(|reply| reply.close)
+                .unwrap_or(false),
+            Delivery::Retry(reason) | Delivery::Rejected(reason) => {
+                tracing::debug!(lobby_id = %room_id, %reason, "Room heartbeat not delivered");
+                false
             }
         }
     }
 
-    async fn post(&self, checkpoint: &LootCheckpoint) -> Delivery {
-        let (body, signature) = match sign_loot_checkpoint(checkpoint, &self.secret) {
-            Ok(signed) => signed,
-            Err(err) => return Delivery::Rejected(err.to_string()),
-        };
-        let mut request = hyper::Request::post(self.endpoint.clone());
+    async fn post_checkpoint(&self, checkpoint: &LootCheckpoint) -> Delivery {
+        match sign_loot_checkpoint(checkpoint, &self.secret) {
+            Ok((body, signature)) => {
+                self.post(&self.checkpoints, body, signature, REQUEST_TIMEOUT)
+                    .await
+            }
+            Err(err) => Delivery::Rejected(err.to_string()),
+        }
+    }
+
+    async fn post_report(&self, report: &RoomReport, timeout: Duration) -> Delivery {
+        match sign_room_report(report, &self.secret) {
+            Ok((body, signature)) => self.post(&self.rooms, body, signature, timeout).await,
+            Err(err) => Delivery::Rejected(err.to_string()),
+        }
+    }
+
+    async fn post(
+        &self,
+        uri: &hyper::Uri,
+        body: Vec<u8>,
+        signature: String,
+        timeout: Duration,
+    ) -> Delivery {
+        let mut request = hyper::Request::post(uri.clone());
         if let Some(host) = &self.host {
             request = request.header(HOST, host.as_str());
         }
@@ -319,22 +485,19 @@ impl Flusher {
             Ok(request) => request,
             Err(err) => return Delivery::Rejected(err.to_string()),
         };
-        let response =
-            match tokio::time::timeout(REQUEST_TIMEOUT, self.client.request(request)).await {
-                Err(_) => return Delivery::Retry("request timed out".into()),
-                Ok(Err(err)) => return Delivery::Retry(err.to_string()),
-                Ok(Ok(response)) => response,
-            };
+        let response = match tokio::time::timeout(timeout, self.client.request(request)).await {
+            Err(_) => return Delivery::Retry("request timed out".into()),
+            Ok(Err(err)) => return Delivery::Retry(err.to_string()),
+            Ok(Ok(response)) => response,
+        };
         let status = response.status();
-        if status.is_success() {
-            return Delivery::Stored;
-        }
-        let text = match tokio::time::timeout(REQUEST_TIMEOUT, response.into_body().collect()).await
-        {
+        let text = match tokio::time::timeout(timeout, response.into_body().collect()).await {
             Ok(Ok(body)) => String::from_utf8_lossy(&body.to_bytes()).into_owned(),
             _ => String::new(),
         };
-        if is_final_rejection(status.as_u16()) {
+        if status.is_success() {
+            Delivery::Stored(text)
+        } else if is_final_rejection(status.as_u16()) {
             Delivery::Rejected(format!("{status}: {text}"))
         } else {
             Delivery::Retry(format!("{status}: {text}"))
@@ -439,6 +602,100 @@ mod tests {
                 "{retryable} must be retried"
             );
         }
+    }
+
+    /// A checkpoint waiting for a retry holds back the room's later ones, heartbeats relay Layer
+    /// 1's "close" answer, and a room's `ended` report lands only after its last loot.
+    #[tokio::test]
+    async fn room_deliveries_stay_in_order_and_heartbeats_relay_close() {
+        use std::sync::Mutex;
+        use std::sync::atomic::AtomicUsize;
+
+        use axum::Router;
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::routing::post;
+        use rpg_core::protocol::{verify_loot_checkpoint, verify_room_report};
+
+        const SECRET: &[u8] = b"order-test-secret";
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let failures_left = Arc::new(AtomicUsize::new(1));
+        let signature = |headers: &HeaderMap| {
+            headers
+                .get(LOOT_CHECKPOINT_SIGNATURE_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let app = Router::new()
+            .route(
+                "/api/game-server/checkpoints",
+                post({
+                    let log = Arc::clone(&log);
+                    move |headers: HeaderMap, body: axum::body::Bytes| async move {
+                        if failures_left
+                            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                            .is_ok()
+                        {
+                            return StatusCode::SERVICE_UNAVAILABLE;
+                        }
+                        let checkpoint =
+                            verify_loot_checkpoint(&body, &signature(&headers), SECRET, unix_now())
+                                .unwrap();
+                        log.lock().unwrap().push(format!("gold:{}", checkpoint.gold[0].amount));
+                        StatusCode::CREATED
+                    }
+                }),
+            )
+            .route(
+                "/api/game-server/rooms",
+                post({
+                    let log = Arc::clone(&log);
+                    move |headers: HeaderMap, body: axum::body::Bytes| async move {
+                        let report =
+                            verify_room_report(&body, &signature(&headers), SECRET, unix_now())
+                                .unwrap();
+                        if report.ended {
+                            log.lock().unwrap().push("ended".into());
+                        }
+                        axum::Json(RoomReportReply { close: true })
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let sink = spawn(&ServerConfig {
+            control_plane_url: Some(format!("http://{addr}")),
+            join_token_secret: SECRET.to_vec(),
+            loot_flush_interval: Duration::from_millis(200),
+            ..ServerConfig::default()
+        })
+        .unwrap();
+        let room = LobbyId::new_v4();
+        let hero = CharacterId::new_v4();
+        for gold in [1, 2] {
+            let mut loot = earned(hero, 1, gold);
+            loot.boss_kill = true;
+            sink.send(LootBatch {
+                room_id: room,
+                loot: vec![loot],
+            });
+        }
+        let close = Arc::new(AtomicBool::new(false));
+        sink.heartbeat(room, 1, Arc::clone(&close));
+        sink.ended(room);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while log.lock().unwrap().len() < 3 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["gold:1", "gold:2", "ended"],
+            "the first checkpoint's retry holds back everything after it"
+        );
+        assert!(close.load(Ordering::Acquire), "Layer 1 asked the room to close");
     }
 
     /// Boss-kill loot is posted at once, signed with the shared secret, to a real HTTP endpoint.

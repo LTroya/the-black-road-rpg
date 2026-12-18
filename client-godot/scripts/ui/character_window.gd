@@ -212,8 +212,7 @@ func _backpack_row(cid: String, item: Dictionary) -> HBoxContainer:
 	var stash := UiKit.button("Bank")
 	stash.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.move_item(cid, item_id, "bank"), "Moved to bank."))
 	r.add_child(stash)
-	var drop := UiKit.button("Destroy")
-	drop.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.destroy_item(cid, item_id), "Destroyed %s." % _item_name(item)))
+	var drop := UiKit.confirm_button("Destroy", func() -> void: _act(func() -> Dictionary: return await api.destroy_item(cid, item_id), "Destroyed %s." % _item_name(item)))
 	r.add_child(drop)
 	return r
 
@@ -433,12 +432,10 @@ func _render_merchant_rows(cid: String) -> void:
 		var value := int(item.get("sell_value_gold", 0))
 		var qty := int(item.get("quantity", 1))
 		var item_id := str(item.get("id", ""))
-		var sell_one := UiKit.button("Sell 1 (%s)" % UiKit.gold_text(value))
-		sell_one.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.sell_item(cid, item_id, 1), "Sold 1× %s." % _item_name({"template": item.get("template", {}), "quantity": 1})))
+		var sell_one := UiKit.confirm_button("Sell 1 (%s)" % UiKit.gold_text(value), func() -> void: _act(func() -> Dictionary: return await api.sell_item(cid, item_id, 1), "Sold 1× %s." % _item_name({"template": item.get("template", {}), "quantity": 1})))
 		r.add_child(sell_one)
 		if qty > 1:
-			var sell_all := UiKit.button("Sell all (%s)" % UiKit.gold_text(value * qty))
-			sell_all.pressed.connect(func() -> void: _act(func() -> Dictionary: return await api.sell_item(cid, item_id, qty), "Sold %s." % _item_name(item)))
+			var sell_all := UiKit.confirm_button("Sell all (%s)" % UiKit.gold_text(value * qty), func() -> void: _act(func() -> Dictionary: return await api.sell_item(cid, item_id, qty), "Sold %s." % _item_name(item)))
 			r.add_child(sell_all)
 		sell_list.list.add_child(r)
 	if not any:

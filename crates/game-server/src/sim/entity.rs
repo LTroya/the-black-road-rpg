@@ -55,6 +55,9 @@ pub struct EnemyState {
     pub slot: Option<usize>,
     /// `(player, threat)`; tiny (<= 8 players), kept as a Vec for deterministic iteration.
     pub threat: Vec<(EntityId, f32)>,
+    /// Every player who fought this monster since it last reset. Unlike `threat` it keeps heroes
+    /// who died mid-fight, so they still share the kill; only a wipe (evade) clears it.
+    pub contributors: Vec<EntityId>,
     /// Forced target and seconds left (taunt).
     pub taunt: Option<(EntityId, f32)>,
     pub in_combat: bool,
@@ -95,6 +98,7 @@ impl EnemyState {
     }
 
     pub fn add_threat(&mut self, id: EntityId, amount: f32) {
+        self.note_contributor(id);
         match self.threat.iter_mut().find(|(e, _)| *e == id) {
             Some((_, t)) => *t += amount.max(0.0),
             None => self.threat.push((id, amount.max(0.0))),
@@ -102,8 +106,15 @@ impl EnemyState {
     }
 
     pub fn set_threat(&mut self, id: EntityId, amount: f32) {
+        self.note_contributor(id);
         self.threat.retain(|(e, _)| *e != id);
         self.threat.push((id, amount.max(0.0)));
+    }
+
+    fn note_contributor(&mut self, id: EntityId) {
+        if !self.contributors.contains(&id) {
+            self.contributors.push(id);
+        }
     }
 
     pub fn highest_threat(&self) -> f32 {
@@ -340,6 +351,7 @@ impl SimEntity {
                 home: pos,
                 slot,
                 threat: Vec::new(),
+                contributors: Vec::new(),
                 taunt: None,
                 in_combat: false,
                 evading: false,

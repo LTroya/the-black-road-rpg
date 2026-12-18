@@ -506,6 +506,39 @@ mod tests {
     }
 
     #[test]
+    fn room_reports_are_signed_under_their_own_domain() {
+        use crate::protocol::{
+            sign_room_report, verify_loot_checkpoint, verify_room_report, LootCheckpointError,
+            RoomReport,
+        };
+        let secret = b"room-secret";
+        let report = RoomReport {
+            lobby_id: LobbyId::new_v4(),
+            players: 3,
+            ended: false,
+            issued_at: 1_700_000_000,
+        };
+        let (body, signature) = sign_room_report(&report, secret).unwrap();
+        assert_eq!(
+            verify_room_report(&body, &signature, secret, 1_700_000_030),
+            Ok(report.clone())
+        );
+        assert_eq!(
+            verify_room_report(&body, &signature, b"other", 1_700_000_030),
+            Err(LootCheckpointError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_room_report(&body, &signature, secret, 1_700_009_000),
+            Err(LootCheckpointError::Stale)
+        );
+        // A room report signature never passes as a loot checkpoint signature.
+        assert_eq!(
+            verify_loot_checkpoint(&body, &signature, secret, 1_700_000_030),
+            Err(LootCheckpointError::InvalidSignature)
+        );
+    }
+
+    #[test]
     fn loot_checkpoints_are_signed_fresh_and_bounded() {
         use crate::protocol::{
             sign_loot_checkpoint, verify_loot_checkpoint, CheckpointReason, GoldAward,

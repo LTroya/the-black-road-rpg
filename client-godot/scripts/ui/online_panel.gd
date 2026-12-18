@@ -21,6 +21,8 @@ var character: Dictionary = {}
 var lobby: Dictionary = {}
 var _open_lobbies: Array = []
 var _entered_lobby_id: String = ""
+## The host pressed "Close lobby" while the match ran; the panel waits for the server to finish it.
+var _close_requested: bool = false
 
 var _body: VBoxContainer = null
 var _status: Label = null
@@ -50,8 +52,23 @@ func _ready() -> void:
 
 func open() -> void:
 	visible = true
+	if api != null and api.is_authenticated() and api.account.is_empty():
+		# The saved session survived a network hiccup at launch; confirm it now.
+		await api.refresh_account()
 	if api != null and api.is_authenticated() and screen == Screen.LOGIN:
 		await _load_characters()
+	_render()
+
+
+## The game server let the hero go (`code` is its goodbye): show the lobby again, refreshed. The
+## player re-enters by hand, so a refused ticket never loops.
+func room_left(code: String) -> void:
+	if code == "lobby_closed":
+		_entered_lobby_id = ""
+	visible = true
+	if screen == Screen.LOBBY_ROOM and not lobby.is_empty():
+		_poll_timer = 0.0
+		show_status("Back in the lobby.")
 	_render()
 
 
@@ -237,7 +254,9 @@ func _render_lobbies() -> void:
 func _render_lobby_room() -> void:
 	var is_host := str(lobby.get("host_account_id", "")) == str(api.account.get("id", ""))
 	var status := str(lobby.get("status", "open"))
-	_body.add_child(UiKit.label("%s  ·  %s" % [str(lobby.get("name", "Lobby")), status.replace("_", " ").to_upper()], 16, UiKit.GOLD))
+	var closing := bool(lobby.get("closing", false))
+	var status_text := "CLOSING" if closing else status.replace("_", " ").to_upper()
+	_body.add_child(UiKit.label("%s  ·  %s" % [str(lobby.get("name", "Lobby")), status_text], 16, UiKit.GOLD))
 	_body.add_child(UiKit.label("Host: %s · %d/%d players" % [str(lobby.get("host_username", "")), int(lobby.get("member_count", 0)), int(lobby.get("max_players", 8))], 12, UiKit.MUTED))
 
 	var lst := UiKit.scroll_list(220)
@@ -262,12 +281,7 @@ func _render_lobby_room() -> void:
 		if is_host:
 			var start := UiKit.button("Start match", 120)
 			start.pressed.connect(func() -> void:
-				_run(func() -> Dictionary: return await api.start_lobby(str(lobby.id)), func(res: Dictionary) -> void:
-					_apply_lobby({"data": res.data.get("lobby", {})})
-					var join: Variant = res.data.get("join_token", null)
-					if join is Dictionary:
-						_enter_world(join)
-				)
+				_run(func() -> Dictionary: return await api.start_lobby(str(lobby.id)), _after_start)
 			)
 			actions.add_child(start)
 		else:
@@ -278,16 +292,16 @@ func _render_lobby_room() -> void:
 				)
 			)
 			actions.add_child(leave)
-	elif status == "in_progress":
+	elif status == "in_progress" and not closing:
 		var enter := UiKit.button("Enter world", 130)
 		enter.pressed.connect(func() -> void: _request_join_token())
 		actions.add_child(enter)
-	if is_host and status != "closed":
+	if closing:
+		_body.add_child(UiKit.label("The match is ending: the game server is sending everyone home and saving their last loot. Heroes unlock in a few seconds.", 12, UiKit.GOLD))
+	elif is_host and status != "closed":
 		var close := UiKit.button("Close lobby", 110)
 		close.pressed.connect(func() -> void:
-			_run(func() -> Dictionary: return await api.close_lobby(str(lobby.id)), func(_res: Dictionary) -> void:
-				_leave_room("Lobby closed. Loot earned there is already saved.")
-			)
+			_run(func() -> Dictionary: return await api.close_lobby(str(lobby.id)), _after_close)
 		)
 		actions.add_child(close)
 	if status == "closed":
@@ -353,15 +367,44 @@ func _enter_lobby_room(res: Dictionary) -> void:
 func _apply_lobby(res: Dictionary) -> void:
 	lobby = res.data if res.data is Dictionary else {}
 	lobby_changed.emit(lobby)
+	if _close_requested and str(lobby.get("status", "")) == "closed":
+		_close_requested = false
+		_leave_room("Lobby closed. Loot earned there is saved.")
+		return
 	if screen == Screen.LOBBY_ROOM:
 		_render()
 	# Non-host members follow the host in automatically once the match starts.
-	if str(lobby.get("status", "")) == "in_progress" and _entered_lobby_id != str(lobby.get("id", "")):
+	if str(lobby.get("status", "")) == "in_progress" and not bool(lobby.get("closing", false)) and _entered_lobby_id != str(lobby.get("id", "")):
 		_request_join_token()
 
 
+func _after_start(res: Dictionary) -> void:
+	var join: Variant = res.data.get("join_token", null)
+	if join is Dictionary:
+		# Mark the match as entered first, or applying the started lobby would fetch a second
+		# ticket and enter the world twice.
+		_entered_lobby_id = str(join.get("lobby_id", lobby.get("id", "")))
+	_apply_lobby({"data": res.data.get("lobby", {})})
+	if join is Dictionary:
+		_enter_world(join)
+
+
+func _after_close(res: Dictionary) -> void:
+	_close_requested = true
+	if bool(res.data.get("closing", false)):
+		show_status("Closing: waiting for the match to end...")
+	_apply_lobby(res)
+
+
 func _refresh_lobby() -> void:
-	var res := await api.lobby(str(lobby.get("id", "")))
+	# While its close is pending the host keeps asking to close: that finishes it as soon as the
+	# room has ended, or has gone silent (game server down).
+	var lobby_id := str(lobby.get("id", ""))
+	var res: Dictionary
+	if _close_requested:
+		res = await api.close_lobby(lobby_id)
+	else:
+		res = await api.lobby(lobby_id)
 	if res.ok and screen == Screen.LOBBY_ROOM:
 		var before := JSON.stringify(lobby)
 		if JSON.stringify(res.data) != before:
@@ -384,6 +427,7 @@ func _enter_world(join: Dictionary) -> void:
 func _leave_room(message: String) -> void:
 	lobby = {}
 	_entered_lobby_id = ""
+	_close_requested = false
 	lobby_changed.emit(lobby)
 	if not message.is_empty():
 		show_status(message)

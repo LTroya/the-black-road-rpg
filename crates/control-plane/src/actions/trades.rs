@@ -177,11 +177,8 @@ pub async fn accept(trade_id: Uuid, account_id: Uuid, registry: &GameRegistry) -
                 if let Err(error) = item.to_core().can_trade_to(CharacterId(to.id), now) {
                     laravel::abort!(409, "{}: {error}", item.template_id);
                 }
-                if trade
-                    .item_quantities
-                    .get(&item.id)
-                    .is_some_and(|quantity| *quantity != item.quantity)
-                {
+                // Offers saved before stack sizes were recorded have no entry and must be proposed again.
+                if trade.item_quantities.get(&item.id) != Some(&item.quantity) {
                     laravel::abort!(
                         409,
                         "The {} stack changed size since this trade was proposed; propose it again.",

@@ -21,6 +21,7 @@ pub mod lobby_join_tokens;
 pub mod lobby_members;
 pub mod lobby_starts;
 pub mod loot_checkpoints;
+pub mod room_reports;
 pub mod trade_acceptances;
 pub mod trades;
 pub mod welcome;

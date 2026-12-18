@@ -416,6 +416,51 @@ mod tests {
     }
 
     #[test]
+    fn heroes_who_die_mid_fight_still_share_the_kill() {
+        let mut sim = room();
+        let mut join = |name: &str| {
+            sim.spawn_character(PlayerJoin {
+                character_id: Some(CharacterId::new_v4()),
+                ..PlayerJoin::sandbox(name.into(), ClassId::from("spartan_warlord"), 1)
+            })
+            .unwrap()
+            .id
+        };
+        let fallen = join("Fallen");
+        let survivor = join("Survivor");
+        sim.take_loot();
+        let boss = sim
+            .entities
+            .values()
+            .find(|e| e.enemy().is_some_and(|s| s.rank == MonsterRank::Boss))
+            .map(|e| e.id)
+            .unwrap();
+
+        sim.on_damage_taken(fallen, boss, 5.0, 1.0);
+        sim.on_damage_taken(survivor, boss, 5.0, 1.0);
+        sim.entities.get_mut(&fallen).unwrap().hp = 0.0;
+        sim.run_monster_ai(DT); // the boss forgets the dead hero's threat...
+        assert!(
+            sim.entities[&boss].enemy().unwrap().threat.iter().all(|(who, _)| *who != fallen)
+        );
+
+        sim.entities.get_mut(&boss).unwrap().hp = 0.0;
+        sim.on_damage_taken(survivor, boss, 5.0, 1.0);
+
+        // ...but not that it fought.
+        let paid: Vec<EntityId> = sim
+            .pending_events
+            .iter()
+            .filter_map(|e| match e {
+                CombatEvent::XpGained { recipient, .. } => Some(*recipient),
+                _ => None,
+            })
+            .collect();
+        assert!(paid.contains(&fallen), "the fallen hero shares the boss kill");
+        assert!(paid.contains(&survivor));
+    }
+
+    #[test]
     fn boss_summons_drop_nothing() {
         let mut sim = room();
         let hero = sim

@@ -328,11 +328,68 @@ impl LootCheckpoint {
 }
 
 fn loot_checkpoint_mac(body: &[u8], secret: &[u8]) -> Result<HmacSha256, LootCheckpointError> {
+    domain_mac(LOOT_CHECKPOINT_DOMAIN, body, secret)
+}
+
+fn domain_mac(domain: &[u8], body: &[u8], secret: &[u8]) -> Result<HmacSha256, LootCheckpointError> {
     let mut mac =
         HmacSha256::new_from_slice(secret).map_err(|_| LootCheckpointError::InvalidSignature)?;
-    mac.update(LOOT_CHECKPOINT_DOMAIN);
+    mac.update(domain);
     mac.update(body);
     Ok(mac)
+}
+
+const ROOM_REPORT_DOMAIN: &[u8] = b"room-report.";
+
+/// A lobby room telling Layer 1 it is alive (every few seconds, with its player count) or that
+/// it has ended (sent after all of its checkpoints). Signed like loot checkpoints, under its own
+/// domain so neither message can be replayed as the other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomReport {
+    pub lobby_id: LobbyId,
+    pub players: u32,
+    pub ended: bool,
+    pub issued_at: i64,
+}
+
+/// Layer 1's answer: `close` orders the room to send everyone home and end (the host closed
+/// the lobby).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomReportReply {
+    pub close: bool,
+}
+
+pub fn sign_room_report(
+    report: &RoomReport,
+    secret: &[u8],
+) -> Result<(Vec<u8>, String), LootCheckpointError> {
+    let body = serde_json::to_vec(report).map_err(|_| LootCheckpointError::Malformed)?;
+    let signature = URL_SAFE_NO_PAD.encode(
+        domain_mac(ROOM_REPORT_DOMAIN, &body, secret)?
+            .finalize()
+            .into_bytes(),
+    );
+    Ok((body, signature))
+}
+
+pub fn verify_room_report(
+    body: &[u8],
+    signature: &str,
+    secret: &[u8],
+    now_unix: i64,
+) -> Result<RoomReport, LootCheckpointError> {
+    let sig_bytes = URL_SAFE_NO_PAD
+        .decode(signature.trim())
+        .map_err(|_| LootCheckpointError::InvalidSignature)?;
+    domain_mac(ROOM_REPORT_DOMAIN, body, secret)?
+        .verify_slice(&sig_bytes)
+        .map_err(|_| LootCheckpointError::InvalidSignature)?;
+    let report: RoomReport =
+        serde_json::from_slice(body).map_err(|_| LootCheckpointError::Malformed)?;
+    if (now_unix - report.issued_at).abs() > LOOT_CHECKPOINT_MAX_SKEW_SECS {
+        return Err(LootCheckpointError::Stale);
+    }
+    Ok(report)
 }
 
 /// Serializes and signs a checkpoint; send `body` verbatim with the signature header.

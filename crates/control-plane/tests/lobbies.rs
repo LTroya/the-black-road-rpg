@@ -1,9 +1,10 @@
 use app::config::rpg::Rpg;
-use app::models::{Account, Character, Item, Lobby, Slot};
+use app::models::{Account, Character, Item, Lobby, LobbyMember, Slot};
+use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
 use rpg_core::ids::{AccountId, CharacterId, ClassId, LobbyId};
+use rpg_core::protocol::{LOOT_CHECKPOINT_SIGNATURE_HEADER, RoomReport, sign_room_report, verify_join_token};
 use rpg_core::stats::StatKind;
-use rpg_core::protocol::verify_join_token;
 
 #[laravel::test]
 async fn guests_cannot_access_lobby_endpoints(app: Application) -> laravel::Result<()> {
@@ -371,6 +372,101 @@ async fn lobby_authorization_protects_host_actions_and_supports_leave_and_kick(
         .await
         .assert_ok()
         .assert_json_path("member_count", 1);
+
+    Ok(())
+}
+
+async fn locked_lobby() -> laravel::Result<(Account, Lobby, Character)> {
+    let host = Account::factory().create().await?;
+    let lobby = Lobby::factory().in_progress().for_(Lobby::host, &host).create().await?;
+    let hero = create!(Character::factory() { account: &host, active_lobby_id: Some(lobby.id) }).await?;
+    lobby
+        .members()
+        .attach((&hero, joined!(LobbyMember { is_ready: true })))
+        .await?;
+    Ok((host, lobby, hero))
+}
+
+async fn room_report(app: &Application, lobby: &Lobby, ended: bool) -> laravel::testing::TestResponse {
+    let secret = laravel::config().section::<Rpg>().resolved_join_token_secret();
+    let report = RoomReport {
+        lobby_id: LobbyId(lobby.id),
+        players: 1,
+        ended,
+        issued_at: laravel::now().timestamp().as_second(),
+    };
+    let (body, signature) = sign_room_report(&report, &secret).expect("report signs");
+    app.post("/api/game-server/rooms")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &signature)
+        .body(String::from_utf8(body).expect("json is utf-8"))
+        .await
+}
+
+#[laravel::test]
+async fn closing_a_lobby_mid_match_waits_for_its_room_to_end(app: Application) -> laravel::Result<()> {
+    let (host, lobby, hero) = locked_lobby().await?;
+    room_report(&app, &lobby, false).await.assert_ok().assert_json_path("close", false);
+
+    // The room is live: the heroes stay locked while it winds down and banks their last loot.
+    app.delete(format!("/api/lobbies/{}", lobby.id))
+        .acting_as(&host)
+        .await
+        .assert_ok()
+        .assert_json_path("status", "in_progress")
+        .assert_json_path("closing", true);
+    assert_eq!(Character::find_or_fail(hero.id).await?.active_lobby_id, Some(lobby.id));
+    app.post(format!("/api/lobbies/{}/join-tokens", lobby.id))
+        .acting_as(&host)
+        .await
+        .assert_status(409);
+
+    room_report(&app, &lobby, false).await.assert_ok().assert_json_path("close", true);
+    room_report(&app, &lobby, true).await.assert_ok();
+
+    app.get(format!("/api/lobbies/{}", lobby.id))
+        .acting_as(&host)
+        .await
+        .assert_ok()
+        .assert_json_path("status", "closed")
+        .assert_json_path("closing", false);
+    assert_eq!(Character::find_or_fail(hero.id).await?.active_lobby_id, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_silent_room_does_not_keep_a_lobby_from_closing(app: Application) -> laravel::Result<()> {
+    let (host, lobby, hero) = locked_lobby().await?;
+    room_report(&app, &lobby, false).await.assert_ok();
+    app.travel(30.seconds());
+
+    app.delete(format!("/api/lobbies/{}", lobby.id))
+        .acting_as(&host)
+        .await
+        .assert_ok()
+        .assert_json_path("status", "closed");
+    assert_eq!(Character::find_or_fail(hero.id).await?.active_lobby_id, None);
+
+    // A room still running for a closed lobby is told to stop.
+    room_report(&app, &lobby, false).await.assert_ok().assert_json_path("close", true);
+
+    let forged = sign_room_report(
+        &RoomReport {
+            lobby_id: LobbyId(lobby.id),
+            players: 1,
+            ended: true,
+            issued_at: laravel::now().timestamp().as_second(),
+        },
+        b"wrong-secret",
+    )
+    .expect("report signs");
+    app.post("/api/game-server/rooms")
+        .header("content-type", "application/json")
+        .header(LOOT_CHECKPOINT_SIGNATURE_HEADER, &forged.1)
+        .body(String::from_utf8(forged.0).expect("json is utf-8"))
+        .await
+        .assert_unauthorized();
 
     Ok(())
 }

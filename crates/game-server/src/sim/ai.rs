@@ -353,6 +353,7 @@ impl RoomSim {
                 state.evading = true;
                 state.in_combat = false;
                 state.threat.clear();
+                state.contributors.clear();
                 state.taunt = None;
                 state.pending_skill = None;
                 state.phase = 0;
@@ -957,10 +958,11 @@ impl RoomSim {
                 );
             }
             if died && !state.looted {
-                loot_participants = Some(state.threat.iter().map(|(who, _)| *who).collect());
+                loot_participants = Some(std::mem::take(&mut state.contributors));
             }
             if died {
                 state.threat.clear();
+                state.contributors.clear();
                 state.taunt = None;
                 state.pending_skill = None;
                 state.in_combat = false;

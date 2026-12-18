@@ -189,6 +189,22 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                         return;
                     }
 
+                    if let Err(err) = rooms
+                        .claim_token(claims.character_id, claims.issued_at, claims.expires_at)
+                        .await
+                    {
+                        let _ = send_direct(
+                            &mut ws_tx,
+                            &ServerMessage::Error {
+                                code: "stale_join_token".into(),
+                                message: err.to_string(),
+                            },
+                            wire_format,
+                        )
+                        .await;
+                        return;
+                    }
+
                     (claims.lobby_id, Some(claims))
                 }
                 None => {
@@ -205,7 +221,21 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                         .await;
                         return;
                     }
-                    (room_id.unwrap_or(SANDBOX_ROOM_ID), None)
+                    // Without a token a hero is a guest of the shared sandbox, never of a lobby.
+                    if room_id.is_some_and(|requested| requested != SANDBOX_ROOM_ID) {
+                        let _ = send_direct(
+                            &mut ws_tx,
+                            &ServerMessage::Error {
+                                code: "missing_join_token".into(),
+                                message: "lobby rooms need a signed join_token from control-plane"
+                                    .into(),
+                            },
+                            wire_format,
+                        )
+                        .await;
+                        return;
+                    }
+                    (SANDBOX_ROOM_ID, None)
                 }
             };
 
@@ -314,9 +344,11 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                 }
             };
             if ws_tx.send(frame).await.is_err() {
-                break;
+                return;
             }
         }
+        // The room let this client go (match over, server stopping): close the socket too.
+        let _ = ws_tx.send(Message::Close(None)).await;
     });
 
     while let Some(next_frame) = ws_rx.next().await {

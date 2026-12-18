@@ -142,7 +142,15 @@ func _run() -> void:
 		var busy_sale := await host.sell_item(hero.id, str(sellable.id), 1)
 		_check(not busy_sale.ok and busy_sale.status == 409, "The merchant refuses trades mid-lobby (%s)" % busy_sale.error)
 
-	_check((await host.close_lobby(lobby_id)).ok, "Host closes the lobby")
+	# The match room is still alive (it ends a while after the last hero leaves), so the close is
+	# pending until the game server winds it down and banks its last loot; keep asking, like the panel.
+	var closed := await host.close_lobby(lobby_id)
+	var was_closing: bool = closed.ok and bool(closed.data.get("closing", false))
+	var close_deadline := Time.get_ticks_msec() + 30000
+	while closed.ok and str(closed.data.get("status", "")) != "closed" and Time.get_ticks_msec() < close_deadline:
+		await create_timer(1.0).timeout
+		closed = await host.close_lobby(lobby_id)
+	_check(closed.ok and str(closed.data.get("status", "")) == "closed", "Host closes the lobby (closing first: %s) (%s)" % [was_closing, closed.error])
 	if not sellable.is_empty():
 		var gold_before := int(before_close.data.get("gold", 0))
 		var sale := await host.sell_item(hero.id, str(sellable.id), 1)

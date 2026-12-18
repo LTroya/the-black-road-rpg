@@ -31,6 +31,17 @@ const CAST_ERROR_TEXT := {
 	"dead": "You are dead",
 	"already_in_room": "This hero is already in the match",
 }
+## Goodbyes a game-server room sends before it lets the hero go (the socket closes right after).
+const ROOM_GOODBYE_TEXT := {
+	"lobby_closed": "The host closed the lobby. Everything you earned there is saved.",
+	"server_stopping": "The game server is restarting. Your loot is saved; enter the world again from the lobby (L) in a moment.",
+	"room_idle": "The match room closed after everyone left.",
+	"stale_join_token": "That join ticket was already used. Press \"Enter world\" in the lobby (L) for a fresh one.",
+	"missing_join_token": "Lobby rooms need a join ticket from your lobby (L).",
+}
+## A walk to the waypoint stone or an altar that hasn't arrived by then is dropped, so the
+## travel menu or the Titan never pop up later just because the hero wandered past.
+const PENDING_WALK_SECS := 15.0
 ## Bosses farther than this from the hero don't take over the top bar.
 const BOSS_BAR_RANGE := 45.0
 ## Ranged auto-attack bolt (presentation only; abilities keep their own vfx_id styles).
@@ -70,6 +81,7 @@ var _walking_to_waypoint: bool = false
 var _altars: Array = []
 var _altar_nodes: Dictionary = {} # boss_id -> TitanAltar
 var _walking_to_altar: String = ""
+var _walk_expires_at: float = 0.0
 ## Last announced phase per boss entity ("Phase 2 · Fracture"), shown on the boss bar.
 var _boss_phases: Dictionary = {}
 var _rise_pending: Dictionary = {} # boss entity id awakened before its spawn arrived
@@ -95,6 +107,7 @@ func _ready() -> void:
 	_wire_hud()
 	_setup_online()
 	iso_camera.lock_changed.connect(func(locked: bool) -> void: hud.set_camera_locked(locked))
+	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
 
 	var env_url := OS.get_environment("BLACK_ROAD_WS_URL").strip_edges()
 	var cli_ws := _get_cli_arg_value("--ws=")
@@ -139,7 +152,25 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 
 
+## Buttons, tabs and pickers never keep keyboard focus: Space and Enter belong to the game, not to
+## whatever button was clicked last. Text fields and spin boxes keep theirs.
+func _on_gui_focus_changed(control: Control) -> void:
+	if control is BaseButton or control is TabBar:
+		control.release_focus.call_deferred()
+
+
+func _cancel_pending_walks() -> void:
+	_walking_to_waypoint = false
+	_walking_to_altar = ""
+
+
+func _start_pending_walk() -> void:
+	_walk_expires_at = Time.get_ticks_msec() / 1000.0 + PENDING_WALK_SECS
+
+
 func _process(delta: float) -> void:
+	if (_walking_to_waypoint or not _walking_to_altar.is_empty()) and Time.get_ticks_msec() / 1000.0 > _walk_expires_at:
+		_cancel_pending_walks()
 	_update_waypoint_proximity()
 	_update_altar_proximity()
 	_telemetry_timer += delta
@@ -338,6 +369,9 @@ func _on_transport_error(message: String, transport: GameTransport) -> void:
 func _on_server_error(code: String, message: String, transport: GameTransport) -> void:
 	if transport != _active_transport:
 		return
+	if ROOM_GOODBYE_TEXT.has(code):
+		_on_room_goodbye(code)
+		return
 	var short_text := str(CAST_ERROR_TEXT.get(code, ""))
 	if code == "missing_summoning_stone" and not message.is_empty():
 		short_text = message.substr(0, 1).to_upper() + message.substr(1)
@@ -348,6 +382,19 @@ func _on_server_error(code: String, message: String, transport: GameTransport) -
 		hud.push_combat_log("[color=#ff8a7a]%s[/color]" % short_text)
 		return
 	hud.push_combat_log("[color=#ff6464]Server error [%s]:[/color] %s" % [code, message])
+
+
+func _on_room_goodbye(code: String) -> void:
+	hud.push_combat_log("[color=#f4d35e]%s[/color]" % str(ROOM_GOODBYE_TEXT[code]))
+	_cancel_pending_walks()
+	if _online_join.is_empty() and code != "stale_join_token" and code != "missing_join_token":
+		return
+	_online_join = {}
+	_refresh_account_label()
+	# Back to the lobby screen so the player sees it closing / can re-enter.
+	character_window.visible = false
+	travel_menu.visible = false
+	online_panel.room_left(code)
 
 
 func _on_pong_received(rtt_ms: int, _server_tick: int, transport: GameTransport) -> void:
@@ -873,7 +920,9 @@ func use_waypoint() -> void:
 	var stand := stone + (from_stone.normalized() * 2.0 if from_stone.length() > 0.1 else Vector3(0.0, 0.0, 2.0))
 	_active_transport.send_intent(Protocol.intent_move_to(stand))
 	_spawn_click_indicator(stand, Color(0.4, 0.85, 1.0, 0.9))
+	_walking_to_altar = ""
 	_walking_to_waypoint = true
+	_start_pending_walk()
 
 
 func _open_travel_menu() -> void:
@@ -957,7 +1006,9 @@ func use_altar() -> void:
 	var stand := at + (from_altar.normalized() * 3.0 if from_altar.length() > 0.1 else Vector3(0.0, 0.0, -3.0))
 	_active_transport.send_intent(Protocol.intent_move_to(stand))
 	_spawn_click_indicator(stand, Color(1.0, 0.6, 0.25, 0.9))
+	_walking_to_waypoint = false
 	_walking_to_altar = boss_id
+	_start_pending_walk()
 
 
 func _awaken(boss_id: String) -> void:
@@ -1008,6 +1059,7 @@ func _on_attack_entity_requested(entity_id: int) -> void:
 		return
 	if entity_id == _local_entity_id:
 		return
+	_cancel_pending_walks()
 	_active_transport.send_intent(Protocol.intent_attack_entity(entity_id))
 	var ent: WorldEntity = _entities.get(entity_id, null)
 	if ent != null:
@@ -1017,6 +1069,7 @@ func _on_attack_entity_requested(entity_id: int) -> void:
 func _on_stop_requested() -> void:
 	if _active_transport == null or not _active_transport.is_transport_connected():
 		return
+	_cancel_pending_walks()
 	_active_transport.send_intent(Protocol.intent_stop())
 
 

@@ -216,7 +216,23 @@ async fn json_client_can_walk_attack_dummy_and_ping() {
 async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
     let addr = spawn_test_server().await;
     let url = format!("ws://{addr}/ws");
-    let room_id = LobbyId::new_v4();
+    // Without a join token a hero may only enter the shared sandbox, never someone's lobby room.
+    let (mut ws_intruder, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_intruder,
+        &ClientMessage::Hello {
+            display_name: "Intruder".into(),
+            class_id: ClassId::from("cleric"),
+            level: Some(1),
+            room_id: Some(LobbyId::new_v4()),
+            join_token: None,
+        },
+    )
+    .await;
+    match recv_json(&mut ws_intruder).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "missing_join_token"),
+        other => panic!("a tokenless hero must not enter a lobby room, got {other:?}"),
+    }
 
     // Client A joins over JSON
     let (mut ws_a, _) = connect_async(&url).await.unwrap();
@@ -226,7 +242,7 @@ async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
             display_name: "ClericA".into(),
             class_id: ClassId::from("cleric"),
             level: Some(1),
-            room_id: Some(room_id),
+            room_id: None,
             join_token: None,
         },
     )
@@ -241,7 +257,7 @@ async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
             display_name: "MageB".into(),
             class_id: ClassId::from("magician"),
             level: Some(1),
-            room_id: Some(room_id),
+            room_id: None,
             join_token: None,
         },
     )
@@ -384,7 +400,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             account_id: AccountId::new_v4(),
             character_id: CharacterId::new_v4(),
             game_server_addr: url.clone(),
-            issued_at: now - 5,
+            issued_at: now,
             expires_at: now + 300,
             loadout: None,
             lobby_config: None,
@@ -448,7 +464,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             account_id: AccountId::new_v4(),
             character_id: CharacterId::new_v4(),
             game_server_addr: url.clone(),
-            issued_at: now - 5,
+            issued_at: now,
             expires_at: now + 300,
             loadout: Some(CharacterLoadout {
                 display_name: "Persisted Hero".into(),
@@ -500,7 +516,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             class_id: ClassId::from("spartan_warlord"),
             level: Some(10),
             room_id: None,
-            join_token: Some(valid_token),
+            join_token: Some(valid_token.clone()),
         },
     )
     .await;
@@ -510,7 +526,7 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             account_id: AccountId::new_v4(),
             character_id: CharacterId::new_v4(),
             game_server_addr: url.clone(),
-            issued_at: now - 5,
+            issued_at: now,
             expires_at: now + 300,
             loadout: Some(CharacterLoadout {
                 display_name: "Plain".into(),
@@ -570,6 +586,24 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             assert_eq!(belt, [("draught_minor_healing", Some(2))], "potion belt from the loadout");
         }
         other => panic!("expected Welcome in signed lobby room, got {other:?}"),
+    }
+
+    // 6. A join token opens the room once: replaying it would reload the loadout's potions.
+    let (mut ws_replay, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_replay,
+        &ClientMessage::Hello {
+            display_name: "Replay".into(),
+            class_id: ClassId::from("cleric"),
+            level: Some(1),
+            room_id: None,
+            join_token: Some(valid_token),
+        },
+    )
+    .await;
+    match recv_json(&mut ws_replay).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "stale_join_token"),
+        other => panic!("a replayed join token must be refused, got {other:?}"),
     }
 }
 
@@ -670,7 +704,7 @@ async fn lobby_rooms_enforce_the_signed_lobby_config() {
                 account_id: AccountId::new_v4(),
                 character_id: CharacterId::new_v4(),
                 game_server_addr: url.clone(),
-                issued_at: now - 5,
+                issued_at: now,
                 expires_at: now + 300,
                 loadout: Some(CharacterLoadout {
                     display_name: name.into(),

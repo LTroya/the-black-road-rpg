@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use rpg_core::classes::ResourceType;
-use rpg_core::ids::{CharacterId, EntityId, ZoneId};
+use rpg_core::ids::{CharacterId, EntityId, StatusId, ZoneId};
 use rpg_core::navigation::NavMap;
 use rpg_core::protocol::{CombatEvent, ServerMessage, WaypointView};
 use rpg_core::world::{STARTING_WAYPOINT, WAYPOINT_USE_RADIUS, travel_options, validate_travel};
@@ -160,12 +160,19 @@ impl RoomSim {
         }
         self.populate_zone_spawns();
 
+        // Combat statuses stay behind, but a drunk elixir is paid for and travels with its hero.
+        let elixir_statuses: Vec<&StatusId> = registry
+            .items
+            .values()
+            .filter_map(|item| item.consumable.as_ref()?.status_id.as_ref())
+            .collect();
         for (index, id) in players.iter().enumerate() {
             let spawn = self.next_player_spawn_pos(index);
             let Some(p) = self.entities.get_mut(id) else {
                 continue;
             };
-            p.statuses.clear();
+            p.statuses
+                .retain(|status| elixir_statuses.contains(&&status.status_id));
             p.refresh_stats(&registry);
             p.hp = if p.is_alive() {
                 p.hp.max(p.stats.max_hp * 0.5)
@@ -256,6 +263,36 @@ mod tests {
                 destination_zone: ZoneId::from(zone),
             },
         )
+    }
+
+    #[test]
+    fn a_drunk_elixir_survives_the_road_but_combat_statuses_do_not() {
+        use rpg_core::casting::ActiveStatus;
+
+        let mut sim = room_in("sanctuary_town");
+        let (hero, _) = persisted_hero(&mut sim);
+        let status = |id: &str| ActiveStatus {
+            status_id: StatusId::from(id),
+            stacks: 1,
+            remaining_secs: 600.0,
+            shield: 0.0,
+            source: Some(hero),
+            tick_amount: 0.0,
+            next_tick_secs: 0.0,
+        };
+        let statuses = &mut sim.entities.get_mut(&hero).unwrap().statuses;
+        statuses.push(status("elixir_of_the_grove"));
+        statuses.push(status("sundered"));
+
+        stand_at_stone(&mut sim, hero);
+        travel(&mut sim, hero, "ashen_road").unwrap();
+
+        let kept: Vec<&str> = sim.entities[&hero]
+            .statuses
+            .iter()
+            .map(|s| s.status_id.as_str())
+            .collect();
+        assert_eq!(kept, ["elixir_of_the_grove"]);
     }
 
     #[test]

@@ -1,14 +1,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rpg_core::ids::{EntityId, LobbyId, ZoneId};
+use rpg_core::ids::{CharacterId, EntityId, LobbyId, ZoneId};
 use rpg_core::protocol::{ClientIntent, ServerMessage};
 use rpg_core::registry::GameRegistry;
 use rpg_core::world::LobbyConfig;
 use serde::Serialize;
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, RwLock};
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio::time::{interval, MissedTickBehavior};
 use uuid::Uuid;
 
@@ -20,6 +21,12 @@ use crate::sim::{PlayerJoin, RoomSim, SimError};
 pub const SANDBOX_ROOM_ID: LobbyId = LobbyId(Uuid::nil());
 const MAX_ACTIVE_ROOMS: usize = 64;
 const ROOM_CMD_CHANNEL_CAP: usize = 256;
+/// A lobby room nobody has been connected to for this long ends (its loot is flushed first).
+pub const ROOM_IDLE_SECS: f32 = 90.0;
+/// How often a lobby room tells Layer 1 it is alive (and learns whether the host closed it).
+pub const ROOM_HEARTBEAT_SECS: f32 = 5.0;
+/// How long shutdown waits for the final loot deliveries.
+const SHUTDOWN_FLUSH_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Error)]
 pub enum RoomError {
@@ -90,6 +97,10 @@ enum RoomCommand {
     Summary {
         reply_tx: oneshot::Sender<RoomSummary>,
     },
+    /// The server is stopping: send everyone home, hand over the loot and end.
+    Shutdown {
+        done_tx: oneshot::Sender<()>,
+    },
 }
 
 /// Async handle to a live 30 Hz room actor.
@@ -138,6 +149,18 @@ impl RoomHandle {
             .map_err(|_| RoomError::RoomClosed)
     }
 
+    /// Ends the room and waits until its loop has handed over its last loot.
+    pub async fn shutdown(&self) {
+        let (done_tx, done_rx) = oneshot::channel();
+        if self.cmd_tx.send(RoomCommand::Shutdown { done_tx }).await.is_ok() {
+            let _ = done_rx.await;
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        !self.cmd_tx.is_closed()
+    }
+
     pub async fn summary(&self) -> Result<RoomSummary, RoomError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.cmd_tx
@@ -154,6 +177,19 @@ pub struct RoomManager {
     config: ServerConfig,
     loot_sink: Option<LootSink>,
     rooms: RwLock<HashMap<LobbyId, RoomHandle>>,
+    /// Join tokens already spent (hero, issued_at) until they expire: one connection per token,
+    /// so a reconnect always carries a fresh loadout from Layer 1.
+    used_tokens: Mutex<HashMap<(CharacterId, i64), i64>>,
+    /// Tokens issued before this process started may describe bags that were emptied since.
+    booted_at: i64,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TokenUseError {
+    #[error("this join token was already used; request a new one")]
+    AlreadyUsed,
+    #[error("this join token predates a game server restart; request a new one")]
+    BeforeRestart,
 }
 
 impl RoomManager {
@@ -176,6 +212,8 @@ impl RoomManager {
             config,
             loot_sink,
             rooms: RwLock::new(map),
+            used_tokens: Mutex::new(HashMap::new()),
+            booted_at: unix_now(),
         }))
     }
 
@@ -187,6 +225,36 @@ impl RoomManager {
         &self.config
     }
 
+    /// Spends a verified join token: refused when it was used before or predates this process.
+    pub async fn claim_token(
+        &self,
+        character: CharacterId,
+        issued_at: i64,
+        expires_at: i64,
+    ) -> Result<(), TokenUseError> {
+        if issued_at < self.booted_at {
+            return Err(TokenUseError::BeforeRestart);
+        }
+        let now = unix_now();
+        let mut used = self.used_tokens.lock().await;
+        used.retain(|_, expiry| *expiry >= now);
+        if used.insert((character, issued_at), expires_at).is_some() {
+            return Err(TokenUseError::AlreadyUsed);
+        }
+        Ok(())
+    }
+
+    /// Stops every room (their loot is queued for delivery) and waits for the flusher.
+    pub async fn shutdown(&self) {
+        let handles: Vec<RoomHandle> = self.rooms.write().await.drain().map(|(_, h)| h).collect();
+        for handle in handles {
+            handle.shutdown().await;
+        }
+        if let Some(sink) = &self.loot_sink {
+            sink.shutdown(SHUTDOWN_FLUSH_WAIT).await;
+        }
+    }
+
     /// Returns an existing room handle or spawns a new one. A lobby room adopts the signed
     /// `LobbyConfig` of the first join token that opens it (sandbox rooms use the defaults).
     pub async fn get_or_create_room(
@@ -196,12 +264,14 @@ impl RoomManager {
     ) -> Result<RoomHandle, RoomError> {
         {
             let rooms = self.rooms.read().await;
-            if let Some(handle) = rooms.get(&room_id) {
+            if let Some(handle) = rooms.get(&room_id).filter(|h| h.is_running()) {
                 return Ok(handle.clone());
             }
         }
 
         let mut rooms = self.rooms.write().await;
+        // Rooms end on their own (idle, lobby closed); forget their handles.
+        rooms.retain(|_, handle| handle.is_running());
         if let Some(handle) = rooms.get(&room_id) {
             return Ok(handle.clone());
         }
@@ -226,7 +296,7 @@ impl RoomManager {
     pub async fn list_rooms(&self) -> Vec<RoomSummary> {
         let handles: Vec<RoomHandle> = {
             let rooms = self.rooms.read().await;
-            rooms.values().cloned().collect()
+            rooms.values().filter(|h| h.is_running()).cloned().collect()
         };
 
         let mut summaries = Vec::with_capacity(handles.len());
@@ -279,6 +349,11 @@ async fn run_room_loop(
     let home_zone = sim.zone_id.clone();
     // The shared sandbox reopens fresh (home zone, camps, dummy) whenever its last player leaves.
     let mut sandbox_visited = false;
+    // Lobby rooms report to Layer 1, end when the host closes the lobby or when they sit empty.
+    let is_lobby = sim.room_id != SANDBOX_ROOM_ID;
+    let close = Arc::new(AtomicBool::new(false));
+    let mut since_heartbeat = ROOM_HEARTBEAT_SECS;
+    let mut idle_secs = 0.0_f32;
 
     tracing::info!(
         room_id = %sim.room_id,
@@ -293,17 +368,37 @@ async fn run_room_loop(
             maybe_cmd = cmd_rx.recv() => {
                 let Some(cmd) = maybe_cmd else {
                     tracing::info!(room_id = %sim.room_id, "Room command channel closed; stopping loop");
+                    end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "server_stopping");
                     break;
                 };
+                if let RoomCommand::Shutdown { done_tx } = cmd {
+                    end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "server_stopping");
+                    let _ = done_tx.send(());
+                    break;
+                }
                 handle_room_command(&mut sim, tick_rate_hz, &mut clients, cmd);
             }
             _ = ticker.tick() => {
                 let snapshot = sim.step(dt_secs);
-                let loot = sim.take_loot();
-                if !loot.is_empty() {
-                    match &loot_sink {
-                        Some(sink) => sink.send(LootBatch { room_id: sim.room_id, loot }),
-                        None => tracing::warn!(room_id = %sim.room_id, drops = loot.len(), "No control-plane configured; personal loot not saved"),
+                hand_over_loot(&mut sim, loot_sink.as_ref());
+                if is_lobby {
+                    if close.load(Ordering::Acquire) {
+                        tracing::info!(room_id = %sim.room_id, "Lobby closed by its host; ending the room");
+                        end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "lobby_closed");
+                        break;
+                    }
+                    idle_secs = if clients.is_empty() { idle_secs + dt_secs } else { 0.0 };
+                    if idle_secs >= ROOM_IDLE_SECS {
+                        tracing::info!(room_id = %sim.room_id, "Lobby room sat empty; ending it");
+                        end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "room_idle");
+                        break;
+                    }
+                    since_heartbeat += dt_secs;
+                    if since_heartbeat >= ROOM_HEARTBEAT_SECS
+                        && let Some(sink) = &loot_sink
+                    {
+                        since_heartbeat = 0.0;
+                        sink.heartbeat(sim.room_id, clients.len() as u32, Arc::clone(&close));
                     }
                 }
                 // Always drained (even with nobody connected) so the queues never grow.
@@ -337,6 +432,58 @@ async fn run_room_loop(
             }
         }
     }
+}
+
+fn hand_over_loot(sim: &mut RoomSim, loot_sink: Option<&LootSink>) {
+    let loot = sim.take_loot();
+    if loot.is_empty() {
+        return;
+    }
+    match loot_sink {
+        Some(sink) => sink.send(LootBatch {
+            room_id: sim.room_id,
+            loot,
+        }),
+        None => tracing::warn!(room_id = %sim.room_id, drops = loot.len(), "No control-plane configured; personal loot not saved"),
+    }
+}
+
+/// Sends every client home with `reason`, hands over the last loot and, for lobby rooms, queues
+/// the `ended` report behind it.
+fn end_room(
+    sim: &mut RoomSim,
+    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
+    loot_sink: Option<&LootSink>,
+    is_lobby: bool,
+    reason: &str,
+) {
+    let goodbye = Arc::new(ServerMessage::Error {
+        code: reason.to_owned(),
+        message: match reason {
+            "lobby_closed" => "The host closed the lobby; the match is over.".to_owned(),
+            "server_stopping" => "The game server is restarting; enter the world again in a moment.".to_owned(),
+            _ => "The match room closed.".to_owned(),
+        },
+    });
+    for tx in clients.values() {
+        let _ = tx.try_send(Arc::clone(&goodbye));
+    }
+    let ids: Vec<EntityId> = clients.keys().copied().collect();
+    for id in ids {
+        clients.remove(&id);
+        sim.despawn_entity(id);
+    }
+    hand_over_loot(sim, loot_sink);
+    if is_lobby && let Some(sink) = loot_sink {
+        sink.ended(sim.room_id);
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
 }
 
 fn handle_room_command(
@@ -408,6 +555,9 @@ fn handle_room_command(
                 });
                 let _ = tx.try_send(pong);
             }
+        }
+        RoomCommand::Shutdown { done_tx } => {
+            let _ = done_tx.send(());
         }
         RoomCommand::Summary { reply_tx } => {
             let _ = reply_tx.send(RoomSummary {

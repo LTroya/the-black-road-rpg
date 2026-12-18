@@ -1,7 +1,7 @@
 import { Head } from '@inertiajs/react';
 
 // Bump after re-exporting the clients (scripts/export-*.sh) so no cached copy of a fixed filename is served.
-const CLIENT_BUILD = '2026-12-24-loop-fixes';
+const CLIENT_BUILD = '2026-12-25-hardening';
 const WINDOWS_CLIENT = `/downloads/BlackRoadRPG-windows-x86_64.zip?v=${CLIENT_BUILD}`;
 const LINUX_CLIENT = `/downloads/BlackRoadRPG-linux-x86_64.tar.gz?v=${CLIENT_BUILD}`;
 

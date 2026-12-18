@@ -224,13 +224,22 @@ pub async fn record(checkpoint: LootCheckpoint, registry: &GameRegistry) -> lara
         for spent in &checkpoint.consumed {
             let taken = consume(spent.character_id.0, spent.item_template_id.as_str(), spent.quantity).await?;
             if taken < spent.quantity {
+                // The hero spent something its bags no longer hold (sold, traded or destroyed while the
+                // match ran): the whole checkpoint rolls back instead of minting the difference for free.
                 tracing::warn!(
                     checkpoint = %checkpoint.checkpoint_id,
                     character = %spent.character_id.0,
                     item = spent.item_template_id.as_str(),
                     spent = spent.quantity,
                     taken,
-                    "a hero spent items mid-match that its bags no longer hold"
+                    "rejecting a checkpoint that spends items the hero no longer holds"
+                );
+                laravel::abort!(
+                    409,
+                    "A hero spent {} x{} mid-match but only holds {}.",
+                    spent.item_template_id.as_str(),
+                    spent.quantity,
+                    taken
                 );
             }
             items_consumed += taken;

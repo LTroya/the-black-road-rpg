@@ -1,4 +1,4 @@
-use app::models::{Account, Character, Lobby};
+use app::models::{Account, Character, Container, Item, Lobby, Slot};
 use laravel::db::{self, col, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -338,6 +338,43 @@ async fn respecs_past_the_free_levels_cost_rising_gold(app: Application) -> lara
         .assert_see("costs 212 gold");
     let unchanged = Character::find_or_fail(character.id).await?;
     assert_eq!((unchanged.gold, unchanged.alloc_agility, unchanged.paid_respecs), (100, 4, 1));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_respec_takes_off_gear_the_hero_can_no_longer_wear(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let character = create!(Character::factory().class("cleric").level(45) { account: &account, gold: 100_000 }).await?;
+    // A level 45 cleric has 54 strength of its own; the helm needs 75.
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "strength": 30 }))
+        .await
+        .assert_ok();
+    let helm = Item::factory()
+        .for_(Item::owner, &character)
+        .template("adamantium_helm")
+        .equipped(Slot::Helm)
+        .create()
+        .await?;
+    let cudgel = Item::factory()
+        .for_(Item::owner, &character)
+        .template("grovewarden_cudgel")
+        .equipped(Slot::Weapon)
+        .create()
+        .await?;
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_ok()
+        .assert_json_path("alloc_strength", 0);
+
+    let helm = Item::find_or_fail(helm.id).await?;
+    assert_eq!((helm.container, helm.equip_slot), (Container::Backpack, None));
+    let cudgel = Item::find_or_fail(cudgel.id).await?;
+    assert_eq!((cudgel.container, cudgel.equip_slot), (Container::Equipped, Some(Slot::Weapon)));
 
     Ok(())
 }

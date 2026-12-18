@@ -789,6 +789,9 @@ func _test_titan_client(main: MainClient, hud: GameHUD) -> void:
 	_assert(altar != null and altar.position == far and altar.awakenable, "The Welcome's altar is placed at the server position")
 	main.use_altar()
 	_assert(main._walking_to_altar == "boss_shattered_colossus", "G away from the altar walks the hero to it first")
+	main._walk_expires_at = 0.0
+	main._process(0.0)
+	_assert(main._walking_to_altar.is_empty(), "A walk to the altar that never arrives expires instead of firing later")
 	altar.set_in_range(true)
 	_assert(altar.get_label_text().contains("Press G") and altar.get_label_text().contains("2 × Echo"), "In range the altar prompts G and shows the stones carried")
 
@@ -834,6 +837,11 @@ func _test_titan_client(main: MainClient, hud: GameHUD) -> void:
 	boss.free()
 	main._set_altars([])
 	_assert(main.get_altar_count() == 0, "Zones without Titans remove the altars")
+
+	main._online_join = {"token": "t", "lobby_id": "lobby-x"}
+	main._on_server_error("lobby_closed", "the host closed the lobby", main._active_transport)
+	_assert(main._online_join.is_empty() and main.online_panel.visible, "A lobby_closed goodbye leaves the match and shows the lobby panel")
+	main.online_panel.visible = false
 
 
 func _test_control_plane_api_parsing() -> void:
@@ -884,6 +892,33 @@ func _test_online_lobby_room() -> void:
 	panel.enter_world_requested.connect(func(join: Dictionary, c: Dictionary) -> void: entered.append([join, c]))
 	panel._enter_world({"token": "abc", "lobby_id": "lobby-1", "game_server_addr": "wss://example/ws"})
 	_assert(entered.size() == 1 and entered[0][0].token == "abc" and entered[0][1].id == "char-guest", "Entering the world hands the join token and hero to the client")
+
+	entered.clear()
+	panel._entered_lobby_id = ""
+	var started := panel.lobby.duplicate(true)
+	started["status"] = "in_progress"
+	panel._after_start({"data": {"lobby": started, "join_token": {"token": "host-ticket", "lobby_id": "lobby-1"}}})
+	_assert(entered.size() == 1 and entered[0][0].token == "host-ticket" and not panel._busy, "Start match enters the world once, without fetching a second ticket")
+
+	var closing := started.duplicate(true)
+	closing["closing"] = true
+	api.account = {"id": "acc-host", "username": "host"}
+	panel.screen = OnlinePanel.Screen.LOBBY_ROOM
+	panel.visible = true
+	panel._apply_lobby({"data": closing})
+	texts = _button_texts(panel)
+	_assert(_label_text(panel).contains("CLOSING") and not texts.has("Enter world") and not texts.has("Close lobby"), "A lobby closing mid-match waits for the server instead of offering Enter / Close")
+	_assert(entered.size() == 1 and not panel._busy, "A closing lobby never pulls members back into the match")
+
+	var armed_calls: Array = []
+	var destroy := UiKit.confirm_button("Destroy", func() -> void: armed_calls.append(1))
+	root.add_child(destroy)
+	destroy.pressed.emit()
+	_assert(armed_calls.is_empty() and destroy.text.begins_with("Confirm"), "Destroy/Sell only arm on the first click")
+	destroy.pressed.emit()
+	_assert(armed_calls.size() == 1 and destroy.text == "Destroy", "The second click confirms")
+	_assert(destroy.focus_mode == Control.FOCUS_NONE, "Buttons never take keyboard focus (Space stays with the game)")
+	destroy.free()
 	panel.free()
 	api.free()
 

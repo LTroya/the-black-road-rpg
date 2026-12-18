@@ -73,6 +73,34 @@ static func button(text_value: String, min_width: float = 0.0) -> Button:
 	return b
 
 
+## A button for something that can't be undone (destroy, sell): the first press only arms it
+## ("Confirm?" in red for `CONFIRM_SECS`), the second press within that window runs `on_confirm`.
+const CONFIRM_SECS := 3.0
+
+
+static func confirm_button(text_value: String, on_confirm: Callable, min_width: float = 0.0) -> Button:
+	var b := button(text_value, min_width)
+	b.set_meta("armed", false)
+	b.pressed.connect(func() -> void:
+		if bool(b.get_meta("armed")):
+			b.set_meta("armed", false)
+			b.text = text_value
+			b.remove_theme_color_override("font_color")
+			on_confirm.call()
+			return
+		b.set_meta("armed", true)
+		b.text = "Confirm: %s?" % text_value
+		b.add_theme_color_override("font_color", ERROR)
+		b.get_tree().create_timer(CONFIRM_SECS).timeout.connect(func() -> void:
+			if is_instance_valid(b) and bool(b.get_meta("armed")):
+				b.set_meta("armed", false)
+				b.text = text_value
+				b.remove_theme_color_override("font_color")
+		)
+	)
+	return b
+
+
 static func line_edit(placeholder: String, secret: bool = false, width: float = 220.0) -> LineEdit:
 	var e := LineEdit.new()
 	e.placeholder_text = placeholder

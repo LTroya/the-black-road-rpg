@@ -59,6 +59,8 @@ services:
     image: black-road-rpg-game-server:latest
     container_name: black-road-rpg-game-server
     restart: unless-stopped
+    # On SIGTERM every room sends its heroes home and posts their last loot before exiting.
+    stop_grace_period: 30s
     environment:
       GAME_SERVER_BIND: "0.0.0.0:8100"
       RPG_DATA_DIR: "/app/data"

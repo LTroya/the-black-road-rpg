@@ -332,3 +332,39 @@ async fn potions_stay_on_a_hero_in_a_lobby_and_shrunken_stacks_void_the_trade(ap
     assert_eq!(Item::find_or_fail(potions.id).await?.quantity, 5);
     Ok(())
 }
+
+#[laravel::test]
+async fn offers_saved_before_stack_sizes_were_recorded_must_be_proposed_again(app: Application) -> laravel::Result<()> {
+    let (alice, bob) = (Account::factory().create().await?, Account::factory().create().await?);
+    let (seller, buyer) = (hero(&alice, 0).await?, hero(&bob, 0).await?);
+    let bark = Item::factory()
+        .for_(Item::owner, &seller)
+        .template("mat_living_bark")
+        .quantity(6)
+        .create()
+        .await?;
+    let proposed = app
+        .post("/api/trades")
+        .acting_as(&alice)
+        .json(json!({
+            "initiator_id": seller.id,
+            "recipient_id": buyer.id,
+            "offered_item_ids": [bark.id],
+        }))
+        .await;
+    proposed.assert_created();
+    let trade_id: laravel::str::Uuid = proposed.json()["id"].as_str().unwrap_or_default().parse()?;
+    let mut legacy = TradeOffer::find_or_fail(trade_id).await?;
+    laravel::model::update!(legacy {
+        item_quantities: laravel::db::Json(std::collections::BTreeMap::new()),
+    })
+    .await?;
+
+    app.post(format!("/api/trades/{trade_id}/acceptance"))
+        .acting_as(&bob)
+        .await
+        .assert_status(409);
+    assert_eq!(Item::find_or_fail(bark.id).await?.owner_character_id, seller.id);
+
+    Ok(())
+}

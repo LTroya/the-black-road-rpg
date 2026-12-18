@@ -12,7 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .init();
 
     let config = ServerConfig::from_env().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-    let (listener, router, _rooms) = start_server(config).await?;
+    let (listener, router, rooms) = start_server(config).await?;
     let local_addr = listener.local_addr()?;
 
     tracing::info!(
@@ -25,6 +25,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+
+    // Send every hero home and save the loot their rooms still hold before exiting.
+    rooms.shutdown().await;
 
     tracing::info!("Game server shut down cleanly");
     Ok(())
