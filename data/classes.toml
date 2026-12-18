@@ -1,4 +1,4 @@
-# 4-Class Holy Trinity Core (Data-Driven Hybrid: TBR reference names, easily re-skinned later)
+# Classes (data-driven: abilities in abilities.toml, rigs in client-godot/assets/models/characters)
 
 [[classes]]
 id = "spartan_warlord"
@@ -88,6 +88,8 @@ visual_rig_id = "rig_assassin"
 active_abilities = [
   "assassin_shadowstep",
   "assassin_eviscerate",
+  "assassin_fan_of_blades",
+  "assassin_shadow_dance",
 ]
 
 [classes.base_stats]
@@ -122,6 +124,8 @@ visual_rig_id = "rig_magician"
 active_abilities = [
   "magician_frost_nova",
   "magician_meteor_strike",
+  "magician_ice_lance",
+  "magician_arcane_overload",
 ]
 
 [classes.base_stats]
@@ -141,4 +145,76 @@ per_level = 0.5
 [[classes.milestone_passives]]
 unlock_level = 15
 ability_id = "magician_arcane_surge"
+rank = 1
+
+# -----------------------------------------------------------------------------
+
+[[classes]]
+id = "ranger"
+display_name = "Ranger"
+description = "Ranged physical DPS: piercing arrows, snaring volleys, and a marked Heartseeker shot that always crits."
+role = "physical_dps"
+resource_type = "energy"
+attack_range = 9.0
+visual_rig_id = "rig_ranger"
+active_abilities = [
+  "ranger_piercing_arrow",
+  "ranger_hunters_mark",
+  "ranger_snare_volley",
+  "ranger_heartseeker",
+]
+
+[classes.base_stats]
+strength = 12
+agility = 24
+intelligence = 10
+
+[classes.stats_per_level]
+strength = 2
+agility = 4
+intelligence = 1
+
+[classes.auto_attack_resource]
+base = 5.0
+per_level = 0.2
+
+[[classes.milestone_passives]]
+unlock_level = 15
+ability_id = "ranger_eagle_eye"
+rank = 1
+
+# -----------------------------------------------------------------------------
+
+[[classes]]
+id = "hexweaver"
+display_name = "Hexweaver"
+description = "Curse-caster who stacks withering hexes and rot that eat enemies over time, mends allies with shadow, and Reaps fully hexed foes."
+role = "magic_dps"
+resource_type = "mana"
+attack_range = 9.5
+visual_rig_id = "rig_hexweaver"
+active_abilities = [
+  "hexweaver_withering_hex",
+  "hexweaver_blight_bloom",
+  "hexweaver_dark_mending",
+  "hexweaver_reap",
+]
+
+[classes.base_stats]
+strength = 8
+agility = 10
+intelligence = 25
+
+[classes.stats_per_level]
+strength = 1
+agility = 1
+intelligence = 5
+
+[classes.auto_attack_resource]
+base = 9.0
+per_level = 0.45
+
+[[classes.milestone_passives]]
+unlock_level = 15
+ability_id = "hexweaver_deepening_dark"
 rank = 1

@@ -41,3 +41,9 @@ This repo lives at `/home/ltroya/Servers/black-road-rpg` on a shared Docker + Tr
   curl -sI -H 'Host: blackroad.brokenbutfine.xyz' http://localhost/
   curl -sI https://blackroad.brokenbutfine.xyz/
   ```
+
+## 3D Characters (Blender)
+
+- Read `assets/characters/README.md` first. New characters = copy `assets/characters/_template/` and write only `character.py` (palette, unique geometry, sockets, optional signature animations). Rig, skinning, default animations, renders and `.glb` export come from `assets/characters/_kit/brkit.py`.
+- Never write a new standalone 1,000+ line `build_<name>.py`. If something is missing from the kit, add it to `brkit.py` once.
+- Iterate with `--quick` (single 512px front render, ~4 s); run the full build only when the shape is approved.

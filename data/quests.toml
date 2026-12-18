@@ -1,0 +1,120 @@
+# Data-driven quests. Accepted, abandoned and turned in through Layer 1 (Hero window → Quests);
+# objective progress is counted live by the game server and saved with loot checkpoints.
+#
+# Objectives:
+#   { kind = "kill", monster_id = "...", count = N }   any party member on the threat table counts
+#   { kind = "reach_zone", zone_id = "..." }           set foot in the zone (by road or waypoint)
+
+[[quests]]
+id = "q_the_black_road"
+display_name = "The Black Road"
+summary = "The outpost's scouts have gone quiet. Walk the Black Road and see what stirs in the ash."
+min_level = 1
+objectives = [{ kind = "reach_zone", zone_id = "ashen_road" }]
+rewards = { xp = 60, gold = 10, items = [{ item_template_id = "draught_minor_healing", quantity = 3 }, { item_template_id = "draught_restoration", quantity = 2 }] }
+
+[[quests]]
+id = "q_thin_the_grove"
+display_name = "Thin the Grove"
+summary = "Grovekin swarm the road's edges. Cut down six of them before they take root for good."
+min_level = 1
+objectives = [{ kind = "kill", monster_id = "grovekin", count = 6 }]
+rewards = { xp = 150, gold = 30, items = [{ item_template_id = "mat_living_bark", quantity = 3 }] }
+
+[[quests]]
+id = "q_ashblight"
+display_name = "Ashblight"
+summary = "Something in the ash is twisting the grovekin. Destroy two Ashblight Grovekin."
+min_level = 2
+prerequisites = ["q_thin_the_grove"]
+objectives = [{ kind = "kill", monster_id = "grovekin_elite", count = 2 }]
+rewards = { xp = 300, gold = 60, items = [{ item_template_id = "amber_signet" }] }
+
+[[quests]]
+id = "q_heart_of_the_road"
+display_name = "Heart of the Road"
+summary = "The blight flows from the rune circle at the end of the road. Fell the Mossback Golem."
+min_level = 4
+prerequisites = ["q_ashblight"]
+objectives = [{ kind = "kill", monster_id = "mossback_golem", count = 1 }]
+rewards = { xp = 800, gold = 150, items = [{ item_template_id = "mossheart_amulet" }] }
+
+[[quests]]
+id = "q_into_the_cinderwood"
+display_name = "Into the Cinderwood"
+summary = "With the golem gone, the road leads on into a forest that burnt and never stopped burning. Reach the Cinderwood."
+min_level = 5
+prerequisites = ["q_heart_of_the_road"]
+objectives = [{ kind = "reach_zone", zone_id = "cinderwood" }]
+rewards = { xp = 400, gold = 60 }
+
+# --- The Cinderwood ----------------------------------------------------------------------------
+
+[[quests]]
+id = "q_embers_underfoot"
+display_name = "Embers Underfoot"
+summary = "The forest floor crawls with living coals. Stamp out ten Cinderlings before they set the road alight."
+min_level = 10
+prerequisites = ["q_into_the_cinderwood"]
+objectives = [{ kind = "kill", monster_id = "cinderling", count = 10 }]
+rewards = { xp = 2500, gold = 90, items = [{ item_template_id = "mat_amber_resin", quantity = 3 }] }
+
+[[quests]]
+id = "q_clip_the_ashwings"
+display_name = "Clip the Ashwings"
+summary = "Harpies dive on every traveller from the burnt canopy. Bring down eight Ashwing Harpies and one of their Broodmothers."
+min_level = 14
+prerequisites = ["q_embers_underfoot"]
+objectives = [
+    { kind = "kill", monster_id = "ashwing_harpy", count = 8 },
+    { kind = "kill", monster_id = "ashwing_broodmother", count = 1 },
+]
+rewards = { xp = 6000, gold = 180, items = [{ item_template_id = "cinderborn_greaves" }] }
+
+[[quests]]
+id = "q_the_last_pyre"
+display_name = "The Last Pyre"
+summary = "At the top of the trail the Cinder Phoenix burns on its pyre, and it will rise again from its own ashes. Put it out for good and gather what it leaves behind."
+min_level = 18
+prerequisites = ["q_clip_the_ashwings"]
+objectives = [{ kind = "kill", monster_id = "cinder_phoenix", count = 1 }]
+rewards = { xp = 12000, gold = 320, items = [{ item_template_id = "mat_phoenix_ash", quantity = 2 }, { item_template_id = "phoenix_heart_pendant" }] }
+
+[[quests]]
+id = "q_echoes_below"
+display_name = "Echoes Below"
+summary = "Past the burnt wood the road sinks under water. Find the Sunken Temple of Echoes."
+min_level = 20
+prerequisites = ["q_the_last_pyre"]
+objectives = [{ kind = "reach_zone", zone_id = "sunken_temple" }]
+# The temple's keeper hands over the stone that wakes the First Titan.
+rewards = { xp = 400, gold = 80, items = [{ item_template_id = "stone_kronos_echo", quantity = 1 }] }
+
+# --- Sunken Temple of Echoes -------------------------------------------------------------------
+
+[[quests]]
+id = "q_the_drowned_choir"
+display_name = "The Drowned Choir"
+summary = "The temple's votaries still ring for a god that drowned. Silence eight of them."
+min_level = 25
+prerequisites = ["q_echoes_below"]
+objectives = [{ kind = "kill", monster_id = "drowned_votary", count = 8 }]
+rewards = { xp = 3000, gold = 200, items = [{ item_template_id = "mat_quicksilver_vial", quantity = 2 }] }
+
+[[quests]]
+id = "q_abyssal_rites"
+display_name = "Abyssal Rites"
+summary = "The high votaries lead the choir from the deep aisles. Bring down three Abyssal Votaries."
+min_level = 28
+prerequisites = ["q_the_drowned_choir"]
+objectives = [{ kind = "kill", monster_id = "abyssal_votary", count = 3 }]
+rewards = { xp = 5000, gold = 320, items = [{ item_template_id = "tideworn_sandals" }] }
+
+[[quests]]
+id = "q_silence_the_bell"
+display_name = "Silence the Bell"
+summary = "At the end of the flooded nave the great bell walks. Still the Echo Warden for good."
+min_level = 32
+prerequisites = ["q_abyssal_rites"]
+objectives = [{ kind = "kill", monster_id = "echo_warden", count = 1 }]
+rewards = { xp = 9000, gold = 600, items = [{ item_template_id = "echoing_chime" }] }

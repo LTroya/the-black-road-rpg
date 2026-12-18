@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -14,6 +14,8 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::codec::{decode_client_message, encode_server_message, WireFormat};
+use crate::rate_limit::{FrameBudget, Verdict};
+use crate::sim::PlayerJoin;
 use crate::room::{RoomManager, RoomSummary, SANDBOX_ROOM_ID};
 
 const MAX_WS_MESSAGE_BYTES: usize = 64 * 1024;
@@ -188,6 +190,19 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                         return;
                     }
 
+                    if let Err(err) = rooms.claim_token(&claims).await {
+                        let _ = send_direct(
+                            &mut ws_tx,
+                            &ServerMessage::Error {
+                                code: "stale_join_token".into(),
+                                message: err.to_string(),
+                            },
+                            wire_format,
+                        )
+                        .await;
+                        return;
+                    }
+
                     (claims.lobby_id, Some(claims))
                 }
                 None => {
@@ -204,7 +219,21 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                         .await;
                         return;
                     }
-                    (room_id.unwrap_or(SANDBOX_ROOM_ID), None)
+                    // Without a token a hero is a guest of the shared sandbox, never of a lobby.
+                    if room_id.is_some_and(|requested| requested != SANDBOX_ROOM_ID) {
+                        let _ = send_direct(
+                            &mut ws_tx,
+                            &ServerMessage::Error {
+                                code: "missing_join_token".into(),
+                                message: "lobby rooms need a signed join_token from control-plane"
+                                    .into(),
+                            },
+                            wire_format,
+                        )
+                        .await;
+                        return;
+                    }
+                    (SANDBOX_ROOM_ID, None)
                 }
             };
 
@@ -225,9 +254,13 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     };
 
     // 2. Join room actor
-    let room = match rooms.get_or_create_room(requested_room).await {
+    let lobby_config = verified_claims.as_ref().and_then(|c| c.lobby_config.clone());
+    let room = match rooms.get_or_create_room(requested_room, lobby_config).await {
         Ok(r) => r,
         Err(err) => {
+            if let Some(claims) = &verified_claims {
+                rooms.release_token(claims).await;
+            }
             let _ = send_direct(
                 &mut ws_tx,
                 &ServerMessage::Error {
@@ -244,9 +277,40 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     let (outbound_tx, mut outbound_rx) =
         mpsc::channel::<Arc<ServerMessage>>(rooms.config().outbound_queue_capacity);
 
-    let ack = match room.join(display_name, class_id, level, outbound_tx).await {
+    let join = match verified_claims.as_ref() {
+        Some(claims) => match &claims.loadout {
+            Some(loadout) => PlayerJoin {
+                display_name: loadout.display_name.clone(),
+                class_id: loadout.class_id.clone(),
+                level: loadout.level,
+                xp: Some(loadout.xp),
+                waypoints: loadout.unlocked_waypoints.clone(),
+                quests: loadout.quests.clone(),
+                summoning_items: loadout.summoning_items.clone(),
+                consumables: loadout.consumables.clone(),
+                character_id: Some(claims.character_id),
+                allocated: loadout.allocated,
+                gear_modifiers: loadout.gear_modifiers.clone(),
+                sync_head: loadout.sync_head,
+            },
+            None => PlayerJoin {
+                character_id: Some(claims.character_id),
+                ..PlayerJoin::sandbox(display_name, class_id, level)
+            },
+        },
+        None => PlayerJoin::sandbox(display_name, class_id, level),
+    };
+
+    // A weak handle can still post the rate-limit notice without keeping the channel open
+    // (the writer closes the socket once the room drops its sender).
+    let notice_tx = outbound_tx.downgrade();
+    let ack = match room.join(join, outbound_tx).await {
         Ok(ack) => ack,
         Err(err) => {
+            // The hero never got in (room full, duplicate class...): the token stays usable.
+            if let Some(claims) = &verified_claims {
+                rooms.release_token(claims).await;
+            }
             let _ = send_direct(
                 &mut ws_tx,
                 &ServerMessage::Error {
@@ -263,14 +327,7 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
     let entity_id = ack.entity_id;
 
     // 3. Send Welcome as the guaranteed first server message.
-    let welcome = ServerMessage::Welcome {
-        your_entity_id: ack.entity_id,
-        tick_rate_hz: ack.tick_rate_hz,
-        zone_id: ack.zone_id,
-        room_id: ack.room_id,
-        entities: ack.entities,
-    };
-    if send_direct(&mut ws_tx, &welcome, wire_format).await.is_err() {
+    if send_direct(&mut ws_tx, &ack.welcome, wire_format).await.is_err() {
         room.leave(entity_id).await;
         return;
     }
@@ -296,10 +353,17 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                 }
             };
             if ws_tx.send(frame).await.is_err() {
-                break;
+                return;
             }
         }
+        // The room let this client go (match over, server stopping): close the socket too.
+        let _ = ws_tx.send(Message::Close(None)).await;
     });
+
+    let config = rooms.config();
+    let mut budget = FrameBudget::new(config.client_frames_per_sec, config.client_frame_burst, Instant::now());
+    let mut dropped_frames = 0u64;
+    let mut kicked = false;
 
     while let Some(next_frame) = ws_rx.next().await {
         let frame = match next_frame {
@@ -309,6 +373,30 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                 break;
             }
         };
+
+        if matches!(frame, Message::Text(_) | Message::Binary(_)) {
+            match budget.check(Instant::now()) {
+                Verdict::Allow => {}
+                Verdict::Drop => {
+                    dropped_frames += 1;
+                    if dropped_frames == 1 {
+                        tracing::warn!(entity_id = entity_id.0, "Client over its frame budget: dropping");
+                    }
+                    continue;
+                }
+                Verdict::Kick => {
+                    tracing::warn!(entity_id = entity_id.0, dropped_frames, "Disconnecting flooding client");
+                    if let Some(tx) = notice_tx.upgrade() {
+                        let _ = tx.try_send(Arc::new(ServerMessage::Error {
+                            code: "rate_limited".into(),
+                            message: "Too many messages: disconnected".into(),
+                        }));
+                    }
+                    kicked = true;
+                    break;
+                }
+            }
+        }
 
         match frame {
             Message::Close(_) => break,
@@ -340,7 +428,15 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
 
     // 5. Clean disconnect
     room.leave(entity_id).await;
-    writer_task.abort();
+    if kicked {
+        // Let the writer flush the notice and close the socket (the room dropped its sender).
+        let abort = writer_task.abort_handle();
+        if tokio::time::timeout(Duration::from_secs(2), writer_task).await.is_err() {
+            abort.abort();
+        }
+    } else {
+        writer_task.abort();
+    }
     tracing::info!(room_id = %room.room_id, entity_id = entity_id.0, "Client disconnected");
 }
 

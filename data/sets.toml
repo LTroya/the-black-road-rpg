@@ -25,3 +25,93 @@ granted_passive = "adamantium_unyielding"
 stat = "crit_multiplier"
 op = "flat"
 value = 0.25
+
+[[sets]]
+id = "grovewarden_set"
+display_name = "Grovewarden Regalia"
+
+[[sets.tiers]]
+pieces_required = 2
+
+[[sets.tiers.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 80.0
+
+[[sets.tiers.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 25.0
+
+[[sets.tiers]]
+pieces_required = 4
+
+[[sets.tiers.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 20.0
+
+[[sets.tiers.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 20.0
+
+[[sets]]
+id = "cinderborn_set"
+display_name = "Cinderborn Regalia"
+
+[[sets.tiers]]
+pieces_required = 2
+
+[[sets.tiers.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 140.0
+
+[[sets.tiers.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 25.0
+
+[[sets.tiers]]
+pieces_required = 4
+
+[[sets.tiers.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 28.0
+
+[[sets.tiers.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 28.0
+
+[[sets]]
+id = "tideworn_set"
+display_name = "Tideworn Vestments"
+
+[[sets.tiers]]
+pieces_required = 2
+
+[[sets.tiers.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 220.0
+
+[[sets.tiers.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 40.0
+
+[[sets.tiers]]
+pieces_required = 4
+
+[[sets.tiers.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 45.0
+
+[[sets.tiers.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 45.0

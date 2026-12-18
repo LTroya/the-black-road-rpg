@@ -53,6 +53,10 @@ pub struct Lobby {
     pub dynamic_scaling: bool,
     pub game_server_addr: Option<String>,
     pub started_at: Option<Timestamp>,
+    /// Last heartbeat from the game-server room running this lobby; `None` once that room ended.
+    pub room_seen_at: Option<Timestamp>,
+    /// The host closed the lobby while its room was live: heroes stay locked until the room ends.
+    pub close_requested_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

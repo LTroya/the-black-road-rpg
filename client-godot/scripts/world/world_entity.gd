@@ -5,13 +5,23 @@ extends Node3D
 ## Features:
 ## - Smooth 60–144 FPS snapshot interpolation from 20–30 Hz server ticks (ring buffer with
 ##   configurable render delay + teleport snap threshold).
-## - Stylized low-poly 3D silhouette (hero vs. training dummy vs. generic actor), driven by
-##   presentation role (never hardcoded class/item rules).
+## - Rigged hero model from `res://assets/models/characters/<visual_rig_id>.glb` (see
+##   `CharacterRig`) with Idle/Run/Attack/Hit/Death + signature clips; falls back to a stylized
+##   low-poly silhouette (hero vs. training dummy vs. generic actor) when no rig exists.
 ## - Selection/hover ground ring, overhead HP/resource bars, hit-flash & attack-lunge feedback.
 
+## Auto-attacks from at least this far are shown as cast + bolt instead of a weapon swing.
+const RANGED_ATTACK_MIN_RANGE := 4.0
 const INTERPOLATION_DELAY_SECS := 0.075
 const TELEPORT_SNAP_DISTANCE := 8.0
 const MAX_SNAPSHOT_BUFFER := 16
+const DEFAULT_MODEL_HEIGHT := 2.1
+const DEFAULT_FOOTPRINT := 0.8
+const BAR_WIDTH := 1.4
+## Bar ratio per second when filling (heals, regen) and when the damage trail drains.
+const BAR_FILL_RATE := 1.6
+const TRAIL_DRAIN_RATE := 1.1
+const TRAIL_HOLD_SECS := 0.35
 
 enum VisualRole {
 	LOCAL_PLAYER,
@@ -23,21 +33,44 @@ enum VisualRole {
 var entity_id: int = 0
 var display_name: String = ""
 var visual_role: VisualRole = VisualRole.HOSTILE
+var visual_rig_id: String = ""
+## Monster rank from the server descriptor ("normal" / "elite" / "boss"; empty for players).
+var rank: String = ""
 
 var hp: float = 100.0
 var max_hp: float = 100.0
 var resource: float = 0.0
 var max_resource: float = 100.0
+## "rage" / "energy" / "mana" for heroes (from the descriptor), empty for monsters.
+var resource_type: String = ""
+## Auto-attack reach from the descriptor; picks melee vs. ranged presentation.
+var attack_range: float = 2.4
 var active_statuses: Array = []
+## Server hotbar (`Protocol.normalize_hotbar`), slot -> remaining cooldown, and current cast.
+var abilities: Array = []
+var cooldowns: Dictionary = {}
+## Potion belt (`Protocol.normalize_belt`) and its group cooldowns (`{"potion": secs}`).
+var belt: Array = []
+var consumable_cooldowns: Dictionary = {}
+var casting: Dictionary = {}
 
 var _snapshots: Array[Dictionary] = []
 var _clock_secs: float = 0.0
+## Online play: snapshots carry server time and this clock says what server time to draw.
+## Without it (tests, tools) samples are stamped with `_clock_secs`.
+var render_clock: SnapshotClock = null
 var _is_selected: bool = false
 var _is_hovered: bool = false
 var _hit_flash_timer: float = 0.0
 var _wobble_timer: float = 0.0
 var _lunge_timer: float = 0.0
 var _visual_built: bool = false
+var _rig: CharacterRig = null
+var _last_pos: Vector3 = Vector3.ZERO
+var _move_speed: float = 0.0
+## Model height (m) and footprint radius (m); from the rig bounds, or the placeholder defaults.
+var _model_height: float = DEFAULT_MODEL_HEIGHT
+var _footprint: float = DEFAULT_FOOTPRINT
 
 var _model_root: Node3D = null
 var _body_meshes: Array[MeshInstance3D] = []
@@ -46,10 +79,22 @@ var _selection_ring_mat: StandardMaterial3D = null
 var _overhead_root: Node3D = null
 var _hp_fill_mesh: MeshInstance3D = null
 var _hp_fill_mat: StandardMaterial3D = null
+var _hp_trail_mesh: MeshInstance3D = null
 var _res_fill_mesh: MeshInstance3D = null
+var _res_fill_mat: StandardMaterial3D = null
+var _res_bg_mesh: MeshInstance3D = null
+var _bar_bg_mesh: MeshInstance3D = null
+## Displayed bar ratios ease toward the server values; the trail shows recent damage.
+var _hp_shown: float = -1.0
+var _hp_trail: float = -1.0
+var _trail_hold: float = 0.0
+var _res_shown: float = -1.0
 var _name_label: Label3D = null
 var _status_label: Label3D = null
 var _hit_flash_mat: StandardMaterial3D = null
+var _status_overlay: StandardMaterial3D = null
+var _shield_bubble: MeshInstance3D = null
+var _status_markers: Dictionary = {}
 
 
 func _ready() -> void:
@@ -61,10 +106,12 @@ func _ready() -> void:
 	_ensure_nodes()
 
 
-func configure(id: int, role: VisualRole, label: String) -> void:
+func configure(id: int, role: VisualRole, label: String, rig_id: String = "", entity_rank: String = "") -> void:
 	entity_id = id
-	var role_changed := (visual_role != role)
+	var role_changed := (visual_role != role) or (visual_rig_id != rig_id)
 	visual_role = role
+	visual_rig_id = rig_id
+	rank = entity_rank
 	display_name = label if not label.is_empty() else _default_label(id, role)
 	_ensure_nodes()
 	if role_changed or not _visual_built:
@@ -73,10 +120,12 @@ func configure(id: int, role: VisualRole, label: String) -> void:
 	_update_ring_visual()
 
 
-func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
+## `server_secs`: the snapshot's server time (see `SnapshotClock`); otherwise it is stamped
+## with the local clock.
+func push_snapshot(snap: Dictionary, now_secs: float = -1.0, server_secs: float = -1.0) -> void:
 	if now_secs >= 0.0:
 		_clock_secs = now_secs
-	var sample_time := _clock_secs
+	var sample_time := server_secs if server_secs >= 0.0 else _clock_secs
 	var next_pos: Vector3 = snap.get("pos", Vector3.ZERO)
 	var next_facing: float = float(snap.get("facing_radians", 0.0))
 
@@ -84,7 +133,21 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 	max_hp = maxf(1.0, float(snap.get("max_hp", max_hp)))
 	resource = float(snap.get("resource", resource))
 	max_resource = maxf(1.0, float(snap.get("max_resource", max_resource)))
+	var maybe_resource := str(snap.get("resource_type", ""))
+	if not maybe_resource.is_empty():
+		resource_type = maybe_resource
+	attack_range = float(snap.get("attack_range", attack_range))
 	active_statuses = snap.get("active_statuses", [])
+	var hotbar: Array = snap.get("abilities", [])
+	if not hotbar.is_empty():
+		abilities = hotbar
+	cooldowns = snap.get("cooldowns", {})
+	# Descriptors carry the belt, snapshots the belt's cooldowns.
+	if snap.has("consumables"):
+		belt = snap["consumables"]
+	if snap.has("consumable_cooldowns"):
+		consumable_cooldowns = snap["consumable_cooldowns"]
+	casting = snap.get("casting", {})
 
 	var maybe_name := str(snap.get("display_name", ""))
 	if not maybe_name.is_empty():
@@ -92,6 +155,7 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 
 	if _snapshots.is_empty():
 		position = next_pos
+		_last_pos = next_pos
 		rotation.y = next_facing
 		_snapshots.append({
 			"time": sample_time,
@@ -104,16 +168,38 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 			# Dash or waypoint teleport: clear stale samples and snap cleanly.
 			_snapshots.clear()
 			position = next_pos
+			_last_pos = next_pos
 			rotation.y = next_facing
-		_snapshots.append({
-			"time": sample_time,
-			"pos": next_pos,
-			"facing": next_facing,
-		})
+		var newest: Dictionary = _snapshots[_snapshots.size() - 1] if not _snapshots.is_empty() else {}
+		if not newest.is_empty() and sample_time <= float(newest["time"]):
+			# Same tick again (a descriptor beside its snapshot): newer data, same moment.
+			newest["pos"] = next_pos
+			newest["facing"] = next_facing
+		else:
+			_snapshots.append({
+				"time": sample_time,
+				"pos": next_pos,
+				"facing": next_facing,
+			})
 		while _snapshots.size() > MAX_SNAPSHOT_BUFFER:
 			_snapshots.pop_front()
 
 	_update_overhead_ui()
+	_update_status_visuals()
+
+
+func ability_for_slot(slot: String) -> Dictionary:
+	for a in abilities:
+		if str(a.get("slot", "")) == slot:
+			return a
+	return {}
+
+
+func ability_by_id(ability_id: String) -> Dictionary:
+	for a in abilities:
+		if str(a.get("ability_id", "")) == ability_id:
+			return a
+	return {}
 
 
 func set_selected(selected: bool) -> void:
@@ -126,13 +212,80 @@ func set_hovered(hovered: bool) -> void:
 	_update_ring_visual()
 
 
-func trigger_hit_feedback(is_crit: bool = false) -> void:
+## `flinch = false` (damage-over-time ticks) only flashes, so a cursed target keeps moving.
+func trigger_hit_feedback(is_crit: bool = false, flinch: bool = true) -> void:
 	_hit_flash_timer = 0.14 if is_crit else 0.09
-	_wobble_timer = 0.24 if is_crit else 0.16
+	if not flinch:
+		return
+	if _rig != null:
+		_rig.play_hit()
+	else:
+		_wobble_timer = 0.24 if is_crit else 0.16
+
+
+func is_ranged_attacker() -> bool:
+	return attack_range >= RANGED_ATTACK_MIN_RANGE
+
+
+## Where a ranged auto-attack bolt leaves from: in front of the chest, toward the facing.
+func get_cast_origin() -> Vector3:
+	var forward := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+	return global_position + Vector3.UP * (_model_height * 0.62) + forward * 0.55
 
 
 func trigger_attack_feedback() -> void:
-	_lunge_timer = 0.16
+	if _rig != null:
+		_rig.play_attack(is_ranged_attacker())
+	else:
+		_lunge_timer = 0.16
+
+
+func trigger_cast_feedback(ability_id: String) -> void:
+	if _rig != null:
+		_rig.play_cast(ability_id)
+	else:
+		_lunge_timer = 0.16
+
+
+## Level-up flourish: a golden pillar of light that rises and fades (presentation only).
+func trigger_level_up() -> void:
+	var pillar := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = _footprint * 0.9
+	mesh.bottom_radius = _footprint * 1.1
+	mesh.height = _model_height * 1.6
+	mesh.cap_top = false
+	mesh.cap_bottom = false
+	pillar.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(1.0, 0.82, 0.35, 0.55)
+	pillar.material_override = mat
+	pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pillar.position = Vector3(0.0, mesh.height * 0.5, 0.0)
+	add_child(pillar)
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(pillar, "scale", Vector3(1.6, 1.25, 1.6), 1.1).from(Vector3(0.4, 0.2, 0.4)).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tween.tween_property(mat, "albedo_color:a", 0.0, 1.1).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(pillar.queue_free)
+
+
+## Boss telegraph: play the matching signature clip timed so its impact lands on detonation.
+func trigger_telegraph_windup(skill_id: String, impact_in_secs: float) -> void:
+	if _rig != null:
+		_rig.play_cast_timed(skill_id, impact_in_secs)
+
+
+func trigger_cast_interrupted() -> void:
+	if _rig != null:
+		_rig.cancel_oneshot()
+
+
+func has_rig() -> bool:
+	return _rig != null
 
 
 func sample_interpolated_pose(render_time: float) -> Dictionary:
@@ -159,19 +312,46 @@ func sample_interpolated_pose(render_time: float) -> Dictionary:
 
 
 func get_head_world_position() -> Vector3:
-	return global_position + Vector3(0.0, 2.35, 0.0)
+	return global_position + Vector3(0.0, _model_height + 0.15, 0.0)
+
+
+func get_model_height() -> float:
+	return _model_height
+
+
+## Nameplate tint by monster rank; players and plain monsters keep the default white.
+static func rank_color(entity_rank: String) -> Color:
+	match entity_rank:
+		"elite":
+			return Color(1.0, 0.72, 0.28)
+		"boss":
+			return Color(1.0, 0.36, 0.42)
+	return Color(1, 1, 1)
 
 
 func _process(delta: float) -> void:
 	_clock_secs += delta
 	if not _snapshots.is_empty():
-		var pose := sample_interpolated_pose(_clock_secs - INTERPOLATION_DELAY_SECS)
+		var render_time := _clock_secs - INTERPOLATION_DELAY_SECS
+		if render_clock != null and render_clock.is_synced():
+			render_time = render_clock.render_time(SnapshotClock.local_now())
+		var pose := sample_interpolated_pose(render_time)
 		var target_pos: Vector3 = pose["pos"]
 		var target_facing: float = float(pose["facing"])
 		position = position.lerp(target_pos, clampf(delta * 26.0, 0.0, 1.0))
 		rotation.y = lerp_angle(rotation.y, target_facing, clampf(delta * 22.0, 0.0, 1.0))
 
+	if _rig != null:
+		var step := position - _last_pos
+		step.y = 0.0
+		var instant_speed := minf(step.length() / maxf(delta, 0.0001), 20.0)
+		_move_speed = lerpf(_move_speed, instant_speed, clampf(delta * 10.0, 0.0, 1.0))
+		_rig.set_dead(hp <= 0.0)
+		_rig.update_locomotion(_move_speed)
+	_last_pos = position
+
 	_animate_feedback(delta)
+	_animate_bars(delta)
 
 
 func _animate_feedback(delta: float) -> void:
@@ -181,7 +361,7 @@ func _animate_feedback(delta: float) -> void:
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
 		for mi in _body_meshes:
-			mi.material_overlay = _hit_flash_mat if _hit_flash_timer > 0.0 else null
+			mi.material_overlay = _hit_flash_mat if _hit_flash_timer > 0.0 else _status_overlay
 
 	var offset := Vector3.ZERO
 	var tilt := Vector3.ZERO
@@ -247,50 +427,13 @@ func _ensure_nodes() -> void:
 func _build_overhead_bars() -> void:
 	for child in _overhead_root.get_children():
 		child.queue_free()
-
-	# Backdrop strip
-	var bg_mat := StandardMaterial3D.new()
-	bg_mat.albedo_color = Color(0.07, 0.08, 0.11, 0.88)
-	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bg_mat.no_depth_test = true
-	var bg := MeshInstance3D.new()
-	var bg_quad := QuadMesh.new()
-	bg_quad.size = Vector2(1.48, 0.24)
-	bg.mesh = bg_quad
-	bg.material_override = bg_mat
-	_overhead_root.add_child(bg)
-
-	# HP Fill
-	_hp_fill_mat = StandardMaterial3D.new()
-	_hp_fill_mat.albedo_color = Color(0.24, 0.82, 0.42)
-	_hp_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_hp_fill_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_hp_fill_mat.no_depth_test = true
-	_hp_fill_mat.render_priority = 1
-	_hp_fill_mesh = MeshInstance3D.new()
-	var hp_quad := QuadMesh.new()
-	hp_quad.size = Vector2(1.4, 0.12)
-	_hp_fill_mesh.mesh = hp_quad
-	_hp_fill_mesh.material_override = _hp_fill_mat
-	_hp_fill_mesh.position = Vector3(0.0, 0.03, 0.0)
-	_overhead_root.add_child(_hp_fill_mesh)
-
-	# Resource Fill
-	var res_mat := StandardMaterial3D.new()
-	res_mat.albedo_color = Color(0.92, 0.62, 0.18)
-	res_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	res_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	res_mat.no_depth_test = true
-	res_mat.render_priority = 1
-	_res_fill_mesh = MeshInstance3D.new()
-	var res_quad := QuadMesh.new()
-	res_quad.size = Vector2(1.4, 0.055)
-	_res_fill_mesh.mesh = res_quad
-	_res_fill_mesh.material_override = res_mat
-	_res_fill_mesh.position = Vector3(0.0, -0.07, 0.0)
-	_overhead_root.add_child(_res_fill_mesh)
+	_bar_bg_mesh = _bar_quad(Vector2(BAR_WIDTH + 0.08, 0.17), Vector3(0.0, 0.03, 0.0), Color(0.05, 0.06, 0.08, 0.9), 1)
+	_hp_trail_mesh = _bar_quad(Vector2(BAR_WIDTH, 0.12), Vector3(0.0, 0.03, 0.0), Color(1.0, 0.86, 0.55), 2)
+	_hp_fill_mesh = _bar_quad(Vector2(BAR_WIDTH, 0.12), Vector3(0.0, 0.03, 0.0), Color(0.24, 0.82, 0.42), 3)
+	_hp_fill_mat = _hp_fill_mesh.material_override
+	_res_bg_mesh = _bar_quad(Vector2(BAR_WIDTH + 0.08, 0.08), Vector3(0.0, -0.085, 0.0), Color(0.05, 0.06, 0.08, 0.9), 1)
+	_res_fill_mesh = _bar_quad(Vector2(BAR_WIDTH, 0.05), Vector3(0.0, -0.085, 0.0), resource_color(resource_type), 3)
+	_res_fill_mat = _res_fill_mesh.material_override
 
 	# Name label above bar
 	_name_label = Label3D.new()
@@ -300,6 +443,7 @@ func _build_overhead_bars() -> void:
 	_name_label.pixel_size = 0.0055
 	_name_label.outline_size = 8
 	_name_label.position = Vector3(0.0, 0.28, 0.0)
+	_name_label.render_priority = 4
 	_overhead_root.add_child(_name_label)
 
 	# Active status badge line
@@ -311,6 +455,7 @@ func _build_overhead_bars() -> void:
 	_status_label.outline_size = 6
 	_status_label.modulate = Color(1.0, 0.84, 0.42)
 	_status_label.position = Vector3(0.0, 0.50, 0.0)
+	_status_label.render_priority = 4
 	_overhead_root.add_child(_status_label)
 
 
@@ -318,6 +463,20 @@ func _rebuild_low_poly_mesh() -> void:
 	for child in _model_root.get_children():
 		child.queue_free()
 	_body_meshes.clear()
+	_rig = null
+	_model_height = DEFAULT_MODEL_HEIGHT
+	_footprint = DEFAULT_FOOTPRINT
+
+	if visual_role != VisualRole.DUMMY:
+		_rig = CharacterRig.create(visual_rig_id)
+		if _rig != null:
+			_model_root.add_child(_rig)
+			_body_meshes.append_array(_rig.meshes)
+			_model_height = clampf(_rig.height(), 0.8, 8.0)
+			_footprint = clampf(_rig.footprint_radius(), 0.4, 4.0)
+			_visual_built = true
+			_fit_to_model()
+			return
 
 	match visual_role:
 		VisualRole.LOCAL_PLAYER, VisualRole.ALLY:
@@ -364,6 +523,26 @@ func _rebuild_low_poly_mesh() -> void:
 			_add_part(BoxMesh.new(), Vector3(0.32, 0.12, 0.12), Vector3(0.0, 1.76, 0.24), ember)
 
 	_visual_built = true
+	_fit_to_model()
+
+
+## Places the overhead UI just above the model and sizes the selection ring and click capsule
+## to its footprint, so a 3 m boss is as easy to read and click as a 1.5 m grovekin.
+func _fit_to_model() -> void:
+	if _overhead_root != null:
+		_overhead_root.position = Vector3(0.0, _model_height + 0.3, 0.0)
+		var plate := 1.35 if rank == "boss" else 1.0
+		_overhead_root.scale = Vector3.ONE * plate
+	if _selection_ring != null:
+		var ring := maxf(1.0, _footprint / 0.8)
+		_selection_ring.scale = Vector3(ring, 0.2, ring)
+	var click_shape := get_node_or_null("ClickBody/ClickShape") as CollisionShape3D
+	if click_shape != null and click_shape.shape is CapsuleShape3D:
+		var capsule := (click_shape.shape as CapsuleShape3D).duplicate() as CapsuleShape3D
+		capsule.radius = clampf(_footprint * 0.75, 0.5, 2.5)
+		capsule.height = maxf(capsule.radius * 2.0, _model_height)
+		click_shape.shape = capsule
+		click_shape.position = Vector3(0.0, _model_height * 0.5, 0.0)
 
 
 func _add_part(mesh: PrimitiveMesh, dims: Vector3, pos: Vector3, color: Color) -> void:
@@ -392,21 +571,24 @@ func _add_part(mesh: PrimitiveMesh, dims: Vector3, pos: Vector3, color: Color) -
 func _update_overhead_ui() -> void:
 	if _hp_fill_mesh == null:
 		return
-	var hp_ratio := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
-	_hp_fill_mesh.scale.x = maxf(0.001, hp_ratio)
-
-	if visual_role == VisualRole.LOCAL_PLAYER or visual_role == VisualRole.ALLY:
-		_hp_fill_mat.albedo_color = Color(0.22, 0.84, 0.44)
-	else:
-		_hp_fill_mat.albedo_color = Color(0.88, 0.24, 0.22)
-
-	var show_res := (visual_role == VisualRole.LOCAL_PLAYER or visual_role == VisualRole.ALLY)
+	var friendly := visual_role == VisualRole.LOCAL_PLAYER or visual_role == VisualRole.ALLY
+	_hp_fill_mat.albedo_color = Color(0.22, 0.84, 0.44) if friendly else Color(0.88, 0.24, 0.22)
+	# Corpses keep their name for a moment but lose the bars.
+	var alive := hp > 0.0
+	for mesh in [_bar_bg_mesh, _hp_trail_mesh, _hp_fill_mesh]:
+		mesh.visible = alive
+	var show_res := alive and friendly and max_resource > 1.0
+	_res_bg_mesh.visible = show_res
 	_res_fill_mesh.visible = show_res
-	if show_res:
-		var res_ratio := clampf(resource / maxf(1.0, max_resource), 0.0, 1.0)
-		_res_fill_mesh.scale.x = maxf(0.001, res_ratio)
+	_res_fill_mat.albedo_color = resource_color(resource_type)
+	if _hp_shown < 0.0:
+		_hp_shown = hp_ratio()
+		_hp_trail = _hp_shown
+		_res_shown = resource_ratio()
+		_apply_bar_ratios()
 
 	_name_label.text = display_name
+	_name_label.modulate = rank_color(rank)
 	if active_statuses.is_empty():
 		_status_label.text = ""
 	else:
@@ -418,6 +600,187 @@ func _update_overhead_ui() -> void:
 				var rem := float(st.get("remaining_secs", 0.0))
 				parts.append("%s x%d (%.1fs)" % [sid, stacks, rem])
 		_status_label.text = " | ".join(parts)
+
+
+func hp_ratio() -> float:
+	return clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
+
+
+func resource_ratio() -> float:
+	return clampf(resource / maxf(1.0, max_resource), 0.0, 1.0)
+
+
+func get_shown_hp_ratio() -> float:
+	return _hp_shown
+
+
+## Bars ease toward the latest server values (never past them): drops show at once with a
+## fading trail, heals and regen fill smoothly.
+func _animate_bars(delta: float) -> void:
+	if _hp_fill_mesh == null or _hp_shown < 0.0:
+		return
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam != null:
+		_overhead_root.global_basis = cam.global_basis
+	var hp_target := hp_ratio()
+	if hp_target < _hp_shown:
+		_hp_shown = hp_target
+		_trail_hold = TRAIL_HOLD_SECS
+	else:
+		_hp_shown = move_toward(_hp_shown, hp_target, delta * BAR_FILL_RATE)
+	if _trail_hold > 0.0:
+		_trail_hold -= delta
+	else:
+		_hp_trail = move_toward(_hp_trail, _hp_shown, delta * TRAIL_DRAIN_RATE)
+	_hp_trail = maxf(_hp_trail, _hp_shown)
+	_res_shown = move_toward(_res_shown, resource_ratio(), delta * BAR_FILL_RATE * 1.5)
+	_apply_bar_ratios()
+
+
+func _apply_bar_ratios() -> void:
+	_set_bar_ratio(_hp_fill_mesh, _hp_shown)
+	_set_bar_ratio(_hp_trail_mesh, _hp_trail)
+	_set_bar_ratio(_res_fill_mesh, _res_shown)
+
+
+## Left-anchored fill: scale the quad and slide it so its left edge stays put.
+static func _set_bar_ratio(mesh: MeshInstance3D, ratio: float) -> void:
+	var r := clampf(ratio, 0.0, 1.0)
+	mesh.scale.x = maxf(0.001, r)
+	mesh.position.x = -BAR_WIDTH * (1.0 - r) * 0.5
+
+
+func _bar_quad(size: Vector2, pos: Vector3, color: Color, priority: int) -> MeshInstance3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Transparent so render_priority orders background < trail < fill without depth testing.
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	mat.render_priority = priority
+	var mi := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = size
+	mi.mesh = quad
+	mi.material_override = mat
+	mi.position = pos
+	_overhead_root.add_child(mi)
+	return mi
+
+
+static func resource_color(kind: String) -> Color:
+	match kind:
+		"rage":
+			return Color(0.9, 0.26, 0.2)
+		"energy":
+			return Color(0.98, 0.84, 0.26)
+		"mana":
+			return Color(0.26, 0.52, 1.0)
+	return Color(0.92, 0.62, 0.18)
+
+
+static func resource_name(kind: String) -> String:
+	match kind:
+		"rage":
+			return "Rage"
+		"energy":
+			return "Energy"
+		"mana":
+			return "Mana"
+	return "Resource"
+
+
+## Status look comes from `AbilityVfx.STATUS_STYLES`; shields show as a bubble while they hold.
+func _update_status_visuals() -> void:
+	if _model_root == null:
+		return
+	var tint := Color(0, 0, 0, 0)
+	var shield := 0.0
+	var present := {}
+	for st in active_statuses:
+		if typeof(st) != TYPE_DICTIONARY:
+			continue
+		var sid := str(st.get("status_id", ""))
+		shield += float(st.get("shield", 0.0))
+		var style: Dictionary = AbilityVfx.STATUS_STYLES.get(sid, {})
+		if style.has("tint") and tint.a == 0.0:
+			tint = style["tint"]
+		if style.has("marker") or style.has("halo"):
+			present[sid] = style
+
+	var current_tint := _status_overlay.albedo_color if _status_overlay != null else Color(0, 0, 0, 0)
+	if tint != current_tint:
+		_status_overlay = null
+		if tint.a > 0.0:
+			_status_overlay = StandardMaterial3D.new()
+			_status_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_status_overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_status_overlay.albedo_color = tint
+		if _hit_flash_timer <= 0.0:
+			for mi in _body_meshes:
+				if is_instance_valid(mi):
+					mi.material_overlay = _status_overlay
+
+	_set_shield_bubble(shield > 0.0)
+
+	for sid in _status_markers.keys():
+		if not present.has(sid):
+			(_status_markers[sid] as Node3D).queue_free()
+			_status_markers.erase(sid)
+	var i := 0
+	for sid in present.keys():
+		if not _status_markers.has(sid):
+			_status_markers[sid] = _make_status_marker(present[sid])
+			add_child(_status_markers[sid])
+		var marker: Node3D = _status_markers[sid]
+		if not present[sid].has("halo"):
+			marker.position = Vector3(-0.3 + 0.3 * i, _model_height, 0.0)
+			i += 1
+
+
+func _set_shield_bubble(visible_now: bool) -> void:
+	if visible_now and _shield_bubble == null:
+		_shield_bubble = MeshInstance3D.new()
+		var sphere := SphereMesh.new()
+		sphere.radius = 1.05
+		sphere.height = 2.3
+		_shield_bubble.mesh = sphere
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = Color(1.0, 0.82, 0.35, 0.22)
+		_shield_bubble.material_override = mat
+		_shield_bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_shield_bubble.position = Vector3(0, 1.05, 0)
+		add_child(_shield_bubble)
+	elif not visible_now and _shield_bubble != null:
+		_shield_bubble.queue_free()
+		_shield_bubble = null
+
+
+static func _make_status_marker(style: Dictionary) -> Node3D:
+	var mi := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.no_depth_test = true
+	if style.has("halo"):
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.26
+		torus.outer_radius = 0.33
+		mi.mesh = torus
+		mat.albedo_color = style["halo"]
+		mi.position = Vector3(0, 2.02, 0)
+	else:
+		var prism := PrismMesh.new()
+		prism.size = Vector3(0.2, 0.24, 0.06)
+		mi.mesh = prism
+		mi.rotation = Vector3(0, 0, PI)
+		mat.albedo_color = style["marker"]
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
 
 
 func _update_ring_visual() -> void:
@@ -448,3 +811,19 @@ static func _default_label(id: int, role: VisualRole) -> String:
 			return "Dummy #%d" % id
 		_:
 			return "Entity #%d" % id
+
+
+## Belt entry `index` (0-based, keys 1-4), or `{}`.
+func belt_slot(index: int) -> Dictionary:
+	return belt[index] if index >= 0 and index < belt.size() else {}
+
+
+## After a `consumable_used` event: what the hero still carries (-1 = unlimited).
+func set_belt_quantity(item_template_id: String, remaining: int) -> void:
+	for slot in belt:
+		if str(slot.get("item_template_id", "")) == item_template_id:
+			slot["quantity"] = remaining
+
+
+func consumable_cooldown(slot: Dictionary) -> float:
+	return float(consumable_cooldowns.get(str(slot.get("cooldown_group", "")), 0.0))

@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use rpg_core::ids::{ClassId, LobbyId};
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::{
-    DerivedStats, PrimaryStats, available_stat_points, compute_derived_stats,
+    DerivedStats, PrimaryStats, StatModifier, available_stat_points, compute_derived_stats,
 };
 
 use crate::models::Account;
@@ -31,6 +31,8 @@ pub struct Character {
     pub alloc_intelligence: i32,
     #[default]
     pub unlocked_waypoints: Json<Vec<String>>,
+    #[default]
+    pub paid_respecs: i32,
     pub active_lobby_id: Option<Uuid>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -56,6 +58,14 @@ impl Character {
         available_stat_points(self.level_u8(), self.allocated_stats())
     }
 
+    /// Gold the next stat respec costs (`data/economy.toml`).
+    pub fn respec_cost(&self, registry: &GameRegistry) -> u64 {
+        registry
+            .economy
+            .respec
+            .cost(self.level_u8(), self.paid_respecs.max(0) as u32)
+    }
+
     pub fn is_in_active_lobby(&self) -> bool {
         self.active_lobby_id.is_some()
     }
@@ -65,15 +75,30 @@ impl Character {
     }
 
     pub fn derived_stats(&self, registry: &GameRegistry) -> Option<DerivedStats> {
+        self.derived_stats_with(registry, &[])
+    }
+
+    pub fn derived_stats_with(
+        &self,
+        registry: &GameRegistry,
+        modifiers: &[StatModifier],
+    ) -> Option<DerivedStats> {
         let class = registry.classes.get(&ClassId::new(&self.class_id))?;
+        // Same layering as Layer 2: milestone passives first, then gear.
+        let mut all = registry.milestone_passive_modifiers(class, self.level_u8());
+        all.extend_from_slice(modifiers);
 
         Some(compute_derived_stats(
             self.level_u8(),
             class.base_stats,
             class.stats_per_level,
             self.allocated_stats(),
-            &[],
+            &all,
         ))
+    }
+
+    pub fn gold_u64(&self) -> u64 {
+        self.gold.max(0) as u64
     }
 }
 

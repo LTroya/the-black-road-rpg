@@ -27,6 +27,26 @@ Stylized low-poly 3D Godot 4 thin client for **Black Road RPG** (Milestone 1: *"
 ### Standalone (Offline Local 30 Hz Mock)
 Launching `godot --path client-godot scenes/main.tscn` without `--ws=` or `BLACK_ROAD_WS_URL` starts in **Local Mock** mode (isolated behind `GameTransport`) so click-to-move, interpolation, target dummies, and floating damage numbers work immediately even without a running server.
 
+### Character Showcase (rigged heroes)
+Hero models live in `assets/models/characters/rig_<class_id>.glb` (built by `assets/characters/_kit`, see `assets/characters/README.md`). `WorldEntity` loads the rig named by the entity's `visual_rig_id` through `CharacterRig` and picks Idle/Run/Attack_Slash/Hit/Death/signature clips from server state; without a `.glb` it falls back to the primitive silhouette.
+
+```bash
+# All heroes side by side cycling every clip (Space pause, ←/→ clip, 1-9 jump, R turntable)
+godot --path client-godot res://scenes/tools/character_showcase.tscn
+# Save one PNG per clip and quit
+godot --path client-godot res://scenes/tools/character_showcase.tscn -- --shots=/abs/out/dir
+```
+After rebuilding a `.glb`, run `godot --headless --path client-godot --import` (or open the editor) so Godot reimports it.
+
+### Downloadable Builds (served at `https://blackroad.brokenbutfine.xyz/downloads/`)
+```bash
+scripts/export-windows.sh   # -> dist/BlackRoadRPG-windows-x86_64.zip
+scripts/export-linux.sh     # -> dist/BlackRoadRPG-linux-x86_64.tar.gz
+```
+- `dist/` is mounted read-only into the `app` container, so a re-export is live immediately (no rebuild). `/downloads` is sent with `Cache-Control: no-cache` so Cloudflare never serves a stale build; still bump `CLIENT_BUILD` in `crates/control-plane/resources/js/pages/Welcome.tsx` when you want to bust old browser/edge copies.
+- Exported builds (`OS.has_feature("template")`) connect to `wss://blackroad.brokenbutfine.xyz/ws` by default; pass `-- --mock` for the offline sandbox or `-- --ws=<url>` for another server.
+- Needs Godot 4.7.2 export templates for Windows and Linux x86_64 in `~/.local/share/godot/export_templates/4.7.2.stable/`.
+
 ### Run Headless Verification Suite
 ```bash
 # Offline unit + scene integration tests

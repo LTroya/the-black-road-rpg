@@ -72,6 +72,30 @@ static func intent_attack_entity(entity_id: int) -> Dictionary:
 	}
 
 
+## "A + click": walk toward `world_pos` fighting the nearest hostile on the way (the server
+## picks every target).
+static func intent_attack_move(world_pos: Vector3) -> Dictionary:
+	return {
+		"type": "attack_move",
+		"pos": vec2_dict(world_pos),
+	}
+
+
+## Sandbox heroes: wear an item from the room-only sandbox bag (`uid` from `sandbox_bag_updated`).
+static func intent_equip_sandbox_item(uid: int) -> Dictionary:
+	return {
+		"type": "equip_sandbox_item",
+		"uid": uid,
+	}
+
+
+static func intent_unequip_sandbox_item(slot: String) -> Dictionary:
+	return {
+		"type": "unequip_sandbox_item",
+		"slot": slot,
+	}
+
+
 static func intent_stop() -> Dictionary:
 	return {
 		"type": "stop",
@@ -104,10 +128,23 @@ static func intent_cast_ability(slot: String, target: Dictionary) -> Dictionary:
 	}
 
 
-static func intent_use_consumable(item_instance_id: String) -> Dictionary:
+## Drink a potion / elixir from the belt (by template; the server checks stock and cooldown).
+## Spend stat points on the live hero, e.g. `{"strength": 1}` (the room checks the budget).
+static func intent_allocate_stats(points: Dictionary) -> Dictionary:
+	return {
+		"type": "allocate_stats",
+		"points": {
+			"strength": int(points.get("strength", 0)),
+			"agility": int(points.get("agility", 0)),
+			"intelligence": int(points.get("intelligence", 0)),
+		},
+	}
+
+
+static func intent_use_consumable(item_template_id: String) -> Dictionary:
 	return {
 		"type": "use_consumable",
-		"item_instance_id": item_instance_id,
+		"item_template_id": item_template_id,
 	}
 
 
@@ -115,6 +152,14 @@ static func intent_travel_waypoint(destination_zone: String) -> Dictionary:
 	return {
 		"type": "travel_waypoint",
 		"destination_zone": destination_zone,
+	}
+
+
+## Uses a Titan altar; the server checks distance and takes the summoning stone.
+static func intent_awaken_titan(boss_id: String) -> Dictionary:
+	return {
+		"type": "awaken_titan",
+		"boss_id": boss_id,
 	}
 
 
@@ -195,6 +240,82 @@ static func normalize_welcome(dict: Dictionary) -> Dictionary:
 		"zone_id": str(dict.get("zone_id", "sanctuary_town")),
 		"room_id": str(dict.get("room_id", "")),
 		"entities": descriptors,
+		"waypoint": normalize_waypoint(dict.get("waypoint", null)),
+		"quests": dict.get("quests", []) if typeof(dict.get("quests")) == TYPE_ARRAY else [],
+		"altars": normalize_altars(dict.get("altars", [])),
+		"obstacles": normalize_obstacles(dict.get("obstacles", [])),
+	}
+
+
+## The zone's solid scenery (`ObstacleDef`s) exactly as the server collides against it:
+## `shape` "circle" uses `radius`; "rect" uses `half_x` / `half_z` turned by `rotation`
+## (radians, the same as a Node3D's `rotation.y`).
+static func normalize_obstacles(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		var shape := str(d.get("shape", "circle"))
+		if shape != "circle" and shape != "rect":
+			continue
+		out.append({
+			"kind": str(d.get("kind", "")),
+			"shape": shape,
+			"pos": vec2_from_dict(d.get("pos", {})),
+			"radius": float(d.get("radius", 0.0)),
+			"half_x": float(d.get("half_x", 0.0)),
+			"half_z": float(d.get("half_z", 0.0)),
+			"rotation": deg_to_rad(float(d.get("rotation_deg", 0.0))),
+		})
+	return out
+
+
+## `AltarView`s of the zone's Titans. `stones_carried` is -1 for sandbox heroes (free awakening).
+static func normalize_altars(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		var stones: Variant = d.get("stones_carried", null)
+		out.append({
+			"boss_id": str(d.get("boss_id", "")),
+			"display_name": str(d.get("display_name", "")),
+			"pos": vec2_from_dict(d.get("pos", {})),
+			"use_radius": float(d.get("use_radius", 4.5)),
+			"summoning_item_id": str(d.get("summoning_item_id", "")),
+			"summoning_item_name": str(d.get("summoning_item_name", "")),
+			"ready": bool(d.get("ready", false)),
+			"stones_carried": -1 if stones == null else int(stones),
+		})
+	return out
+
+
+## `WaypointView` (`{}` when the zone has no stone): position, use radius and destinations.
+static func normalize_waypoint(raw: Variant) -> Dictionary:
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	var d: Dictionary = raw
+	var destinations: Array = []
+	for opt in d.get("destinations", []):
+		if typeof(opt) != TYPE_DICTIONARY:
+			continue
+		destinations.append({
+			"zone_id": str(opt.get("zone_id", "")),
+			"display_name": str(opt.get("display_name", opt.get("zone_id", ""))),
+			"route": str(opt.get("route", "road")),
+			"recommended_level_min": int(opt.get("recommended_level_min", 1)),
+			"recommended_level_max": int(opt.get("recommended_level_max", 1)),
+		})
+	return {
+		"pos": vec2_from_dict(d.get("pos", {})),
+		"use_radius": float(d.get("use_radius", 4.5)),
+		"destinations": destinations,
 	}
 
 
@@ -211,7 +332,11 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"class_id": str(kind_dict.get("class_id", "")),
 		"visual_rig_id": str(kind_dict.get("visual_rig_id", "")),
 		"level": int(kind_dict.get("level", 1)),
+		"xp": normalize_xp(kind_dict.get("xp", {})),
+		"resource_type": str(kind_dict.get("resource_type", "") if kind_dict.get("resource_type") != null else ""),
 		"boss_id": str(kind_dict.get("boss_id", "") if kind_dict.get("boss_id") != null else ""),
+		"monster_id": str(kind_dict.get("monster_id", "")),
+		"rank": str(kind_dict.get("rank", "")),
 		"pos": vec2_from_dict(raw.get("pos", {})),
 		"facing_radians": float(raw.get("facing_radians", 0.0)),
 		"hp": float(raw.get("hp", 100.0)),
@@ -221,7 +346,67 @@ static func normalize_entity_descriptor(raw: Dictionary) -> Dictionary:
 		"attack_range": float(raw.get("attack_range", 2.4)),
 		"move_speed": float(raw.get("move_speed", 6.5)),
 		"active_statuses": [],
+		"abilities": normalize_hotbar(raw.get("abilities", [])),
+		"consumables": normalize_belt(raw.get("consumables", [])),
 	}
+
+
+## `ConsumableSlotInfo`s of a hero's potion belt; `quantity` -1 = unlimited (sandbox heroes).
+static func normalize_belt(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		var quantity: Variant = d.get("quantity", null)
+		out.append({
+			"item_template_id": str(d.get("item_template_id", "")),
+			"display_name": str(d.get("display_name", d.get("item_template_id", ""))),
+			"description": str(d.get("description", "")),
+			"rarity": str(d.get("rarity", "common")),
+			"quantity": -1 if quantity == null else int(quantity),
+			"cooldown_group": str(d.get("cooldown_group", "")),
+			"cooldown_secs": float(d.get("cooldown_secs", 0.0)),
+			"required_level": int(d.get("required_level", 1)),
+		})
+	return out
+
+
+## `XpProgress` (presentation copy of the server's level curve: the client never computes XP).
+static func normalize_xp(raw: Variant) -> Dictionary:
+	var d: Dictionary = raw if typeof(raw) == TYPE_DICTIONARY else {}
+	return {
+		"level": maxi(1, int(d.get("level", 1))),
+		"total_xp": int(d.get("total_xp", 0)),
+		"into_level": int(d.get("into_level", 0)),
+		"to_next": int(d.get("to_next", 0)),
+	}
+
+
+## Server-provided hotbar (`AbilitySlotInfo`), so the HUD never needs local ability data.
+static func normalize_hotbar(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		out.append({
+			"slot": str(d.get("slot", "")).to_lower(),
+			"ability_id": str(d.get("ability_id", "")),
+			"display_name": str(d.get("display_name", "")),
+			"target_type": str(d.get("target_type", "")),
+			"range": float(d.get("range", 0.0)),
+			"radius": float(d.get("radius", 0.0)),
+			"cast_time_secs": float(d.get("cast_time_secs", 0.0)),
+			"cooldown_secs": float(d.get("cooldown_secs", 0.0)),
+			"resource_cost": float(d.get("resource_cost", 0.0)),
+			"vfx_id": str(d.get("vfx_id", "")),
+		})
+	return out
 
 
 static func _parse_snapshot_dict(dict: Dictionary) -> ParsedServerMessage:
@@ -263,7 +448,32 @@ static func normalize_entity_snapshot(raw: Dictionary) -> Dictionary:
 		"resource": float(raw.get("resource", 0.0)),
 		"max_resource": maxf(1.0, float(raw.get("max_resource", 100.0))),
 		"active_statuses": statuses,
+		"cooldowns": _normalize_cooldowns(raw.get("cooldowns", [])),
+		"consumable_cooldowns": _normalize_group_cooldowns(raw.get("consumable_cooldowns", [])),
+		"casting": raw.get("casting", {}) if typeof(raw.get("casting")) == TYPE_DICTIONARY else {},
 	}
+
+
+## `[{cooldown_group, remaining_secs}]` -> `{"potion": 12.5}` (absent group = ready).
+static func _normalize_group_cooldowns(raw: Variant) -> Dictionary:
+	var out := {}
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) == TYPE_DICTIONARY:
+			out[str(entry.get("cooldown_group", ""))] = float(entry.get("remaining_secs", 0.0))
+	return out
+
+
+## `[{slot, remaining_secs}]` -> `{"q": 3.2, ...}` (absent slot = ready).
+static func _normalize_cooldowns(raw: Variant) -> Dictionary:
+	var out := {}
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for entry in raw:
+		if typeof(entry) == TYPE_DICTIONARY:
+			out[str(entry.get("slot", "")).to_lower()] = float(entry.get("remaining_secs", 0.0))
+	return out
 
 
 static func vec2_from_dict(d: Variant) -> Vector3:

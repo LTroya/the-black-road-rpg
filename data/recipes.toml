@@ -58,3 +58,170 @@ quantity = 1
 [[recipes.ingredients]]
 item_template_id = "mat_phoenix_ash"
 quantity = 2
+
+# -----------------------------------------------------------------------------
+# Ashen Road starter recipes (profession level 1+), fed by Grovekin / Mossback loot.
+
+[[recipes]]
+id = "forge_grovewarden_cudgel"
+display_name = "Forge Grovewarden Cudgel"
+profession = "blacksmith"
+required_profession_level = 1
+profession_xp_gain = 250
+output_item_id = "grovewarden_cudgel"
+output_quantity = 1
+output_bind_policy = { type = "bind_on_equip" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_living_bark"
+quantity = 6
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 2
+
+[[recipes]]
+id = "forge_rootwood_buckler"
+display_name = "Forge Rootwood Buckler"
+profession = "blacksmith"
+required_profession_level = 2
+profession_xp_gain = 300
+output_item_id = "rootwood_buckler"
+output_quantity = 1
+output_bind_policy = { type = "bind_on_equip" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_living_bark"
+quantity = 8
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 3
+
+[[recipes]]
+id = "craft_grovewarden_barkmail"
+display_name = "Craft Grovewarden Barkmail"
+profession = "armorsmith"
+required_profession_level = 1
+profession_xp_gain = 250
+output_item_id = "grovewarden_barkmail"
+output_quantity = 1
+output_bind_policy = { type = "bind_on_equip" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_living_bark"
+quantity = 10
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 3
+
+[[recipes]]
+id = "craft_grovewarden_treads"
+display_name = "Craft Grovewarden Treads"
+profession = "armorsmith"
+required_profession_level = 1
+profession_xp_gain = 200
+output_item_id = "grovewarden_treads"
+output_quantity = 1
+output_bind_policy = { type = "bind_on_equip" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_living_bark"
+quantity = 5
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 1
+
+[[recipes]]
+id = "cut_amber_signet"
+display_name = "Cut Amber Signet"
+profession = "jewelcrafter"
+required_profession_level = 1
+profession_xp_gain = 300
+output_item_id = "amber_signet"
+output_quantity = 1
+output_bind_policy = { type = "unbound" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 4
+
+[[recipes.ingredients]]
+item_template_id = "mat_mossheart_core"
+quantity = 1
+
+# --- Alchemy: potions and elixirs (Alchemist) ---
+
+[[recipes]]
+id = "brew_minor_healing_draught"
+display_name = "Brew Minor Healing Draughts"
+profession = "alchemist"
+required_profession_level = 1
+profession_xp_gain = 120
+output_item_id = "draught_minor_healing"
+output_quantity = 3
+output_bind_policy = { type = "unbound" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_living_bark"
+quantity = 2
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 1
+
+[[recipes]]
+id = "brew_restoration_draught"
+display_name = "Brew Restoration Draughts"
+profession = "alchemist"
+required_profession_level = 1
+profession_xp_gain = 120
+output_item_id = "draught_restoration"
+output_quantity = 3
+output_bind_policy = { type = "unbound" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 2
+
+[[recipes.ingredients]]
+item_template_id = "mat_living_bark"
+quantity = 1
+
+[[recipes]]
+id = "brew_elixir_of_the_grove"
+display_name = "Brew Elixirs of the Grove"
+profession = "alchemist"
+required_profession_level = 10
+profession_xp_gain = 300
+output_item_id = "elixir_of_the_grove"
+output_quantity = 2
+output_bind_policy = { type = "unbound" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_mossheart_core"
+quantity = 1
+
+[[recipes.ingredients]]
+item_template_id = "mat_living_bark"
+quantity = 4
+
+[[recipes]]
+id = "brew_healing_draught"
+display_name = "Brew Healing Draughts"
+profession = "alchemist"
+required_profession_level = 20
+profession_xp_gain = 400
+output_item_id = "draught_healing"
+output_quantity = 3
+output_bind_policy = { type = "unbound" }
+
+[[recipes.ingredients]]
+item_template_id = "mat_phoenix_ash"
+quantity = 1
+
+[[recipes.ingredients]]
+item_template_id = "mat_amber_resin"
+quantity = 2

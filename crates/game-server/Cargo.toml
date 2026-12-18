@@ -9,6 +9,9 @@ description = "Layer 2 pure-Rust 30 Hz authoritative simulation and WebSocket se
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 futures-util = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 rmp-serde = "1.3"
 rpg-core = { path = "../rpg-core" }
 serde.workspace = true

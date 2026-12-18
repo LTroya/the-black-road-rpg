@@ -1,4 +1,5 @@
-use app::models::{Account, Character, Lobby};
+use app::models::{Account, Character, Container, Item, Lobby, Slot};
+use laravel::db::{self, col, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -39,6 +40,7 @@ async fn accounts_can_create_list_view_and_delete_characters_with_derived_stats(
         .assert_json_path("class_id", "spartan_warlord")
         .assert_json_path("level", 1)
         .assert_json_path("available_stat_points", 0)
+        .assert_json_path("xp_progress.to_next", rpg_core::progression::xp_to_next_level(1))
         .assert_json_path("derived_stats.primary.strength", 22)
         .assert_json_path("unlocked_waypoints.0", "sanctuary_town");
 
@@ -220,6 +222,180 @@ async fn characters_in_an_active_lobby_cannot_be_mutated_or_deleted(
         .acting_as(&account)
         .await
         .assert_status(409);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_trader_keeps_its_ledger_history_but_open_commissions_block_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let trader = create!(Character::factory() { account: &account, gold: 100_i64 }).await?;
+    let partner = create!(Character::factory() { account: &account }).await?;
+    let crafter = create!(Character::factory() { account: &account }).await?;
+
+    let response = app
+        .post("/api/trades")
+        .acting_as(&account)
+        .json(json!({ "initiator_id": trader.id, "recipient_id": partner.id, "offered_gold": 10 }))
+        .await;
+    let trade_id = response.assert_created().json()["id"].as_str().unwrap().to_owned();
+    app.post(format!("/api/trades/{trade_id}/acceptance"))
+        .acting_as(&account)
+        .await
+        .assert_ok();
+
+    app.delete(format!("/api/characters/{}", trader.id))
+        .acting_as(&account)
+        .await
+        .assert_no_content();
+    app.assert_model_missing(&trader).await;
+    app.assert_database_has(
+        "trade_ledger",
+        json!({
+            "character_a_id": trader.id.to_string(),
+            "character_a_name": trader.name,
+            "character_b_id": partner.id.to_string(),
+            "character_b_name": partner.name,
+            "a_to_b_gold": 10,
+        }),
+    )
+    .await;
+
+    db::table("craft_orders")
+        .insert(values! {
+            id: laravel::str::uuid7(),
+            requester_id: crafter.id,
+            recipe_id: "forge_grovewarden_cudgel",
+            status: "open",
+        })
+        .await?;
+    app.delete(format!("/api/characters/{}", crafter.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409)
+        .assert_see("open commissions");
+
+    db::table("craft_orders")
+        .filter(col("requester_id").eq(crafter.id))
+        .update(values! { status: "cancelled" })
+        .await?;
+    app.delete(format!("/api/characters/{}", crafter.id))
+        .acting_as(&account)
+        .await
+        .assert_no_content();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn respecs_past_the_free_levels_cost_rising_gold(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let character = Character::factory()
+        .for_(Character::account, &account)
+        .level(10)
+        .create()
+        .await?;
+    db::table("characters")
+        .filter(col("id").eq(character.id))
+        .update(values! { gold: 400_i64, alloc_strength: 6_i32 })
+        .await?;
+
+    app.get(format!("/api/characters/{}", character.id))
+        .acting_as(&account)
+        .await
+        .assert_json_path("respec_cost_gold", 170);
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_ok()
+        .assert_json_path("gold", 230)
+        .assert_json_path("alloc_strength", 0)
+        .assert_json_path("paid_respecs", 1)
+        .assert_json_path("respec_cost_gold", 212);
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409)
+        .assert_see("no allocated stat points");
+
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "agility": 4 }))
+        .await
+        .assert_ok();
+    db::table("characters")
+        .filter(col("id").eq(character.id))
+        .update(values! { gold: 100_i64 })
+        .await?;
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_status(409)
+        .assert_see("costs 212 gold");
+    let unchanged = Character::find_or_fail(character.id).await?;
+    assert_eq!((unchanged.gold, unchanged.alloc_agility, unchanged.paid_respecs), (100, 4, 1));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_respec_takes_off_gear_the_hero_can_no_longer_wear(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let character = create!(Character::factory().class("cleric").level(45) { account: &account, gold: 100_000 }).await?;
+    // A level 45 cleric has 54 strength of its own; the helm needs 75.
+    app.post(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .json(json!({ "strength": 30 }))
+        .await
+        .assert_ok();
+    let helm = Item::factory()
+        .for_(Item::owner, &character)
+        .template("adamantium_helm")
+        .equipped(Slot::Helm)
+        .create()
+        .await?;
+    let cudgel = Item::factory()
+        .for_(Item::owner, &character)
+        .template("grovewarden_cudgel")
+        .equipped(Slot::Weapon)
+        .create()
+        .await?;
+
+    app.delete(format!("/api/characters/{}/stats", character.id))
+        .acting_as(&account)
+        .await
+        .assert_ok()
+        .assert_json_path("alloc_strength", 0);
+
+    let helm = Item::find_or_fail(helm.id).await?;
+    assert_eq!((helm.container, helm.equip_slot), (Container::Backpack, None));
+    let cudgel = Item::find_or_fail(cudgel.id).await?;
+    assert_eq!((cudgel.container, cudgel.equip_slot), (Container::Equipped, Some(Slot::Weapon)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_sheet_counts_milestone_passives_like_the_game_server(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let mut block = Vec::new();
+    for level in [14, 15] {
+        let hero = Character::factory()
+            .for_(Character::account, &account)
+            .class("spartan_warlord")
+            .level(level)
+            .create()
+            .await?;
+        let sheet = app.get(format!("/api/characters/{}", hero.id)).acting_as(&account).await;
+        block.push(sheet.assert_ok().json()["derived_stats"]["block_chance"].as_f64().unwrap());
+    }
+
+    // Phalanx Mastery unlocks at level 15: +15% block chance on the web sheet too.
+    assert!((block[1] - block[0] - 0.15).abs() < 1e-4, "{block:?}");
 
     Ok(())
 }

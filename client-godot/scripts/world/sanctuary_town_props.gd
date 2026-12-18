@@ -3,12 +3,14 @@ extends Node3D
 ## Builds stylized low-poly Sanctuary Outpost props (cobblestone Black Road path,
 ## courtyard walls, waypoint dais, warm flickering braziers, and training rack accents)
 ## using pure built-in meshes & StandardMaterial3D for frictionless cross-platform export.
+##
+## The solid architecture (pillars, walls, braziers, crates) is drawn from the server's
+## `Welcome.obstacles` in `build_obstacles`, exactly where the server collides.
 
 const PROP_ROOT_NAME := "GeneratedProps"
 
 var _flame_lights: Array[OmniLight3D] = []
 var _flame_meshes: Array[MeshInstance3D] = []
-var _waypoint_crystal: MeshInstance3D = null
 var _time: float = 0.0
 
 
@@ -27,9 +29,6 @@ func _process(delta: float) -> void:
 		if is_instance_valid(flame):
 			var s := 1.0 + sin(_time * 9.5 + float(i) * 2.1) * 0.1
 			flame.scale = Vector3(1.0, s, 1.0)
-	if is_instance_valid(_waypoint_crystal):
-		_waypoint_crystal.rotation.y += delta * 0.85
-		_waypoint_crystal.position.y = 1.65 + sin(_time * 2.2) * 0.14
 
 
 func _build_courtyard() -> void:
@@ -39,7 +38,6 @@ func _build_courtyard() -> void:
 
 	_flame_lights.clear()
 	_flame_meshes.clear()
-	_waypoint_crystal = null
 
 	var root := Node3D.new()
 	root.name = PROP_ROOT_NAME
@@ -48,9 +46,6 @@ func _build_courtyard() -> void:
 	var mat_stone_dark := _make_mat(Color(0.18, 0.19, 0.23), 0.92, 0.05)
 	var mat_stone_mid := _make_mat(Color(0.28, 0.29, 0.34), 0.88, 0.05)
 	var mat_road := _make_mat(Color(0.13, 0.13, 0.16), 0.95, 0.04)
-	var mat_trim_gold := _make_mat(Color(0.76, 0.58, 0.26), 0.45, 0.55)
-	var mat_wood := _make_mat(Color(0.32, 0.21, 0.13), 0.9, 0.0)
-	var mat_iron := _make_mat(Color(0.22, 0.24, 0.28), 0.42, 0.72)
 
 	# Stylized dark obsidian "Black Road" stone strip running north-south through town.
 	_add_box(root, Vector3(0.0, 0.015, 0.0), Vector3(5.2, 0.03, 38.0), mat_road)
@@ -58,49 +53,42 @@ func _build_courtyard() -> void:
 	_add_cylinder(root, Vector3(0.0, 0.025, -1.0), 8.2, 8.5, 0.05, 16, mat_stone_mid)
 	_add_cylinder(root, Vector3(0.0, 0.035, -1.0), 7.5, 7.6, 0.04, 16, mat_stone_dark)
 
-	# Courtyard perimeter pillars & low stone walls (framing the 18x18 playable yard).
-	var pillar_coords := [
-		Vector3(-12.0, 0.0, -11.0),
-		Vector3(12.0, 0.0, -11.0),
-		Vector3(-12.0, 0.0, 11.0),
-		Vector3(12.0, 0.0, 11.0),
-		Vector3(-12.0, 0.0, 0.0),
-		Vector3(12.0, 0.0, 0.0),
-		Vector3(-5.0, 0.0, -11.0),
-		Vector3(5.0, 0.0, -11.0),
-	]
-	for p in pillar_coords:
-		_add_pillar(root, p, mat_stone_mid, mat_stone_dark, mat_trim_gold)
-
-	# Low perimeter stone curbs along north, west, east edges.
-	_add_box(root, Vector3(-12.0, 0.45, 0.0), Vector3(0.9, 0.9, 22.0), mat_stone_dark)
-	_add_box(root, Vector3(12.0, 0.45, 0.0), Vector3(0.9, 0.9, 22.0), mat_stone_dark)
-	_add_box(root, Vector3(-8.5, 0.45, -11.0), Vector3(7.0, 0.9, 0.9), mat_stone_dark)
-	_add_box(root, Vector3(8.5, 0.45, -11.0), Vector3(7.0, 0.9, 0.9), mat_stone_dark)
-
-	# Four glowing warm braziers around the training ring.
-	var brazier_coords := [
-		Vector3(-7.6, 0.0, -7.2),
-		Vector3(7.6, 0.0, -7.2),
-		Vector3(-7.6, 0.0, 5.2),
-		Vector3(7.6, 0.0, 5.2),
-	]
-	for b in brazier_coords:
-		_add_brazier(root, b, mat_iron, mat_stone_dark)
-
-	# Sanctuary Waypoint Dais (west side of the courtyard).
-	_add_waypoint(root, Vector3(-8.5, 0.0, -1.0), mat_stone_mid, mat_trim_gold)
-
-	# Weapon rack & crate cluster on east side for classic WC3 town training camp flavor.
-	_add_box(root, Vector3(9.2, 0.55, -2.5), Vector3(1.1, 1.1, 1.1), mat_wood)
-	_add_box(root, Vector3(9.6, 0.4, -1.1), Vector3(0.8, 0.8, 0.8), mat_wood)
-	_add_box(root, Vector3(9.2, 1.4, -2.5), Vector3(0.6, 0.6, 0.6), mat_wood)
+	# The waypoint dais (west side) is a `WaypointStone` placed from the server's `waypoint_pos`.
 
 
-func _add_pillar(parent: Node3D, pos: Vector3, mat_body: Material, mat_base: Material, mat_trim: Material) -> void:
-	_add_box(parent, pos + Vector3(0.0, 0.35, 0.0), Vector3(1.6, 0.7, 1.6), mat_base)
-	_add_box(parent, pos + Vector3(0.0, 2.2, 0.0), Vector3(1.1, 3.0, 1.1), mat_body)
-	_add_box(parent, pos + Vector3(0.0, 3.85, 0.0), Vector3(1.5, 0.35, 1.5), mat_trim)
+## One prop per server obstacle: courtyard pillars, low stone walls, braziers and crates.
+func build_obstacles(obstacles: Array) -> void:
+	var root := ObstacleProps.reset_root(self)
+	# Every flame belongs to a brazier obstacle, rebuilt below.
+	_flame_lights.clear()
+	_flame_meshes.clear()
+	var mat_stone_dark := _make_mat(Color(0.18, 0.19, 0.23), 0.92, 0.05)
+	var mat_stone_mid := _make_mat(Color(0.28, 0.29, 0.34), 0.88, 0.05)
+	var mat_trim_gold := _make_mat(Color(0.76, 0.58, 0.26), 0.45, 0.55)
+	var mat_wood := _make_mat(Color(0.32, 0.21, 0.13), 0.9, 0.0)
+	var mat_iron := _make_mat(Color(0.22, 0.24, 0.28), 0.42, 0.72)
+	for o in obstacles:
+		var size := ObstacleProps.footprint(o)
+		var pivot := ObstacleProps.pivot(root, o)
+		match str(o.get("kind", "")):
+			"pillar":
+				_add_pillar(pivot, Vector3.ZERO, size, mat_stone_mid, mat_stone_dark, mat_trim_gold)
+			"wall":
+				_add_box(pivot, Vector3(0.0, 0.45, 0.0), Vector3(size.x, 0.9, size.y), mat_stone_dark)
+			"brazier":
+				_add_brazier(pivot, Vector3.ZERO, mat_iron, mat_stone_dark)
+			"crate":
+				_add_box(pivot, Vector3(0.0, size.y * 0.5, 0.0), Vector3(size.x, size.y, size.y), mat_wood)
+				if size.x >= 1.0:
+					_add_box(pivot, Vector3(0.0, size.y + 0.3, 0.0), Vector3(0.6, 0.6, 0.6), mat_wood)
+			_:
+				ObstacleProps.add_fallback_at(pivot, o, mat_stone_mid)
+
+
+func _add_pillar(parent: Node3D, pos: Vector3, base: Vector2, mat_body: Material, mat_base: Material, mat_trim: Material) -> void:
+	_add_box(parent, pos + Vector3(0.0, 0.35, 0.0), Vector3(base.x, 0.7, base.y), mat_base)
+	_add_box(parent, pos + Vector3(0.0, 2.2, 0.0), Vector3(base.x * 0.69, 3.0, base.y * 0.69), mat_body)
+	_add_box(parent, pos + Vector3(0.0, 3.85, 0.0), Vector3(base.x * 0.94, 0.35, base.y * 0.94), mat_trim)
 
 
 func _add_brazier(parent: Node3D, pos: Vector3, mat_iron: Material, mat_base: Material) -> void:
@@ -134,34 +122,6 @@ func _add_brazier(parent: Node3D, pos: Vector3, mat_iron: Material, mat_base: Ma
 	light.omni_attenuation = 1.4
 	parent.add_child(light)
 	_flame_lights.append(light)
-
-
-func _add_waypoint(parent: Node3D, pos: Vector3, mat_stone: Material, mat_gold: Material) -> void:
-	_add_cylinder(parent, pos + Vector3(0.0, 0.18, 0.0), 1.65, 1.9, 0.36, 8, mat_stone)
-	_add_cylinder(parent, pos + Vector3(0.0, 0.38, 0.0), 1.25, 1.35, 0.08, 8, mat_gold)
-
-	var crystal_mat := StandardMaterial3D.new()
-	crystal_mat.albedo_color = Color(0.28, 0.84, 1.0)
-	crystal_mat.emission_enabled = true
-	crystal_mat.emission = Color(0.22, 0.76, 1.0)
-	crystal_mat.emission_energy_multiplier = 2.4
-	crystal_mat.roughness = 0.2
-
-	var crystal := MeshInstance3D.new()
-	var prism := PrismMesh.new()
-	prism.size = Vector3(0.65, 1.25, 0.65)
-	crystal.mesh = prism
-	crystal.material_override = crystal_mat
-	crystal.position = pos + Vector3(0.0, 1.65, 0.0)
-	parent.add_child(crystal)
-	_waypoint_crystal = crystal
-
-	var wp_light := OmniLight3D.new()
-	wp_light.position = pos + Vector3(0.0, 2.0, 0.0)
-	wp_light.light_color = Color(0.32, 0.82, 1.0)
-	wp_light.light_energy = 2.0
-	wp_light.omni_range = 8.0
-	parent.add_child(wp_light)
 
 
 func _add_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> void:

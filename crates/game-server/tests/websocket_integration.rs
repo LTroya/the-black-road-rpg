@@ -4,11 +4,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::{SinkExt, StreamExt};
 use game_server::config::ServerConfig;
 use game_server::start_server;
-use rpg_core::ids::{AccountId, CharacterId, ClassId, EntityId, LobbyId};
+use rpg_core::ids::{AccountId, CharacterId, ClassId, EntityId, ItemTemplateId, LobbyId};
 use rpg_core::protocol::{
-    sign_join_token, ClientIntent, ClientMessage, CombatEvent, EntityKind, JoinTokenClaims,
-    ServerMessage, Vec2,
+    sign_join_token, CharacterLoadout, ClientIntent, ClientMessage, CombatEvent, EntityKind, ItemCount,
+    JoinTokenClaims, ServerMessage, Vec2,
 };
+use rpg_core::stats::{ModifierOp, PrimaryStats, StatKind, StatModifier};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -97,7 +98,16 @@ async fn json_client_can_walk_attack_dummy_and_ping() {
             ..
         } => {
             assert_eq!(tick_rate_hz, 60);
-            assert_eq!(zone_id.as_str(), "sanctuary_town");
+            assert_eq!(zone_id.as_str(), "ashen_road");
+            let monster_rigs: Vec<&str> = entities
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    EntityKind::Enemy { visual_rig_id, .. } => Some(visual_rig_id.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(monster_rigs.contains(&"rig_grovekin"), "zone monsters arrive in Welcome");
+            assert!(monster_rigs.contains(&"rig_mossback_golem"), "the biome boss arrives in Welcome");
             let dummy = entities
                 .iter()
                 .find(|e| matches!(e.kind, EntityKind::TrainingDummy))
@@ -206,7 +216,23 @@ async fn json_client_can_walk_attack_dummy_and_ping() {
 async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
     let addr = spawn_test_server().await;
     let url = format!("ws://{addr}/ws");
-    let room_id = LobbyId::new_v4();
+    // Without a join token a hero may only enter the shared sandbox, never someone's lobby room.
+    let (mut ws_intruder, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_intruder,
+        &ClientMessage::Hello {
+            display_name: "Intruder".into(),
+            class_id: ClassId::from("cleric"),
+            level: Some(1),
+            room_id: Some(LobbyId::new_v4()),
+            join_token: None,
+        },
+    )
+    .await;
+    match recv_json(&mut ws_intruder).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "missing_join_token"),
+        other => panic!("a tokenless hero must not enter a lobby room, got {other:?}"),
+    }
 
     // Client A joins over JSON
     let (mut ws_a, _) = connect_async(&url).await.unwrap();
@@ -216,7 +242,7 @@ async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
             display_name: "ClericA".into(),
             class_id: ClassId::from("cleric"),
             level: Some(1),
-            room_id: Some(room_id),
+            room_id: None,
             join_token: None,
         },
     )
@@ -231,7 +257,7 @@ async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
             display_name: "MageB".into(),
             class_id: ClassId::from("magician"),
             level: Some(1),
-            room_id: Some(room_id),
+            room_id: None,
             join_token: None,
         },
     )
@@ -243,8 +269,12 @@ async fn mixed_json_and_messagepack_clients_sync_spawn_and_despawn() {
             entities,
             ..
         } => {
-            // Dummy + Client A + Client B = 3 entities
-            assert_eq!(entities.len(), 3);
+            // Dummy + Client A + Client B (+ the zone's monsters)
+            let non_monsters = entities
+                .iter()
+                .filter(|e| !matches!(e.kind, EntityKind::Enemy { .. }))
+                .count();
+            assert_eq!(non_monsters, 3);
             your_entity_id
         }
         other => panic!("expected MessagePack Welcome, got {other:?}"),
@@ -323,7 +353,7 @@ async fn rejects_unknown_class_and_exposes_health_and_rooms_http() {
     let body = response.split("\r\n\r\n").nth(1).unwrap();
     let json: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(json["status"], "ok");
-    assert_eq!(json["classes_loaded"], 4);
+    assert_eq!(json["classes_loaded"], 6);
     assert_eq!(json["active_rooms"], 1);
 }
 
@@ -370,8 +400,11 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             account_id: AccountId::new_v4(),
             character_id: CharacterId::new_v4(),
             game_server_addr: url.clone(),
-            issued_at: now - 5,
+            issued_at: now,
             expires_at: now + 300,
+            token_id: uuid::Uuid::new_v4(),
+            loadout: None,
+            lobby_config: None,
         },
         b"wrong-secret",
     )
@@ -402,6 +435,9 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             game_server_addr: url.clone(),
             issued_at: now - 600,
             expires_at: now - 10,
+            token_id: uuid::Uuid::new_v4(),
+            loadout: None,
+            lobby_config: None,
         },
         &secret,
     )
@@ -430,8 +466,30 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             account_id: AccountId::new_v4(),
             character_id: CharacterId::new_v4(),
             game_server_addr: url.clone(),
-            issued_at: now - 5,
+            issued_at: now,
             expires_at: now + 300,
+            token_id: uuid::Uuid::new_v4(),
+            loadout: Some(CharacterLoadout {
+                display_name: "Persisted Hero".into(),
+                class_id: ClassId::from("cleric"),
+                level: 1,
+                xp: 0,
+                sync_head: 0,
+                allocated: PrimaryStats::default(),
+                unlocked_waypoints: Vec::new(),
+                quests: Vec::new(),
+                summoning_items: Vec::new(),
+                consumables: vec![ItemCount {
+                    item_template_id: ItemTemplateId::from("draught_minor_healing"),
+                    quantity: 2,
+                }],
+                gear_modifiers: vec![StatModifier {
+                    stat: StatKind::MaxHp,
+                    op: ModifierOp::Flat,
+                    value: 500.0,
+                }],
+            }),
+            lobby_config: None,
         },
         &secret,
     )
@@ -462,19 +520,380 @@ async fn verifies_signed_join_tokens_and_enforces_lobby_room_routing() {
             class_id: ClassId::from("spartan_warlord"),
             level: Some(10),
             room_id: None,
-            join_token: Some(valid_token),
+            join_token: Some(valid_token.clone()),
         },
     )
     .await;
+    let plain_token = sign_join_token(
+        &JoinTokenClaims {
+            lobby_id,
+            account_id: AccountId::new_v4(),
+            character_id: CharacterId::new_v4(),
+            game_server_addr: url.clone(),
+            issued_at: now,
+            expires_at: now + 300,
+            token_id: uuid::Uuid::new_v4(),
+            loadout: Some(CharacterLoadout {
+                display_name: "Plain".into(),
+                class_id: ClassId::from("cleric"),
+                level: 1,
+                xp: 0,
+                sync_head: 0,
+                allocated: PrimaryStats::default(),
+                unlocked_waypoints: Vec::new(),
+                quests: Vec::new(),
+                summoning_items: Vec::new(),
+                consumables: Vec::new(),
+                gear_modifiers: Vec::new(),
+            }),
+            lobby_config: None,
+        },
+        &secret,
+    )
+    .unwrap();
+    let (mut ws_plain, _) = connect_async(&url).await.unwrap();
+    let plain_cleric_hp = {
+        send_json(
+            &mut ws_plain,
+            &ClientMessage::Hello {
+                display_name: "Ignored".into(),
+                class_id: ClassId::from("assassin"),
+                level: Some(1),
+                room_id: None,
+                join_token: Some(plain_token),
+            },
+        )
+        .await;
+        match recv_json(&mut ws_plain).await {
+            ServerMessage::Welcome { your_entity_id, entities, .. } => {
+                entities.iter().find(|e| e.id == your_entity_id).unwrap().max_hp
+            }
+            other => panic!("expected Welcome for plain cleric, got {other:?}"),
+        }
+    };
     match recv_json(&mut ws_ok).await {
         ServerMessage::Welcome {
             room_id,
             your_entity_id,
+            entities,
             ..
         } => {
             assert_eq!(room_id, lobby_id);
             assert!(your_entity_id.0 > 0);
+            // The signed loadout wins over the client's Hello (spartan level 10).
+            let me = entities.iter().find(|e| e.id == your_entity_id).unwrap();
+            assert_eq!(me.display_name, "Persisted Hero");
+            assert!((me.max_hp - plain_cleric_hp - 500.0).abs() < 1.0, "gear max_hp applied");
+            let belt: Vec<_> = me
+                .consumables
+                .iter()
+                .map(|c| (c.item_template_id.as_str(), c.quantity))
+                .collect();
+            assert_eq!(belt, [("draught_minor_healing", Some(2))], "potion belt from the loadout");
         }
         other => panic!("expected Welcome in signed lobby room, got {other:?}"),
     }
+
+    // 6. A join token opens the room once: replaying it would reload the loadout's potions.
+    let (mut ws_replay, _) = connect_async(&url).await.unwrap();
+    send_json(
+        &mut ws_replay,
+        &ClientMessage::Hello {
+            display_name: "Replay".into(),
+            class_id: ClassId::from("cleric"),
+            level: Some(1),
+            room_id: None,
+            join_token: Some(valid_token),
+        },
+    )
+    .await;
+    match recv_json(&mut ws_replay).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "stale_join_token"),
+        other => panic!("a replayed join token must be refused, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn magician_casts_frost_nova_over_json_and_sees_cast_resolve_and_chill() {
+    let addr = spawn_test_server().await;
+    let (mut ws, _) = connect_async(format!("ws://{addr}/ws")).await.expect("ws connect");
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Merlin".into(),
+            class_id: ClassId::from("magician"),
+            level: Some(1),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+
+    let (hero_id, dummy_id) = match recv_json(&mut ws).await {
+        ServerMessage::Welcome { your_entity_id, entities, .. } => {
+            let me = entities.iter().find(|e| e.id == your_entity_id).unwrap();
+            assert_eq!(me.abilities[0].ability_id.as_str(), "magician_frost_nova");
+            assert_eq!(me.abilities[0].vfx_id, "vfx_frost_nova");
+            let dummy = entities
+                .iter()
+                .find(|e| matches!(e.kind, EntityKind::TrainingDummy))
+                .unwrap();
+            (your_entity_id, dummy.id)
+        }
+        other => panic!("expected Welcome, got {other:?}"),
+    };
+
+    send_json(
+        &mut ws,
+        &ClientMessage::Intent {
+            intent: ClientIntent::CastAbility {
+                slot: rpg_core::abilities::HotkeySlot::Q,
+                target: rpg_core::protocol::CastTarget::Entity { entity_id: dummy_id },
+            },
+        },
+    )
+    .await;
+
+    let (mut started, mut resolved, mut chilled, mut on_cooldown) = (false, false, false, false);
+    for _ in 0..60 {
+        if let ServerMessage::Snapshot(snap) = recv_json(&mut ws).await {
+            for ev in &snap.events {
+                match ev {
+                    CombatEvent::AbilityCastStarted { caster, .. } if *caster == hero_id => started = true,
+                    CombatEvent::AbilityResolved { caster, targets, .. } if *caster == hero_id => {
+                        resolved = targets.contains(&dummy_id);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(d) = snap.entities.iter().find(|e| e.id == dummy_id) {
+                chilled |= d.active_statuses.iter().any(|s| s.status_id.as_str() == "chilled");
+            }
+            if let Some(me) = snap.entities.iter().find(|e| e.id == hero_id) {
+                on_cooldown |= !me.cooldowns.is_empty();
+            }
+            if started && resolved && chilled && on_cooldown {
+                break;
+            }
+        }
+    }
+    assert!(started && resolved, "cast should start and resolve on the dummy");
+    assert!(chilled, "dummy snapshot should carry the Chilled status");
+    assert!(on_cooldown, "hero snapshot should report the Q cooldown");
+}
+
+#[tokio::test]
+async fn lobby_rooms_enforce_the_signed_lobby_config() {
+    let secret = b"lobby-config-secret".to_vec();
+    let addr = spawn_test_server_with(ServerConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        tick_rate_hz: 60,
+        join_token_secret: secret.clone(),
+        require_join_token: true,
+        ..ServerConfig::default()
+    })
+    .await;
+    let url = format!("ws://{addr}/ws");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let lobby_id = LobbyId::new_v4();
+    let solo = rpg_core::world::LobbyConfig {
+        max_players: 1,
+        ..Default::default()
+    };
+    let token = |name: &str| {
+        sign_join_token(
+            &JoinTokenClaims {
+                lobby_id,
+                account_id: AccountId::new_v4(),
+                character_id: CharacterId::new_v4(),
+                game_server_addr: url.clone(),
+                issued_at: now,
+                expires_at: now + 300,
+                token_id: uuid::Uuid::new_v4(),
+                loadout: Some(CharacterLoadout {
+                    display_name: name.into(),
+                    class_id: ClassId::from("cleric"),
+                    level: 1,
+                    xp: 0,
+                    sync_head: 0,
+                    allocated: PrimaryStats::default(),
+                    unlocked_waypoints: Vec::new(),
+                    quests: Vec::new(),
+                    summoning_items: Vec::new(),
+                    consumables: Vec::new(),
+                    gear_modifiers: Vec::new(),
+                }),
+                lobby_config: Some(solo.clone()),
+            },
+            &secret,
+        )
+        .unwrap()
+    };
+
+    let crasher_token = token("Crasher");
+    let mut joined = Vec::new();
+    let mut sockets = Vec::new();
+    for (name, join_token) in [("Solo", token("Solo")), ("Crasher", crasher_token.clone())] {
+        let (mut ws, _) = connect_async(&url).await.unwrap();
+        send_json(
+            &mut ws,
+            &ClientMessage::Hello {
+                display_name: name.into(),
+                class_id: ClassId::from("cleric"),
+                level: Some(1),
+                room_id: None,
+                join_token: Some(join_token),
+            },
+        )
+        .await;
+        joined.push(recv_json(&mut ws).await);
+        sockets.push(ws);
+    }
+    assert!(matches!(joined[0], ServerMessage::Welcome { .. }), "{:?}", joined[0]);
+    match &joined[1] {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "room_full"),
+        other => panic!("a 1-player lobby must refuse a second hero, got {other:?}"),
+    }
+
+    // A refused entry does not spend the token: once the seat frees up it still works.
+    let mut solo = sockets.remove(0);
+    solo.close(None).await.unwrap();
+    let mut welcomed = false;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (mut ws, _) = connect_async(&url).await.unwrap();
+        send_json(
+            &mut ws,
+            &ClientMessage::Hello {
+                display_name: "Crasher".into(),
+                class_id: ClassId::from("cleric"),
+                level: Some(1),
+                room_id: None,
+                join_token: Some(crasher_token.clone()),
+            },
+        )
+        .await;
+        match recv_json(&mut ws).await {
+            ServerMessage::Welcome { .. } => {
+                welcomed = true;
+                break;
+            }
+            ServerMessage::Error { code, .. } if code == "room_full" => continue,
+            other => panic!("the refused token should still open the room, got {other:?}"),
+        }
+    }
+    assert!(welcomed, "the seat never freed up");
+}
+
+#[tokio::test]
+async fn travelling_by_waypoint_resends_welcome_for_the_new_zone() {
+    let addr = spawn_test_server().await;
+    let (mut ws, _) = connect_async(format!("ws://{addr}/ws")).await.expect("ws connect");
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Wanderer".into(),
+            class_id: ClassId::from("assassin"),
+            level: Some(5),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+    let hero_id = match recv_json(&mut ws).await {
+        ServerMessage::Welcome { your_entity_id, zone_id, waypoint, .. } => {
+            assert_eq!(zone_id.as_str(), "ashen_road");
+            let stone = waypoint.expect("the Ashen Road has a waypoint stone");
+            let destinations: Vec<&str> = stone.destinations.iter().map(|d| d.zone_id.as_str()).collect();
+            assert_eq!(destinations, ["sanctuary_town", "cinderwood"]);
+            your_entity_id
+        }
+        other => panic!("expected Welcome, got {other:?}"),
+    };
+
+    let travel = |zone: &str| ClientMessage::Intent {
+        intent: ClientIntent::TravelWaypoint { destination_zone: zone.into() },
+    };
+    send_json(&mut ws, &travel("titan_sanctum")).await;
+    let mut refused = false;
+    for _ in 0..40 {
+        if let ServerMessage::Error { code, .. } = recv_json(&mut ws).await {
+            assert_eq!(code, "waypoint_not_reachable");
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused, "undiscovered waypoints are refused");
+
+    send_json(&mut ws, &travel("sanctuary_town")).await;
+    let mut welcomed = false;
+    let mut announced = false;
+    for _ in 0..60 {
+        match recv_json(&mut ws).await {
+            ServerMessage::Welcome { your_entity_id, zone_id, entities, waypoint, .. } => {
+                assert_eq!(your_entity_id, hero_id);
+                assert_eq!(zone_id.as_str(), "sanctuary_town");
+                assert!(!entities.iter().any(|e| matches!(e.kind, EntityKind::Enemy { .. })));
+                assert!(waypoint.is_some());
+                welcomed = true;
+            }
+            ServerMessage::Snapshot(snap)
+                if welcomed
+                    && snap.events.iter().any(|e| matches!(e, CombatEvent::ZoneTravelled { .. })) =>
+            {
+                announced = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(welcomed && announced, "the party reloads the town and hears about the trip");
+}
+
+#[tokio::test]
+async fn a_flooding_client_is_told_and_disconnected() {
+    let addr = spawn_test_server().await;
+    let (mut ws, _) = connect_async(format!("ws://{addr}/ws")).await.expect("ws connect");
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Spammer".into(),
+            class_id: ClassId::from("assassin"),
+            level: Some(5),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+    assert!(matches!(recv_json(&mut ws).await, ServerMessage::Welcome { .. }));
+
+    // Thousands of intents with no pause: far past the 20/s budget.
+    let stop = ClientMessage::Intent { intent: ClientIntent::Stop };
+    for _ in 0..2000 {
+        if ws.send(WsMessage::Text(serde_json::to_string(&stop).unwrap().into())).await.is_err() {
+            break;
+        }
+    }
+
+    let (mut told, mut closed) = (false, false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(frame) = tokio::time::timeout_at(deadline, ws.next()).await {
+        match frame {
+            Some(Ok(WsMessage::Text(txt))) => {
+                if let Ok(ServerMessage::Error { code, .. }) = serde_json::from_str(&txt) {
+                    told |= code == "rate_limited";
+                }
+            }
+            Some(Ok(WsMessage::Close(_)) | Err(_)) | None => {
+                closed = true;
+                break;
+            }
+            Some(Ok(_)) => {}
+        }
+    }
+    assert!(told, "the client learns why it was dropped");
+    assert!(closed, "the socket is closed after the notice");
 }

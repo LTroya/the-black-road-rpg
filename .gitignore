@@ -10,9 +10,18 @@
 # Godot 4 client
 client-godot/.godot/
 client-godot/export_presets.cfg
+client-godot/data/
+dist/
 
 # OS / Editors
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+
+# Python (Blender character kit)
+__pycache__/
+*.pyc
+
+# Blender auto-backups
+*.blend1

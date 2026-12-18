@@ -1,0 +1,43 @@
+# Gold sinks. Prices are tuned here, never in code.
+
+# Resetting allocated stat points (DELETE /api/characters/{character}/stats).
+[respec]
+# New heroes may reshuffle freely while they learn their class.
+free_through_level = 5
+base_gold = 50
+gold_per_level = 12
+# Every paid respec makes the next one 25% pricier, up to 8 steps (3x).
+repeat_step_percent = 25
+max_repeat_steps = 8
+
+# The town merchant (Hero window → Merchant, between runs). It buys anything but quest items
+# from the backpack and sells its stock without limit; every price must beat its buy-back value.
+[merchant.sell_value]
+common = 2
+uncommon = 8
+rare = 30
+epic = 90
+titan_set = 250
+mythic = 400
+# Equipment is worth this much more per required level.
+equipment_gold_per_level = 3
+
+[[merchant.stock]]
+item_template_id = "draught_minor_healing"
+price_gold = 12
+
+[[merchant.stock]]
+item_template_id = "draught_restoration"
+price_gold = 12
+
+[[merchant.stock]]
+item_template_id = "draught_healing"
+price_gold = 45
+
+[[merchant.stock]]
+item_template_id = "mat_living_bark"
+price_gold = 6
+
+[[merchant.stock]]
+item_template_id = "mat_amber_resin"
+price_gold = 14

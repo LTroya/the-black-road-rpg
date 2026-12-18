@@ -1,24 +1,38 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rpg_core::ids::{ClassId, EntityId, LobbyId, ZoneId};
-use rpg_core::protocol::{ClientIntent, EntityDescriptor, ServerMessage};
+use rpg_core::ids::{CharacterId, EntityId, LobbyId, ZoneId};
+use rpg_core::protocol::{ClientIntent, JoinTokenClaims, ServerMessage};
 use rpg_core::registry::GameRegistry;
+use rpg_core::stats::StatAllocationError;
 use rpg_core::world::LobbyConfig;
 use serde::Serialize;
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, RwLock};
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio::time::{interval, MissedTickBehavior};
 use uuid::Uuid;
 
+use crate::client_link::{ClientLink, Gone};
 use crate::config::ServerConfig;
-use crate::sim::{RoomSim, SimError};
+use crate::loot_flush::{LootBatch, LootSink, RoomInbox};
+use crate::sim::{PlayerJoin, RoomSim, SimError};
 
 /// Stable room ID for the Milestone 1 shared sandbox room (used when `Hello.room_id` is `None`).
 pub const SANDBOX_ROOM_ID: LobbyId = LobbyId(Uuid::nil());
+
+type Clients = HashMap<EntityId, ClientLink>;
 const MAX_ACTIVE_ROOMS: usize = 64;
 const ROOM_CMD_CHANNEL_CAP: usize = 256;
+/// A lobby room nobody has been connected to for this long ends (its loot is flushed first).
+pub const ROOM_IDLE_SECS: f32 = 90.0;
+/// How often a lobby room tells Layer 1 it is alive (and learns whether the host closed it).
+pub const ROOM_HEARTBEAT_SECS: f32 = 5.0;
+/// How long shutdown waits for the final loot deliveries.
+const SHUTDOWN_FLUSH_WAIT: Duration = Duration::from_secs(20);
+/// How long an ending room waits for a slow client's queue to take its goodbye.
+const GOODBYE_SEND_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Error)]
 pub enum RoomError {
@@ -28,6 +42,8 @@ pub enum RoomError {
     TooManyRooms { max_rooms: usize },
     #[error("room actor is no longer running")]
     RoomClosed,
+    #[error("the game server is restarting; enter the world again in a moment")]
+    Stopping,
 }
 
 impl RoomError {
@@ -41,8 +57,19 @@ impl RoomError {
             Self::Sim(SimError::InvalidPosition) => "invalid_position",
             Self::Sim(SimError::InvalidAttackTarget(_)) => "invalid_attack_target",
             Self::Sim(SimError::IntentNotImplemented(_)) => "not_implemented",
+            Self::Sim(SimError::Cast(err)) => err.code(),
+            Self::Sim(SimError::Travel(err)) => err.code(),
+            Self::Sim(SimError::Awaken(err)) => err.code(),
+            Self::Sim(SimError::Consumable(err)) => err.code(),
+            Self::Sim(SimError::AlreadyInRoom) => "already_in_room",
+            Self::Sim(SimError::Bag(err)) => err.code(),
+            Self::Sim(SimError::Allocation(StatAllocationError::ZeroAllocation)) => "zero_allocation",
+            Self::Sim(SimError::Allocation(StatAllocationError::InsufficientPoints { .. })) => {
+                "no_stat_points"
+            }
             Self::TooManyRooms { .. } => "too_many_rooms",
             Self::RoomClosed => "room_closed",
+            Self::Stopping => "server_stopping",
         }
     }
 }
@@ -60,17 +87,13 @@ pub struct RoomSummary {
 #[derive(Debug)]
 pub struct JoinAck {
     pub entity_id: EntityId,
-    pub room_id: LobbyId,
-    pub zone_id: ZoneId,
-    pub tick_rate_hz: u16,
-    pub entities: Vec<EntityDescriptor>,
+    /// The guaranteed first message for this client.
+    pub welcome: ServerMessage,
 }
 
 enum RoomCommand {
     Join {
-        display_name: String,
-        class_id: ClassId,
-        level: u8,
+        join: PlayerJoin,
         outbound_tx: mpsc::Sender<Arc<ServerMessage>>,
         reply_tx: oneshot::Sender<Result<JoinAck, RoomError>>,
     },
@@ -88,6 +111,10 @@ enum RoomCommand {
     Summary {
         reply_tx: oneshot::Sender<RoomSummary>,
     },
+    /// The server is stopping: send everyone home, hand over the loot and end.
+    Shutdown {
+        done_tx: oneshot::Sender<()>,
+    },
 }
 
 /// Async handle to a live 30 Hz room actor.
@@ -100,17 +127,13 @@ pub struct RoomHandle {
 impl RoomHandle {
     pub async fn join(
         &self,
-        display_name: String,
-        class_id: ClassId,
-        level: u8,
+        join: PlayerJoin,
         outbound_tx: mpsc::Sender<Arc<ServerMessage>>,
     ) -> Result<JoinAck, RoomError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.cmd_tx
             .send(RoomCommand::Join {
-                display_name,
-                class_id,
-                level,
+                join,
                 outbound_tx,
                 reply_tx,
             })
@@ -140,6 +163,18 @@ impl RoomHandle {
             .map_err(|_| RoomError::RoomClosed)
     }
 
+    /// Ends the room and waits until its loop has handed over its last loot.
+    pub async fn shutdown(&self) {
+        let (done_tx, done_rx) = oneshot::channel();
+        if self.cmd_tx.send(RoomCommand::Shutdown { done_tx }).await.is_ok() {
+            let _ = done_rx.await;
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        !self.cmd_tx.is_closed()
+    }
+
     pub async fn summary(&self) -> Result<RoomSummary, RoomError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.cmd_tx
@@ -154,17 +189,35 @@ impl RoomHandle {
 pub struct RoomManager {
     registry: Arc<GameRegistry>,
     config: ServerConfig,
+    loot_sink: Option<LootSink>,
     rooms: RwLock<HashMap<LobbyId, RoomHandle>>,
+    /// Join tokens already spent (hero, token id, issued_at) until they expire: one connection per
+    /// token, so a reconnect always carries a fresh loadout from Layer 1.
+    used_tokens: Mutex<HashMap<(CharacterId, Uuid, i64), i64>>,
+    /// Set once shutdown starts: no new rooms or joins while the last loot is being flushed.
+    stopping: AtomicBool,
+    /// Tokens issued before this process started may describe bags that were emptied since.
+    booted_at: i64,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TokenUseError {
+    #[error("this join token was already used; request a new one")]
+    AlreadyUsed,
+    #[error("this join token predates a game server restart; request a new one")]
+    BeforeRestart,
 }
 
 impl RoomManager {
     pub fn new(registry: Arc<GameRegistry>, config: ServerConfig) -> Result<Arc<Self>, RoomError> {
+        let loot_sink = crate::loot_flush::spawn(&config);
         let default_handle = spawn_room_actor(
             SANDBOX_ROOM_ID,
             config.default_zone.clone(),
             LobbyConfig::default(),
             Arc::clone(&registry),
             config.tick_rate_hz,
+            None,
         )?;
 
         let mut map = HashMap::new();
@@ -173,7 +226,11 @@ impl RoomManager {
         Ok(Arc::new(Self {
             registry,
             config,
+            loot_sink,
             rooms: RwLock::new(map),
+            used_tokens: Mutex::new(HashMap::new()),
+            stopping: AtomicBool::new(false),
+            booted_at: unix_now(),
         }))
     }
 
@@ -185,16 +242,68 @@ impl RoomManager {
         &self.config
     }
 
-    /// Returns an existing room handle or spawns a new room on-demand for Milestone 1 testing.
-    pub async fn get_or_create_room(&self, room_id: LobbyId) -> Result<RoomHandle, RoomError> {
+    /// Spends a verified join token: refused when it was used before or predates this process.
+    pub async fn claim_token(&self, claims: &JoinTokenClaims) -> Result<(), TokenUseError> {
+        if claims.issued_at < self.booted_at {
+            return Err(TokenUseError::BeforeRestart);
+        }
+        let now = unix_now();
+        let mut used = self.used_tokens.lock().await;
+        used.retain(|_, expiry| *expiry >= now);
+        if used.insert(token_key(claims), claims.expires_at).is_some() {
+            return Err(TokenUseError::AlreadyUsed);
+        }
+        Ok(())
+    }
+
+    /// Gives a claimed token back when its hero never got in (room full, server stopping), so the
+    /// player can retry with it.
+    pub async fn release_token(&self, claims: &JoinTokenClaims) {
+        self.used_tokens.lock().await.remove(&token_key(claims));
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    /// Stops every room (their loot is queued for delivery) and waits for the flusher.
+    pub async fn shutdown(&self) {
+        if self.stopping.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let handles: Vec<RoomHandle> = self.rooms.write().await.drain().map(|(_, h)| h).collect();
+        for handle in handles {
+            handle.shutdown().await;
+        }
+        if let Some(sink) = &self.loot_sink {
+            sink.shutdown(SHUTDOWN_FLUSH_WAIT).await;
+        }
+    }
+
+    /// Returns an existing room handle or spawns a new one. A lobby room adopts the signed
+    /// `LobbyConfig` of the first join token that opens it (sandbox rooms use the defaults).
+    pub async fn get_or_create_room(
+        &self,
+        room_id: LobbyId,
+        lobby_config: Option<LobbyConfig>,
+    ) -> Result<RoomHandle, RoomError> {
+        if self.is_stopping() {
+            return Err(RoomError::Stopping);
+        }
         {
             let rooms = self.rooms.read().await;
-            if let Some(handle) = rooms.get(&room_id) {
+            if let Some(handle) = rooms.get(&room_id).filter(|h| h.is_running()) {
                 return Ok(handle.clone());
             }
         }
 
         let mut rooms = self.rooms.write().await;
+        // `shutdown` drains the map under this lock: re-check so no room is born after it.
+        if self.is_stopping() {
+            return Err(RoomError::Stopping);
+        }
+        // Rooms end on their own (idle, lobby closed); forget their handles.
+        rooms.retain(|_, handle| handle.is_running());
         if let Some(handle) = rooms.get(&room_id) {
             return Ok(handle.clone());
         }
@@ -207,9 +316,10 @@ impl RoomManager {
         let handle = spawn_room_actor(
             room_id,
             self.config.default_zone.clone(),
-            LobbyConfig::default(),
+            lobby_config.unwrap_or_default(),
             Arc::clone(&self.registry),
             self.config.tick_rate_hz,
+            self.loot_sink.clone(),
         )?;
         rooms.insert(room_id, handle.clone());
         Ok(handle)
@@ -218,7 +328,7 @@ impl RoomManager {
     pub async fn list_rooms(&self) -> Vec<RoomSummary> {
         let handles: Vec<RoomHandle> = {
             let rooms = self.rooms.read().await;
-            rooms.values().cloned().collect()
+            rooms.values().filter(|h| h.is_running()).cloned().collect()
         };
 
         let mut summaries = Vec::with_capacity(handles.len());
@@ -238,12 +348,13 @@ fn spawn_room_actor(
     lobby_config: LobbyConfig,
     registry: Arc<GameRegistry>,
     tick_rate_hz: u16,
+    loot_sink: Option<LootSink>,
 ) -> Result<RoomHandle, RoomError> {
     let seed = seed_from_lobby_id(room_id);
     let sim = RoomSim::new(room_id, zone_id, lobby_config, registry, seed)?;
     let (cmd_tx, cmd_rx) = mpsc::channel(ROOM_CMD_CHANNEL_CAP);
 
-    tokio::spawn(run_room_loop(sim, tick_rate_hz, cmd_rx));
+    tokio::spawn(run_room_loop(sim, tick_rate_hz, cmd_rx, loot_sink));
 
     Ok(RoomHandle { room_id, cmd_tx })
 }
@@ -259,13 +370,22 @@ async fn run_room_loop(
     mut sim: RoomSim,
     tick_rate_hz: u16,
     mut cmd_rx: mpsc::Receiver<RoomCommand>,
+    loot_sink: Option<LootSink>,
 ) {
     let dt_secs = 1.0 / (tick_rate_hz.max(1) as f32);
     let tick_duration = Duration::from_secs_f64(1.0 / (tick_rate_hz.max(1) as f64));
     let mut ticker = interval(tick_duration);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
-    let mut clients: HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>> = HashMap::new();
+    let mut clients: Clients = HashMap::new();
+    let home_zone = sim.zone_id.clone();
+    // The shared sandbox reopens fresh (home zone, camps, dummy) whenever its last player leaves.
+    let mut sandbox_visited = false;
+    // Lobby rooms report to Layer 1, end when the host closes the lobby or when they sit empty.
+    let is_lobby = sim.room_id != SANDBOX_ROOM_ID;
+    let inbox = Arc::new(RoomInbox::default());
+    let mut since_heartbeat = ROOM_HEARTBEAT_SECS;
+    let mut idle_secs = 0.0_f32;
 
     tracing::info!(
         room_id = %sim.room_id,
@@ -280,58 +400,187 @@ async fn run_room_loop(
             maybe_cmd = cmd_rx.recv() => {
                 let Some(cmd) = maybe_cmd else {
                     tracing::info!(room_id = %sim.room_id, "Room command channel closed; stopping loop");
+                    end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "server_stopping");
                     break;
                 };
+                if let RoomCommand::Shutdown { done_tx } = cmd {
+                    end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "server_stopping");
+                    let _ = done_tx.send(());
+                    break;
+                }
                 handle_room_command(&mut sim, tick_rate_hz, &mut clients, cmd);
             }
             _ = ticker.tick() => {
+                let town_changes = inbox.take_changes();
+                if !town_changes.is_empty() {
+                    sim.apply_town_changes(town_changes);
+                }
                 let snapshot = sim.step(dt_secs);
+                hand_over_loot(&mut sim, loot_sink.as_ref());
+                if is_lobby {
+                    if inbox.close.load(Ordering::Acquire) {
+                        tracing::info!(room_id = %sim.room_id, "Lobby closed by its host; ending the room");
+                        end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "lobby_closed");
+                        break;
+                    }
+                    idle_secs = if clients.is_empty() { idle_secs + dt_secs } else { 0.0 };
+                    if idle_secs >= ROOM_IDLE_SECS {
+                        tracing::info!(room_id = %sim.room_id, "Lobby room sat empty; ending it");
+                        end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "room_idle");
+                        break;
+                    }
+                    since_heartbeat += dt_secs;
+                    if since_heartbeat >= ROOM_HEARTBEAT_SECS
+                        && let Some(sink) = &loot_sink
+                    {
+                        since_heartbeat = 0.0;
+                        sink.heartbeat(
+                            sim.room_id,
+                            clients.len() as u32,
+                            sim.sync_cursors(),
+                            Arc::clone(&inbox),
+                        );
+                    }
+                }
+                // Always drained (even with nobody connected) so the queues never grow.
+                let (spawned, despawned) = sim.take_lifecycle();
                 if clients.is_empty() {
+                    if sim.room_id == SANDBOX_ROOM_ID
+                        && std::mem::take(&mut sandbox_visited)
+                        && let Err(err) = sim.reset_empty_room(home_zone.clone())
+                    {
+                        tracing::warn!(%err, "Could not reopen the empty sandbox in its home zone");
+                    }
                     continue;
                 }
-                let msg = Arc::new(ServerMessage::Snapshot(snapshot));
-                let dead_clients = broadcast_message(&clients, msg);
-                for dead_id in dead_clients {
-                    remove_client(&mut sim, &mut clients, dead_id);
+                sandbox_visited = true;
+                // Lifecycle first: a snapshot must never mention an entity the client has no
+                // descriptor for (it would render as a placeholder).
+                let lifecycle: Vec<Arc<ServerMessage>> = spawned
+                    .into_iter()
+                    .map(|entity| ServerMessage::EntitySpawned { entity })
+                    .chain(despawned.into_iter().map(|entity_id| ServerMessage::EntityDespawned { entity_id }))
+                    .map(Arc::new)
+                    .collect();
+                let shared = Arc::new(ServerMessage::Snapshot(snapshot));
+                let ServerMessage::Snapshot(snapshot) = shared.as_ref() else { unreachable!() };
+                let mut dropped = Vec::new();
+                for (&entity_id, link) in clients.iter_mut() {
+                    // A client that lost a state frame gets the whole world again instead
+                    // (which already holds this tick's spawns and despawns).
+                    let mut welcomed = false;
+                    if link.needs_welcome() {
+                        let welcome = || sim.welcome_for(entity_id, tick_rate_hz);
+                        if link.send_welcome(welcome, dt_secs).is_err() {
+                            dropped.push(entity_id);
+                            continue;
+                        }
+                        welcomed = !link.needs_welcome();
+                    }
+                    let sent = lifecycle
+                        .iter()
+                        .filter(|_| !welcomed)
+                        .try_for_each(|msg| link.send_state(Arc::clone(msg)))
+                        .and_then(|()| link.send_snapshot(&shared, snapshot, dt_secs));
+                    if sent.is_err() {
+                        dropped.push(entity_id);
+                    } else if link.gave_up() {
+                        let room_id = sim.room_id;
+                        tracing::warn!(%room_id, entity_id = entity_id.0, "Client fell too far behind; dropping it");
+                        dropped.push(entity_id);
+                    }
+                }
+                for entity_id in dropped {
+                    remove_client(&mut sim, &mut clients, entity_id);
                 }
             }
         }
     }
 }
 
+fn hand_over_loot(sim: &mut RoomSim, loot_sink: Option<&LootSink>) {
+    let loot = sim.take_loot();
+    if loot.is_empty() {
+        return;
+    }
+    match loot_sink {
+        Some(sink) => sink.send(LootBatch {
+            room_id: sim.room_id,
+            loot,
+        }),
+        None => tracing::warn!(room_id = %sim.room_id, drops = loot.len(), "No control-plane configured; personal loot not saved"),
+    }
+}
+
+/// Sends every client home with `reason`, hands over the last loot and, for lobby rooms, queues
+/// the `ended` report behind it.
+fn end_room(
+    sim: &mut RoomSim,
+    clients: &mut Clients,
+    loot_sink: Option<&LootSink>,
+    is_lobby: bool,
+    reason: &str,
+) {
+    let goodbye = Arc::new(ServerMessage::Error {
+        code: reason.to_owned(),
+        message: match reason {
+            "lobby_closed" => "The host closed the lobby; the match is over.".to_owned(),
+            "server_stopping" => "The game server is restarting; enter the world again in a moment.".to_owned(),
+            _ => "The match room closed.".to_owned(),
+        },
+    });
+    // A slow client's queue may be full of snapshots: wait (briefly) for room rather than drop
+    // the goodbye. Each task owns the last sender, so the socket closes right after it.
+    for (id, link) in clients.drain() {
+        let tx = link.into_sender();
+        let goodbye = Arc::clone(&goodbye);
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(GOODBYE_SEND_WAIT, tx.send(goodbye)).await;
+        });
+        sim.despawn_entity(id);
+    }
+    hand_over_loot(sim, loot_sink);
+    if is_lobby && let Some(sink) = loot_sink {
+        sink.ended(sim.room_id);
+    }
+}
+
+fn token_key(claims: &JoinTokenClaims) -> (CharacterId, Uuid, i64) {
+    (claims.character_id, claims.token_id, claims.issued_at)
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}
+
 fn handle_room_command(
     sim: &mut RoomSim,
     tick_rate_hz: u16,
-    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
+    clients: &mut Clients,
     cmd: RoomCommand,
 ) {
     match cmd {
         RoomCommand::Join {
-            display_name,
-            class_id,
-            level,
+            join,
             outbound_tx,
             reply_tx,
         } => {
-            match sim.spawn_player(display_name, &class_id, level) {
+            match sim.spawn_character(join) {
                 Ok(descriptor) => {
                     let entity_id = descriptor.id;
                     let spawned_msg = Arc::new(ServerMessage::EntitySpawned {
                         entity: descriptor,
                     });
-                    let dead_clients = broadcast_message(clients, spawned_msg);
-                    for dead_id in dead_clients {
-                        remove_client(sim, clients, dead_id);
-                    }
+                    broadcast_state(sim, clients, spawned_msg);
 
-                    clients.insert(entity_id, outbound_tx);
+                    clients.insert(entity_id, ClientLink::new(outbound_tx));
 
                     let ack = JoinAck {
                         entity_id,
-                        room_id: sim.room_id,
-                        zone_id: sim.zone_id.clone(),
-                        tick_rate_hz,
-                        entities: sim.descriptors(),
+                        welcome: sim.welcome_for(entity_id, tick_rate_hz),
                     };
                     if reply_tx.send(Ok(ack)).is_err() {
                         // Caller dropped before receiving Welcome; clean up immediately.
@@ -347,14 +596,18 @@ fn handle_room_command(
             remove_client(sim, clients, entity_id);
         }
         RoomCommand::Intent { entity_id, intent } => {
-            if let Err(err) = sim.apply_intent(entity_id, intent) {
+            let result = sim.apply_intent(entity_id, intent);
+            if sim.take_zone_change() {
+                resend_welcomes(sim, tick_rate_hz, clients);
+            }
+            if let Err(err) = result {
                 let room_err = RoomError::Sim(err);
-                if let Some(tx) = clients.get(&entity_id) {
+                if let Some(link) = clients.get(&entity_id) {
                     let err_msg = Arc::new(ServerMessage::Error {
                         code: room_err.code().to_owned(),
                         message: room_err.to_string(),
                     });
-                    let _ = tx.try_send(err_msg);
+                    let _ = link.send_lossy(err_msg);
                 }
             }
         }
@@ -362,13 +615,16 @@ fn handle_room_command(
             entity_id,
             client_time_ms,
         } => {
-            if let Some(tx) = clients.get(&entity_id) {
+            if let Some(link) = clients.get(&entity_id) {
                 let pong = Arc::new(ServerMessage::Pong {
                     client_time_ms,
                     server_tick: sim.tick,
                 });
-                let _ = tx.try_send(pong);
+                let _ = link.send_lossy(pong);
             }
+        }
+        RoomCommand::Shutdown { done_tx } => {
+            let _ = done_tx.send(());
         }
         RoomCommand::Summary { reply_tx } => {
             let _ = reply_tx.send(RoomSummary {
@@ -383,35 +639,66 @@ fn handle_room_command(
     }
 }
 
-/// Non-blocking broadcast (`try_send`): slow clients drop stale frames rather than stalling 30 Hz ticks.
-/// Returns entity IDs whose outbound channels are closed.
-fn broadcast_message(
-    clients: &HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
-    msg: Arc<ServerMessage>,
-) -> Vec<EntityId> {
+/// After the party changed zone every client reloads from a fresh `Welcome` (new zone, entities
+/// and waypoint stone); the lifecycle queues were already reset by the travel. A client whose
+/// queue is full gets its `Welcome` as soon as there is room (see `ClientLink`).
+fn resend_welcomes(sim: &mut RoomSim, tick_rate_hz: u16, clients: &mut Clients) {
     let mut dead = Vec::new();
-    for (&entity_id, tx) in clients {
-        match tx.try_send(Arc::clone(&msg)) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                tracing::debug!(?entity_id, "Dropping frame for slow client");
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
-                dead.push(entity_id);
-            }
+    for (&entity_id, link) in clients.iter_mut() {
+        let welcome = Arc::new(sim.welcome_for(entity_id, tick_rate_hz));
+        if link.send_state(welcome) == Err(Gone) {
+            dead.push(entity_id);
         }
     }
-    dead
+    for entity_id in dead {
+        remove_client(sim, clients, entity_id);
+    }
+}
+
+/// A state frame (spawn/despawn) to every client; a client that cannot take it is resynced.
+fn broadcast_state(sim: &mut RoomSim, clients: &mut Clients, msg: Arc<ServerMessage>) {
+    let dead: Vec<EntityId> = clients
+        .iter_mut()
+        .filter_map(|(&id, link)| link.send_state(Arc::clone(&msg)).is_err().then_some(id))
+        .collect();
+    for entity_id in dead {
+        remove_client(sim, clients, entity_id);
+    }
 }
 
 fn remove_client(
     sim: &mut RoomSim,
-    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
+    clients: &mut Clients,
     entity_id: EntityId,
 ) {
     clients.remove(&entity_id);
     if sim.despawn_entity(entity_id) {
-        let msg = Arc::new(ServerMessage::EntityDespawned { entity_id });
-        let _ = broadcast_message(clients, msg);
+        broadcast_state(sim, clients, Arc::new(ServerMessage::EntityDespawned { entity_id }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::resolve_default_data_dir;
+
+    #[tokio::test]
+    async fn no_room_opens_once_shutdown_starts() {
+        let registry = Arc::new(GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap());
+        let rooms = RoomManager::new(registry, ServerConfig::default()).unwrap();
+        let lobby = LobbyId::new_v4();
+        rooms.get_or_create_room(lobby, None).await.unwrap();
+
+        rooms.shutdown().await;
+
+        assert!(rooms.list_rooms().await.is_empty(), "every room ended");
+        assert!(matches!(
+            rooms.get_or_create_room(lobby, None).await,
+            Err(RoomError::Stopping)
+        ));
+        assert!(matches!(
+            rooms.get_or_create_room(SANDBOX_ROOM_ID, None).await,
+            Err(RoomError::Stopping)
+        ));
     }
 }

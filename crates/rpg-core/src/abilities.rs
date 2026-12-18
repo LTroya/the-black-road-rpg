@@ -57,8 +57,25 @@ pub struct StatusEffectDef {
     pub dispellable: bool,
     #[serde(default)]
     pub tick_interval_secs: Option<f32>,
+    /// Damage (`damage_over_time`) or healing (`heal_over_time`) per tick and stack, evaluated
+    /// from the caster's stats when the status is applied.
+    #[serde(default)]
+    pub tick_formula: Option<ScalingFormula>,
+    /// School of `damage_over_time` ticks (default magical).
+    #[serde(default)]
+    pub tick_school: Option<DamageSchool>,
     #[serde(default)]
     pub stat_modifiers: Vec<StatModifier>,
+}
+
+impl StatusEffectDef {
+    /// Whether the status deals damage or heals on a timer.
+    pub fn is_periodic(&self) -> bool {
+        matches!(
+            self.kind,
+            StatusKind::DamageOverTime | StatusKind::HealOverTime
+        )
+    }
 }
 
 fn default_max_stacks() -> u8 {

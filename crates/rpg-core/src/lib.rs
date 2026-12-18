@@ -1,10 +1,17 @@
 pub mod abilities;
+pub mod casting;
 pub mod classes;
 pub mod combat;
+pub mod consumables;
 pub mod crafting;
+pub mod economy;
 pub mod ids;
 pub mod items;
+pub mod monsters;
+pub mod navigation;
+pub mod progression;
 pub mod protocol;
+pub mod quests;
 pub mod registry;
 pub mod stats;
 pub mod world;
@@ -43,8 +50,9 @@ mod tests {
         let registry = GameRegistry::load_from_dir(&data_dir)
             .expect("sample data/*.toml files should parse and satisfy referential integrity");
 
-        assert_eq!(registry.classes.len(), 4);
+        assert_eq!(registry.classes.len(), 6);
         assert!(registry.recipes.contains_key(&RecipeId::from("forge_adamantium_greatsword")));
+        assert_eq!(registry.economy.respec, crate::economy::RespecPricing::default());
     }
 
     #[test]
@@ -114,6 +122,25 @@ mod tests {
         assert_eq!(
             validate_fulfill_craft_order(&order, recipe, crafter, &master_bs),
             Ok(())
+        );
+
+
+        let board_order = CraftOrder {
+            crafter_id: None,
+            ..order
+        };
+        let anyone = CharacterId::new_v4();
+        let mut anyone_bs = master_bs.clone();
+        anyone_bs[0].character_id = anyone;
+        assert_eq!(validate_fulfill_craft_order(&board_order, recipe, anyone, &anyone_bs), Ok(()));
+        assert_eq!(
+            validate_fulfill_craft_order(&board_order, recipe, requester, &anyone_bs),
+            Err(ProfessionError::OwnWorkOrder)
+        );
+        assert_eq!(crate::crafting::validate_post_work_order(crate::crafting::MAX_OPEN_WORK_ORDERS - 1), Ok(()));
+        assert_eq!(
+            crate::crafting::validate_post_work_order(crate::crafting::MAX_OPEN_WORK_ORDERS),
+            Err(ProfessionError::TooManyOpenWorkOrders)
         );
     }
 
@@ -327,6 +354,9 @@ mod tests {
             game_server_addr: "ws://127.0.0.1:8100/ws".into(),
             issued_at: 1_700_000_000,
             expires_at: 1_700_000_300,
+            token_id: uuid::Uuid::new_v4(),
+            loadout: None,
+            lobby_config: None,
         };
 
         let token = sign_join_token(&claims, secret).unwrap();
@@ -341,5 +371,366 @@ mod tests {
             verify_join_token(&token, secret, 1_700_000_300),
             Err(JoinTokenError::Expired)
         );
+    }
+
+    fn registry() -> GameRegistry {
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        GameRegistry::load_from_dir(&data_dir).expect("data files load")
+    }
+
+    #[test]
+    fn milestone_passives_unlock_by_level_and_scale_with_the_best_rank() {
+        use crate::ids::ClassId;
+        let registry = registry();
+        let spartan = &registry.classes[&ClassId::from("spartan_warlord")];
+        let block = |level: u8| {
+            let mods = registry.milestone_passive_modifiers(spartan, level);
+            let (base, per_level) = (spartan.base_stats, spartan.stats_per_level);
+            compute_derived_stats(level, base, per_level, PrimaryStats::default(), &mods).block_chance
+        };
+        assert!(registry.milestone_passive_modifiers(spartan, 14).is_empty());
+        assert!((block(15) - block(14) - 0.15).abs() < 1e-4);
+        // Rank 2 replaces rank 1 instead of stacking with it.
+        let at_45 = registry.milestone_passive_modifiers(spartan, 45);
+        let blocks: Vec<_> = at_45.iter().filter(|m| m.stat == StatKind::BlockChance).collect();
+        assert_eq!(blocks.len(), 1);
+        assert!((blocks[0].value - 0.30).abs() < 1e-4);
+    }
+
+    #[test]
+    fn titan_stones_cannot_drop_from_low_level_monsters() {
+        use crate::ids::MonsterId;
+        use crate::monsters::LootEntryDef;
+        let mut registry = registry();
+        registry.validate().expect("shipped data is fine");
+        let golem = registry.monsters.get_mut(&MonsterId::from("mossback_golem")).unwrap();
+        golem.loot.drops.push(LootEntryDef {
+            item_template_id: ItemTemplateId::from("stone_kronos_echo"),
+            chance: 0.1,
+            min_quantity: 1,
+            max_quantity: 1,
+        });
+        let err = registry.validate().unwrap_err().to_string();
+        assert!(err.contains("mossback_golem") && err.contains("boss_shattered_colossus"), "{err}");
+    }
+
+    #[test]
+    fn rings_fit_either_finger_and_other_slots_are_exclusive() {
+        use crate::items::EquipSlot;
+        assert!(EquipSlot::Ring2.accepts(EquipSlot::Ring1));
+        assert!(EquipSlot::Ring1.accepts(EquipSlot::Ring2));
+        assert!(EquipSlot::Weapon.accepts(EquipSlot::Weapon));
+        assert!(!EquipSlot::Offhand.accepts(EquipSlot::Weapon));
+        assert_eq!(EquipSlot::ALL.len(), 8);
+    }
+
+    #[test]
+    fn equipment_bonuses_stack_item_mods_and_unlocked_set_tiers() {
+        use crate::ids::SetId;
+        use crate::items::equipment_bonuses;
+        let registry = registry();
+        let set_id = SetId::from("adamantium_set");
+        let pieces: Vec<_> = registry
+            .items
+            .values()
+            .filter(|t| t.set_id.as_ref() == Some(&set_id))
+            .collect();
+        assert!(pieces.len() >= 2, "sample data ships at least 2 set pieces");
+
+        let one = equipment_bonuses(pieces.iter().take(1).copied(), &registry.sets, &registry.abilities);
+        assert_eq!(one.sets[0].pieces_equipped, 1);
+        assert!(one.sets[0].active_tiers.is_empty());
+        assert_eq!(one.sets[0].next_tier, Some(2));
+
+        let two = equipment_bonuses(pieces.iter().take(2).copied(), &registry.sets, &registry.abilities);
+        assert_eq!(two.sets[0].active_tiers, vec![2]);
+        assert_eq!(two.sets[0].next_tier, Some(4));
+        let item_mods: usize = pieces.iter().take(2).map(|t| t.stat_modifiers.len()).sum();
+        let tier_mods = registry.sets[&set_id].tiers[0].stat_modifiers.len();
+        assert_eq!(two.modifiers.len(), item_mods + tier_mods);
+        assert!(two.granted_passives.is_empty());
+
+        if pieces.len() >= 4 {
+            let four = equipment_bonuses(pieces.iter().take(4).copied(), &registry.sets, &registry.abilities);
+            let passive = crate::ids::AbilityId::from("adamantium_unyielding");
+            assert_eq!(four.granted_passives, vec![passive.clone()]);
+            let passive_mods = &registry.abilities[&passive].passive_modifiers;
+            assert!(passive_mods.iter().all(|m| four.modifiers.contains(m)), "4pc passive reaches the gear modifiers");
+        }
+    }
+
+    #[test]
+    fn initial_binding_follows_template_policy() {
+        use crate::items::{effective_bind_state, BindPolicy};
+        let now = Utc::now();
+        let (a, b) = (CharacterId::new_v4(), CharacterId::new_v4());
+
+        let party = BindPolicy::PartyTradeWindow { window_secs: 900 }.initial_binding(now, &[b, a, a]);
+        assert_eq!(party.bind_state, BindState::PartyWindow);
+        assert_eq!(party.tradeable_until, Some(now + Duration::seconds(900)));
+        assert_eq!(party.eligible_party_ids.len(), 2);
+
+        let boe = BindPolicy::BindOnEquip.initial_binding(now, &[a]);
+        assert_eq!(boe.bind_state, BindState::Unbound);
+        assert_eq!(
+            BindPolicy::BindOnEquip.bind_state_after_equip(BindState::Unbound),
+            BindState::Soulbound
+        );
+        assert_eq!(
+            BindPolicy::Unbound.bind_state_after_equip(BindState::Unbound),
+            BindState::Unbound
+        );
+        assert_eq!(
+            BindPolicy::PartyTradeWindow { window_secs: 900 }
+                .bind_state_after_equip(BindState::PartyWindow),
+            BindState::Soulbound
+        );
+        assert_eq!(
+            effective_bind_state(BindState::PartyWindow, Some(now - Duration::seconds(1)), now),
+            BindState::Soulbound
+        );
+        assert_eq!(
+            BindPolicy::Soulbound.initial_binding(now, &[]).bind_state,
+            BindState::Soulbound
+        );
+    }
+
+    #[test]
+    fn profession_xp_levels_up_without_ever_lowering() {
+        use crate::crafting::{profession_level_after_xp, MAX_PROFESSION_LEVEL};
+        assert_eq!(profession_level_after_xp(1, 0), 1);
+        assert_eq!(profession_level_after_xp(1, 2_500), 3);
+        assert_eq!(profession_level_after_xp(45, 1_200), 45);
+        assert_eq!(profession_level_after_xp(1, u64::MAX), MAX_PROFESSION_LEVEL);
+    }
+
+    #[test]
+    fn escrow_plan_splits_stacks_and_reports_missing_ingredients() {
+        use crate::crafting::{plan_escrow, EscrowCandidate};
+        let registry = registry();
+        let recipe = &registry.recipes[&RecipeId::from("forge_adamantium_greatsword")];
+        let mut candidates: Vec<EscrowCandidate> = recipe
+            .ingredients
+            .iter()
+            .map(|i| EscrowCandidate {
+                item_id: ItemInstanceId::new_v4(),
+                template_id: i.item_template_id.clone(),
+                quantity: i.quantity,
+            })
+            .collect();
+        let ingot = ItemTemplateId::from("mat_adamantium_ingot");
+        let ingot_pos = candidates.iter().position(|c| c.template_id == ingot).unwrap();
+        candidates[ingot_pos].quantity = 4;
+        candidates.push(EscrowCandidate {
+            item_id: ItemInstanceId::new_v4(),
+            template_id: ingot.clone(),
+            quantity: 10,
+        });
+
+        let plan = plan_escrow(recipe, &candidates).expect("enough materials");
+        let ingot_takes: Vec<_> = plan
+            .iter()
+            .filter(|t| candidates.iter().any(|c| c.item_id == t.item_id && c.template_id == ingot))
+            .collect();
+        assert_eq!(ingot_takes.len(), 2);
+        assert!(ingot_takes[0].whole_stack && ingot_takes[0].quantity == 4);
+        assert!(!ingot_takes[1].whole_stack && ingot_takes[1].quantity == 2);
+
+        candidates.retain(|c| c.template_id != ingot || c.quantity == 4);
+        let missing = plan_escrow(recipe, &candidates).unwrap_err();
+        assert_eq!(missing.template_id, ingot);
+        assert_eq!((missing.required, missing.available), (6, 4));
+    }
+
+    #[test]
+    fn room_reports_are_signed_under_their_own_domain() {
+        use crate::protocol::{
+            sign_room_report, verify_loot_checkpoint, verify_room_report, LootCheckpointError,
+            RoomReport,
+        };
+        let secret = b"room-secret";
+        let report = RoomReport {
+            lobby_id: LobbyId::new_v4(),
+            players: 3,
+            ended: false,
+            issued_at: 1_700_000_000,
+            synced: Vec::new(),
+        };
+        let (body, signature) = sign_room_report(&report, secret).unwrap();
+        assert_eq!(
+            verify_room_report(&body, &signature, secret, 1_700_000_030),
+            Ok(report.clone())
+        );
+        assert_eq!(
+            verify_room_report(&body, &signature, b"other", 1_700_000_030),
+            Err(LootCheckpointError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_room_report(&body, &signature, secret, 1_700_009_000),
+            Err(LootCheckpointError::Stale)
+        );
+        // A room report signature never passes as a loot checkpoint signature.
+        assert_eq!(
+            verify_loot_checkpoint(&body, &signature, secret, 1_700_000_030),
+            Err(LootCheckpointError::InvalidSignature)
+        );
+    }
+
+    #[test]
+    fn loot_checkpoints_are_signed_fresh_and_bounded() {
+        use crate::protocol::{
+            sign_loot_checkpoint, verify_loot_checkpoint, CheckpointReason, GoldAward,
+            LootCheckpoint, LootCheckpointError, LootDrop,
+        };
+        let secret = b"loot-secret";
+        let (a, b) = (CharacterId::new_v4(), CharacterId::new_v4());
+        let checkpoint = LootCheckpoint {
+            checkpoint_id: uuid::Uuid::new_v4(),
+            lobby_id: LobbyId::new_v4(),
+            reason: CheckpointReason::BossKill,
+            issued_at: 1_700_000_000,
+            drops: vec![LootDrop {
+                recipient: a,
+                item_template_id: ItemTemplateId::from("mat_titan_core_shard"),
+                quantity: 2,
+                source_monster_id: None,
+                participants: vec![a, b],
+            }],
+            gold: vec![GoldAward { character_id: b, amount: 250 }],
+            xp: Vec::new(),
+            waypoints: Vec::new(),
+            quests: Vec::new(),
+            consumed: Vec::new(),
+            allocations: Vec::new(),
+        };
+        let (body, signature) = sign_loot_checkpoint(&checkpoint, secret).unwrap();
+        assert_eq!(
+            verify_loot_checkpoint(&body, &signature, secret, 1_700_000_100),
+            Ok(checkpoint.clone())
+        );
+        assert_eq!(checkpoint.characters().len(), 2);
+        assert_eq!(
+            verify_loot_checkpoint(&body, &signature, b"other", 1_700_000_100),
+            Err(LootCheckpointError::InvalidSignature)
+        );
+        let mut tampered = body.clone();
+        let pos = tampered.iter().position(|c| *c == b'2').unwrap();
+        tampered[pos] = b'9';
+        assert_eq!(
+            verify_loot_checkpoint(&tampered, &signature, secret, 1_700_000_100),
+            Err(LootCheckpointError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_loot_checkpoint(&body, &signature, secret, 1_700_001_000),
+            Err(LootCheckpointError::Stale)
+        );
+
+        let mut outsider = checkpoint.clone();
+        outsider.drops[0].participants = vec![b];
+        let (body, signature) = sign_loot_checkpoint(&outsider, secret).unwrap();
+        assert_eq!(
+            verify_loot_checkpoint(&body, &signature, secret, 1_700_000_000),
+            Err(LootCheckpointError::RecipientNotParticipant)
+        );
+        let mut empty = checkpoint;
+        empty.drops.clear();
+        empty.gold.clear();
+        assert_eq!(empty.validate(), Err(LootCheckpointError::Empty));
+
+        // Points spent mid-match: at least one, never more than the level cap could hold.
+        let spend = |strength| crate::protocol::StatAllocation {
+            character_id: a,
+            points: PrimaryStats { strength, ..PrimaryStats::default() },
+        };
+        empty.allocations = vec![spend(3)];
+        assert_eq!(empty.validate(), Ok(()));
+        empty.allocations = vec![spend(0)];
+        assert_eq!(empty.validate(), Err(LootCheckpointError::InvalidAllocation));
+        empty.allocations = vec![spend(10_000)];
+        assert_eq!(empty.validate(), Err(LootCheckpointError::InvalidAllocation));
+    }
+
+    #[test]
+    fn travel_follows_roads_and_discovered_waypoints() {
+        use crate::ids::ZoneId;
+        use crate::world::{travel_options, validate_travel, TravelError, TravelRoute, WAYPOINT_USE_RADIUS};
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let zones = GameRegistry::load_from_dir(&data_dir).unwrap().zones;
+        let (town, road, temple, sanctum) = (
+            ZoneId::from("sanctuary_town"),
+            ZoneId::from("ashen_road"),
+            ZoneId::from("sunken_temple"),
+            ZoneId::from("titan_sanctum"),
+        );
+        let unlocked = vec![town.clone(), sanctum.clone()];
+
+        let options: Vec<(ZoneId, TravelRoute)> = travel_options(&zones, &town, &unlocked)
+            .into_iter()
+            .map(|o| (o.zone_id, o.route))
+            .collect();
+        assert_eq!(options, [(road.clone(), TravelRoute::Road), (sanctum.clone(), TravelRoute::Waypoint)]);
+
+        let near = WAYPOINT_USE_RADIUS - 0.1;
+        assert_eq!(validate_travel(&zones, &town, &sanctum, &unlocked, near, false), Ok(TravelRoute::Waypoint));
+        assert_eq!(validate_travel(&zones, &town, &road, &unlocked, near, false), Ok(TravelRoute::Road));
+        assert_eq!(
+            validate_travel(&zones, &town, &temple, &unlocked, near, false),
+            Err(TravelError::NotReachable(temple.clone()))
+        );
+        assert_eq!(
+            validate_travel(&zones, &town, &town, &unlocked, near, false),
+            Err(TravelError::AlreadyThere(town.clone()))
+        );
+        assert!(matches!(
+            validate_travel(&zones, &town, &ZoneId::from("nowhere"), &unlocked, near, false),
+            Err(TravelError::UnknownZone(_))
+        ));
+        assert_eq!(
+            validate_travel(&zones, &town, &road, &unlocked, WAYPOINT_USE_RADIUS + 1.0, false),
+            Err(TravelError::TooFarFromWaypoint)
+        );
+        assert_eq!(validate_travel(&zones, &town, &road, &unlocked, near, true), Err(TravelError::InCombat));
+    }
+
+    #[test]
+    fn quests_validate_prerequisites_and_count_progress_monotonically() {
+        use std::collections::HashMap;
+
+        use crate::ids::{MonsterId, QuestId, ZoneId};
+        use crate::quests::{available_quests, validate_accept, QuestError, QuestStatus};
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let registry = GameRegistry::load_from_dir(&data_dir).unwrap();
+        let grove = &registry.quests[&QuestId::from("q_thin_the_grove")];
+        let ashblight = &registry.quests[&QuestId::from("q_ashblight")];
+        let mut log: HashMap<QuestId, QuestStatus> = HashMap::new();
+
+        assert_eq!(validate_accept(grove, 1, &log), Ok(()));
+        assert_eq!(
+            validate_accept(ashblight, 5, &log),
+            Err(QuestError::MissingPrerequisite(grove.id.clone()))
+        );
+        let offered: Vec<&str> = available_quests(&registry.quests, 1, &log).iter().map(|q| q.id.as_str()).collect();
+        assert!(offered.contains(&"q_thin_the_grove") && !offered.contains(&"q_ashblight"));
+
+        log.insert(grove.id.clone(), QuestStatus::Active);
+        assert_eq!(validate_accept(grove, 1, &log), Err(QuestError::AlreadyTaken));
+        log.insert(grove.id.clone(), QuestStatus::TurnedIn);
+        assert_eq!(validate_accept(ashblight, 1, &log), Err(QuestError::LevelTooLow(2)));
+        assert_eq!(validate_accept(ashblight, 2, &log), Ok(()));
+
+        let mut progress = Vec::new();
+        assert!(!grove.record_kill(&mut progress, &MonsterId::from("grovekin_elite")));
+        assert!(!grove.record_zone(&mut progress, &ZoneId::from("ashen_road")));
+        for _ in 0..9 {
+            grove.record_kill(&mut progress, &MonsterId::from("grovekin"));
+        }
+        assert_eq!(progress, vec![6], "counters stop at the objective");
+        assert!(grove.is_complete(&progress));
+        assert_eq!(grove.merge(&[4], &[2]), vec![4], "progress never moves backwards");
+        assert_eq!(grove.merge(&[], &[99]), vec![6], "reported progress is clamped");
+
+        let view = grove.view(&[3], &registry.monsters, &registry.zones);
+        assert_eq!((view.objectives[0].label.as_str(), view.objectives[0].current, view.objectives[0].target), ("Slay Grovekin", 3, 6));
+        assert!(!view.completed);
     }
 }

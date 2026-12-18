@@ -89,6 +89,19 @@ mod tests {
             zone_id: ZoneId::from("sanctuary_town"),
             room_id: LobbyId::new_v4(),
             entities: vec![],
+            waypoint: None,
+            quests: vec![],
+            altars: vec![],
+            obstacles: vec![
+                rpg_core::navigation::ObstacleDef::circle("boulder", Vec2::new(4.0, -2.5), 1.25),
+                rpg_core::navigation::ObstacleDef::rect(
+                    "wall",
+                    Vec2::new(-12.0, 0.0),
+                    0.45,
+                    11.0,
+                    30.0,
+                ),
+            ],
         };
         let encoded_json = encode_server_message(&welcome, WireFormat::Json).unwrap();
         let Message::Text(s) = encoded_json else {
@@ -112,5 +125,19 @@ mod tests {
         let intent_mp = Message::Binary(rmp_serde::to_vec_named(&intent).unwrap().into());
         let (decoded_intent, _) = decode_client_message(&intent_mp).unwrap();
         assert_eq!(decoded_intent, intent);
+
+        // The exact JSON the Godot client sends for "A + click".
+        let attack_move = Message::Text(
+            r#"{"msg":"intent","intent":{"type":"attack_move","pos":{"x":3.0,"z":-4.0}}}"#.into(),
+        );
+        let (decoded_attack_move, _) = decode_client_message(&attack_move).unwrap();
+        assert_eq!(
+            decoded_attack_move,
+            ClientMessage::Intent {
+                intent: ClientIntent::AttackMove {
+                    pos: Vec2::new(3.0, -4.0)
+                }
+            }
+        );
     }
 }

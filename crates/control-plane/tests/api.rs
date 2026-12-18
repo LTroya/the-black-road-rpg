@@ -11,7 +11,22 @@ async fn the_api_reports_laravels_version(app: Application) {
 
 #[laravel::test]
 async fn the_api_exposes_the_loaded_rpg_catalog_summary(app: Application) {
-    app.get("/api/catalog").await.assert_ok().assert_json_path("classes", 4);
+    app.get("/api/catalog").await.assert_ok().assert_json_path("classes", 6);
+}
+
+#[laravel::test]
+async fn the_api_lists_recipes_with_readable_names(app: Application) {
+    let response = app.get("/api/catalog/recipes").await;
+    let recipes = response.assert_ok().json();
+    let cudgel = recipes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "forge_grovewarden_cudgel")
+        .expect("cudgel recipe is listed");
+    assert_eq!(cudgel["output_name"], "Grovewarden Cudgel");
+    assert_eq!(cudgel["profession"], "blacksmith");
+    assert_eq!(cudgel["ingredient_names"][0], "Living Bark");
 }
 
 #[laravel::test]

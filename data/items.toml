@@ -172,3 +172,547 @@ value = 40.0
 stat = "move_speed"
 op = "percent_add"
 value = 0.08
+
+# --- Ashen Road starter loot (level 1+): Grovewarden set, materials and trinkets ---
+
+[[items]]
+id = "mat_living_bark"
+display_name = "Living Bark"
+description = "Still-warm bark peeled from fallen Grovekin. The Ashen Road's staple crafting wood."
+rarity = "common"
+kind = "material"
+max_stack = 99
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_amber_resin"
+display_name = "Amber Resin"
+description = "Golden sap that hardens like glass. Jewelcrafters and armorsmiths prize it."
+rarity = "uncommon"
+kind = "material"
+max_stack = 50
+bind_policy = { type = "unbound" }
+
+[[items]]
+id = "mat_mossheart_core"
+display_name = "Mossheart Core"
+description = "The pulsing heart of the Mossback Golem. Tradeable only among the party that felled it."
+rarity = "rare"
+kind = "material"
+max_stack = 20
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+
+[[items]]
+id = "grovewarden_cudgel"
+display_name = "Grovewarden Cudgel"
+description = "A knotted heartwood club that hums when it strikes."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "weapon"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 18.0
+
+[[items.stat_modifiers]]
+stat = "strength"
+op = "flat"
+value = 4.0
+
+[[items]]
+id = "grovewarden_barkmail"
+display_name = "Grovewarden Barkmail"
+description = "Overlapping plates of living bark, laced with amber."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "chest"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 40.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 60.0
+
+[[items]]
+id = "grovewarden_hood"
+display_name = "Grovewarden Hood"
+description = "A moss-lined cowl grown, not sewn. Dropped by the Mossback Golem."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "helm"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 20.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 5.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 12.0
+
+[[items]]
+id = "grovewarden_treads"
+display_name = "Grovewarden Treads"
+description = "Root-soled boots that never slip on ash."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "boots"
+set_id = "grovewarden_set"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 4.0
+
+[[items.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = 0.06
+
+[[items]]
+id = "rootwood_buckler"
+display_name = "Rootwood Buckler"
+description = "A small round shield of braided roots."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "offhand"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "block_chance"
+op = "flat"
+value = 0.05
+
+[[items.stat_modifiers]]
+stat = "block_value"
+op = "flat"
+value = 20.0
+
+[[items]]
+id = "amber_signet"
+display_name = "Amber Signet"
+description = "A resin-set ring that sharpens the wearer's instincts. Fits either hand."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "unbound" }
+equip_slot = "ring1"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "crit_chance"
+op = "flat"
+value = 0.02
+
+[[items]]
+id = "mossheart_amulet"
+display_name = "Mossheart Amulet"
+description = "A sliver of the golem's core, still beating."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "amulet"
+
+[items.requirements]
+min_level = 1
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 80.0
+
+[[items.stat_modifiers]]
+stat = "healing_power"
+op = "flat"
+value = 10.0
+
+# --- The Cinderwood (levels 10-24) ------------------------------------------------------------
+
+[[items]]
+id = "cinderborn_talon"
+display_name = "Cinderborn Talon"
+description = "A harpy's hooked talon bound to a charred haft. It never quite stops smouldering."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "weapon"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 16
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 38.0
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 8.0
+
+[[items]]
+id = "cinderborn_mantle"
+display_name = "Cinderborn Mantle"
+description = "Ash-grey feathers stitched over boiled leather. Sparks slide off it like rain."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "chest"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 16
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 48.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 160.0
+
+[[items]]
+id = "cinderborn_greaves"
+display_name = "Cinderborn Greaves"
+description = "Light greaves with a scorched talon at each heel. They kick up embers when you run."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "boots"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 16
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 8.0
+
+[[items.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = 0.05
+
+[[items]]
+id = "plumed_pyre_crown"
+display_name = "Plumed Pyre Crown"
+description = "A crest of phoenix plumes that still glows at the tips. Dropped by the Cinder Phoenix."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "helm"
+set_id = "cinderborn_set"
+
+[items.requirements]
+min_level = 20
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 30.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 10.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 28.0
+
+[[items]]
+id = "phoenix_heart_pendant"
+display_name = "Phoenix-Heart Pendant"
+description = "A coal from the phoenix's breast, warm as a living heart. Dropped by the Cinder Phoenix."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "amulet"
+
+[items.requirements]
+min_level = 22
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 140.0
+
+[[items.stat_modifiers]]
+stat = "healing_power"
+op = "flat"
+value = 20.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 20.0
+
+[[items]]
+id = "ashwing_band"
+display_name = "Ashwing Band"
+description = "A ring of braided ember-feathers. Light enough to forget you wear it."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "unbound" }
+equip_slot = "ring1"
+
+[items.requirements]
+min_level = 14
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 6.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 70.0
+
+# --- Sunken Temple of Echoes (levels 25-45) --------------------------------------------------
+
+[[items]]
+id = "tidecaller_hook"
+display_name = "Tidecaller Hook"
+description = "A votary's temple hook. Its bronze crescent still drips, whatever the weather."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "weapon"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 28
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 62.0
+
+[[items.stat_modifiers]]
+stat = "strength"
+op = "flat"
+value = 12.0
+
+[[items]]
+id = "tideworn_vestment"
+display_name = "Tideworn Vestment"
+description = "Layered temple robes, heavy with seawater and barnacle-shell plates."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "chest"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 28
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 70.0
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 260.0
+
+[[items]]
+id = "tideworn_sandals"
+display_name = "Tideworn Sandals"
+description = "Cork-soled sandals that walk on flooded stone as if it were dry."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "bind_on_equip" }
+equip_slot = "boots"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 28
+
+[[items.stat_modifiers]]
+stat = "agility"
+op = "flat"
+value = 12.0
+
+[[items.stat_modifiers]]
+stat = "move_speed"
+op = "percent_add"
+value = 0.06
+
+[[items]]
+id = "bellhelm_of_the_deep"
+display_name = "Bellhelm of the Deep"
+description = "A votary's bronze bell-helm. You hear the temple ringing inside it. Dropped by the Echo Warden."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "helm"
+set_id = "tideworn_set"
+
+[items.requirements]
+min_level = 30
+
+[[items.stat_modifiers]]
+stat = "armor"
+op = "flat"
+value = 45.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 14.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 40.0
+
+[[items]]
+id = "echoing_chime"
+display_name = "Echoing Chime"
+description = "A sliver of the Warden's bell on a cord. Every strike you land rings twice."
+rarity = "rare"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "party_trade_window", window_secs = 900 }
+equip_slot = "amulet"
+
+[items.requirements]
+min_level = 30
+
+[[items.stat_modifiers]]
+stat = "crit_chance"
+op = "flat"
+value = 0.03
+
+[[items.stat_modifiers]]
+stat = "attack_power"
+op = "flat"
+value = 30.0
+
+[[items.stat_modifiers]]
+stat = "spell_power"
+op = "flat"
+value = 30.0
+
+[[items]]
+id = "drowned_signet"
+display_name = "Drowned Signet"
+description = "A verdigris ring pried from a votary's finger. Fits either hand."
+rarity = "uncommon"
+kind = "equipment"
+max_stack = 1
+bind_policy = { type = "unbound" }
+equip_slot = "ring1"
+
+[items.requirements]
+min_level = 26
+
+[[items.stat_modifiers]]
+stat = "max_hp"
+op = "flat"
+value = 120.0
+
+[[items.stat_modifiers]]
+stat = "intelligence"
+op = "flat"
+value = 6.0
+
+# --- Consumables: potions share the "potion" cooldown, elixirs the "elixir" one ---
+
+[[items]]
+id = "draught_minor_healing"
+display_name = "Minor Healing Draught"
+description = "Bitter bark tea that knits shallow wounds. Restores 30% of your health."
+rarity = "common"
+kind = "consumable"
+max_stack = 20
+bind_policy = { type = "unbound" }
+consumable = { heal_max_hp_pct = 0.3, cooldown_group = "potion", cooldown_secs = 20.0 }
+
+[[items]]
+id = "draught_healing"
+display_name = "Healing Draught"
+description = "Resin and phoenix ash, still warm. Restores 45% of your health."
+rarity = "uncommon"
+kind = "consumable"
+max_stack = 20
+bind_policy = { type = "unbound" }
+consumable = { heal_max_hp_pct = 0.45, cooldown_group = "potion", cooldown_secs = 20.0, required_level = 15 }
+
+[[items]]
+id = "draught_restoration"
+display_name = "Restoration Draught"
+description = "Amber-sweet tonic that clears the head. Restores 40% of your rage, energy or mana."
+rarity = "common"
+kind = "consumable"
+max_stack = 20
+bind_policy = { type = "unbound" }
+consumable = { restore_resource_pct = 0.4, cooldown_group = "potion", cooldown_secs = 20.0 }
+
+[[items]]
+id = "elixir_of_the_grove"
+display_name = "Elixir of the Grove"
+description = "Distilled mossheart. For ten minutes: +8% maximum health and +10% armor."
+rarity = "uncommon"
+kind = "consumable"
+max_stack = 10
+bind_policy = { type = "unbound" }
+consumable = { status_id = "elixir_of_the_grove", cooldown_group = "elixir", cooldown_secs = 30.0, required_level = 5 }
