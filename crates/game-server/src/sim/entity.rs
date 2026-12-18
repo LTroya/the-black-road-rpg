@@ -180,6 +180,9 @@ pub struct SimEntity {
     /// Remembered route around scenery (chase, click-to-move, leash, cast approach).
     pub path: PathFollower,
     pub attack_target: Option<EntityId>,
+    /// Attack-move order (`ClientIntent::AttackMove`): walk to this point, fighting the nearest
+    /// hostile in sight on the way; cleared on arrival or by any other order.
+    pub attack_move: Option<Vec2>,
     pub attack_cooldown_secs: f32,
     pub stat_profile: StatProfile,
     pub statuses: Vec<ActiveStatus>,
@@ -243,6 +246,7 @@ impl SimEntity {
             move_target: None,
             path: PathFollower::default(),
             attack_target: None,
+            attack_move: None,
             attack_cooldown_secs: 0.0,
             stat_profile,
             statuses: Vec::new(),
@@ -304,6 +308,7 @@ impl SimEntity {
             move_target: None,
             path: PathFollower::default(),
             attack_target: None,
+            attack_move: None,
             attack_cooldown_secs: 0.0,
             stat_profile,
             statuses: Vec::new(),
@@ -375,6 +380,7 @@ impl SimEntity {
             move_target: None,
             path: PathFollower::default(),
             attack_target: None,
+            attack_move: None,
             attack_cooldown_secs: 0.0,
             stat_profile,
             statuses: Vec::new(),

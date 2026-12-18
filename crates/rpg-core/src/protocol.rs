@@ -528,6 +528,11 @@ pub enum ClientIntent {
     AttackEntity {
         target: EntityId,
     },
+    /// Walk toward `pos` and fight the nearest hostile in sight on the way (the "A + click"
+    /// order). The server picks every target.
+    AttackMove {
+        pos: Vec2,
+    },
     Stop,
     CastAbility {
         slot: HotkeySlot,

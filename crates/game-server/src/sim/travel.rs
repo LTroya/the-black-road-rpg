@@ -196,6 +196,7 @@ impl RoomSim {
             p.move_target = None;
             p.path.clear();
             p.attack_target = None;
+            p.attack_move = None;
             p.casting = None;
             p.queued_cast = None;
             p.dead_secs = 0.0;

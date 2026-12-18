@@ -39,6 +39,8 @@ pub const DEFAULT_ARENA_HALF_EXTENT: f32 = ARENA_HALF_EXTENT;
 const PLAYER_SPAWN_RING_RADIUS: f32 = 2.5;
 const DUMMY_DEFAULT_POS: Vec2 = Vec2::new(6.0, 0.0);
 const POSITION_EPSILON: f32 = 1e-4;
+/// How far (m) from the hero an attack-move order picks its next foe.
+pub const ATTACK_MOVE_ACQUIRE_RADIUS: f32 = 9.0;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SimError {
@@ -369,7 +371,26 @@ impl RoomSim {
                     .ok_or(SimError::UnknownEntity(actor_id))?;
                 actor.move_target = Some(dest);
                 actor.attack_target = None;
+                actor.attack_move = None;
                 self.interrupt_cast(actor_id);
+                Ok(())
+            }
+            ClientIntent::AttackMove { pos } => {
+                if !pos.is_finite() {
+                    return Err(SimError::InvalidPosition);
+                }
+                let from = self.entities[&actor_id].pos;
+                let dest = self.nav.resolve_toward(pos, from);
+                let actor = self
+                    .entities
+                    .get_mut(&actor_id)
+                    .ok_or(SimError::UnknownEntity(actor_id))?;
+                actor.attack_move = Some(dest);
+                actor.move_target = Some(dest);
+                actor.attack_target = None;
+                actor.queued_cast = None;
+                self.interrupt_cast(actor_id);
+                self.update_attack_move(actor_id);
                 Ok(())
             }
             ClientIntent::AttackEntity { target } => {
@@ -389,6 +410,7 @@ impl RoomSim {
                     .ok_or(SimError::UnknownEntity(actor_id))?;
                 actor.attack_target = Some(target);
                 actor.move_target = None;
+                actor.attack_move = None;
                 // Picking a new auto-attack target abandons a cast still walking into range.
                 actor.queued_cast = None;
                 Ok(())
@@ -400,10 +422,18 @@ impl RoomSim {
                     .ok_or(SimError::UnknownEntity(actor_id))?;
                 actor.move_target = None;
                 actor.attack_target = None;
+                actor.attack_move = None;
                 self.interrupt_cast(actor_id);
                 Ok(())
             }
-            ClientIntent::CastAbility { slot, target } => self.request_cast(actor_id, slot, target),
+            ClientIntent::CastAbility { slot, target } => {
+                self.request_cast(actor_id, slot, target)?;
+                // A spell ends an attack-move order (as it does a plain move or attack).
+                if let Some(actor) = self.entities.get_mut(&actor_id) {
+                    actor.attack_move = None;
+                }
+                Ok(())
+            }
             ClientIntent::UseConsumable { item_template_id } => {
                 self.use_consumable(actor_id, item_template_id)
             }
@@ -487,6 +517,9 @@ impl RoomSim {
                 actor_snapshot;
             if !alive {
                 continue;
+            }
+            if alive {
+                self.update_attack_move(actor_id);
             }
 
             // 1. Handle attack/chase behavior
@@ -626,6 +659,49 @@ impl RoomSim {
     }
 
     /// The walkable point nearest to `pos` (inside the arena, outside every obstacle).
+    /// Attack-move: with no live foe, engage the nearest hostile in sight within
+    /// [`ATTACK_MOVE_ACQUIRE_RADIUS`]; with none either, keep walking (the remembered
+    /// `move_target`), and once the walk is over the order is done.
+    fn update_attack_move(&mut self, actor_id: EntityId) {
+        let Some(actor) = self.entities.get(&actor_id) else {
+            return;
+        };
+        if actor.attack_move.is_none() {
+            return;
+        }
+        let fighting = actor
+            .attack_target
+            .and_then(|t| self.entities.get(&t))
+            .is_some_and(|t| {
+                t.is_alive() && actor.can_attack(t) && !t.enemy().is_some_and(|s| s.evading)
+            });
+        if fighting {
+            return;
+        }
+        let foe = self.nearest_hostile_in_sight(actor_id, ATTACK_MOVE_ACQUIRE_RADIUS);
+        let Some(actor) = self.entities.get_mut(&actor_id) else {
+            return;
+        };
+        actor.attack_target = foe;
+        if foe.is_none() && actor.move_target.is_none() {
+            actor.attack_move = None;
+        }
+    }
+
+    /// The closest living foe of `actor_id` within `radius` and in line of sight (ties go to the
+    /// lower id). Monsters walking home after a leash are skipped: they cannot be pulled back.
+    pub fn nearest_hostile_in_sight(&self, actor_id: EntityId, radius: f32) -> Option<EntityId> {
+        let actor = self.entities.get(&actor_id)?;
+        self.entities
+            .values()
+            .filter(|e| e.id != actor_id && e.is_alive() && actor.can_attack(e))
+            .filter(|e| !e.enemy().is_some_and(|s| s.evading))
+            .map(|e| (actor.pos.distance_to(e.pos), e.id, e.pos))
+            .filter(|&(d, _, pos)| d <= radius && self.nav.line_of_sight(actor.pos, pos))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(_, id, _)| id)
+    }
+
     fn clamp_walkable_pos(&self, pos: Vec2) -> Vec2 {
         self.nav.resolve(pos)
     }

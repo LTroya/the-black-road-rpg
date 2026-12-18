@@ -72,6 +72,15 @@ static func intent_attack_entity(entity_id: int) -> Dictionary:
 	}
 
 
+## "A + click": walk toward `world_pos` fighting the nearest hostile on the way (the server
+## picks every target).
+static func intent_attack_move(world_pos: Vector3) -> Dictionary:
+	return {
+		"type": "attack_move",
+		"pos": vec2_dict(world_pos),
+	}
+
+
 static func intent_stop() -> Dictionary:
 	return {
 		"type": "stop",

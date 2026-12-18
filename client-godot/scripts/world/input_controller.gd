@@ -2,6 +2,7 @@ class_name InputController
 extends Node
 ## Translates mouse/keyboard actions into high-level Layer 3 intent requests:
 ## - Right-click ground (or hold): MoveTo
+## - A, then left-click ground: AttackMove (left-click an entity instead: attack it)
 ## - Right-click entity: Select + AttackEntity
 ## - Left-click entity: Select target
 ## - Q / W / E / R / D: CastAbility (passes selected entity and cursor ground point)
@@ -9,6 +10,8 @@ extends Node
 ## Uses `_unhandled_input` so interacting with HUD controls never triggers world clicks.
 
 signal move_to_requested(world_pos: Vector3)
+signal attack_move_requested(world_pos: Vector3)
+signal attack_move_armed_changed(armed: bool)
 signal attack_entity_requested(entity_id: int)
 signal stop_requested()
 signal select_entity_requested(entity_id: int)
@@ -35,6 +38,8 @@ var camera: Camera3D = null
 ## The local hero (set by `main.gd`); drives when a held move order is renewed.
 var hero: Node3D = null
 var _hovered_entity_id: int = 0
+## A was pressed: the next left click is an attack-move order.
+var attack_move_armed: bool = false
 var _holding_rmb_move: bool = false
 var _hold_move_timer: float = 0.0
 var _hold_sent_screen: Vector2 = Vector2.ZERO
@@ -103,6 +108,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.pressed and attack_move_armed:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_finish_attack_move(mb.position)
+				get_viewport().set_input_as_handled()
+				return
+			set_attack_move_armed(false)
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
 				var entity_id := _raycast_entity(mb.position)
@@ -122,7 +133,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			var entity_id := _raycast_entity(mb.position)
 			select_entity_requested.emit(entity_id)
 	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.is_action_pressed("attack_move"):
+			set_attack_move_armed(true)
+			get_viewport().set_input_as_handled()
+			return
+		if attack_move_armed and (event as InputEventKey).keycode == KEY_ESCAPE:
+			set_attack_move_armed(false)
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("action_stop"):
+			set_attack_move_armed(false)
 			_holding_rmb_move = false
 			stop_requested.emit()
 			get_viewport().set_input_as_handled()
@@ -139,11 +159,35 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 
+func set_attack_move_armed(armed: bool) -> void:
+	if attack_move_armed == armed:
+		return
+	attack_move_armed = armed
+	Input.set_default_cursor_shape(Input.CURSOR_CROSS if armed else Input.CURSOR_ARROW)
+	attack_move_armed_changed.emit(armed)
+
+
+## The click that completes "A + click": a monster under the cursor is attacked directly,
+## otherwise the ground point becomes an attack-move order.
+func _finish_attack_move(screen_pos: Vector2) -> void:
+	set_attack_move_armed(false)
+	_holding_rmb_move = false
+	var entity_id := _raycast_entity(screen_pos)
+	if entity_id > 0:
+		select_entity_requested.emit(entity_id)
+		attack_entity_requested.emit(entity_id)
+		return
+	var ground := _raycast_ground(screen_pos)
+	if ground.has("position"):
+		attack_move_requested.emit(ground["position"])
+
+
 func trigger_ability_slot(slot: String) -> void:
 	_emit_ability(slot.to_lower())
 
 
 func _emit_ability(slot: String) -> void:
+	set_attack_move_armed(false)
 	var mouse_pos := get_viewport().get_mouse_position() if get_viewport() != null else Vector2.ZERO
 	var ground := _raycast_ground(mouse_pos)
 	var ground_pos: Vector3 = ground.get("position", Vector3.ZERO)

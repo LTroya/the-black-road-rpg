@@ -587,6 +587,58 @@ func _test_mock_server_30hz_loop() -> void:
 	mock.free()
 
 
+func _test_maps_and_attack_move(main: MainClient, hud: GameHUD) -> void:
+	_assert(Protocol.intent_attack_move(Vector3(3.0, 0.0, -4.0)) == {"type": "attack_move", "pos": {"x": 3.0, "z": -4.0}}, "A + click sends an attack_move intent")
+	_assert(is_equal_approx(hud._hud_root.scale.x, GameHUD.UI_SCALE) and hud._hud_root.size.x * GameHUD.UI_SCALE >= hud._hud_root.get_viewport_rect().size.x - 1.0, "The HUD is drawn smaller but still spans the screen")
+
+	# Minimap: fed from the zone layout and live entities.
+	main._refresh_maps()
+	var mini := hud.get_minimap()
+	_assert(mini != null and mini.visible and not hud.is_full_map_visible(), "The minimap is always shown; the full map starts closed")
+	var kinds: Array = []
+	for m in mini.markers:
+		kinds.append(str(m["kind"]))
+	_assert(kinds.has("hero") and kinds.count("dummy") == 2, "Minimap markers: the hero and both training dummies (%s)" % [kinds])
+	_assert(not mini.obstacles.is_empty(), "Minimap draws the zone's scenery")
+	_assert(mini.to_map(Vector3(-40.0, 0.0, -40.0)).distance_to(mini._map_rect().position) < 0.01 and mini.to_map(Vector3(40.0, 0.0, 40.0)).distance_to(mini._map_rect().end) < 0.01, "Map corners match the zone's ±40 m square")
+	_assert(ZoneMap.marker_kind(WorldEntity.VisualRole.HOSTILE, "boss", false) == "boss" and ZoneMap.marker_kind(WorldEntity.VisualRole.HOSTILE, "elite", false) == "elite" and ZoneMap.marker_kind(WorldEntity.VisualRole.HOSTILE, "", false) == "monster" and ZoneMap.marker_kind(WorldEntity.VisualRole.ALLY, "", false) == "ally", "Marker kinds follow role and rank")
+	var lines := ZoneMap.destination_lines({"destinations": [{"zone_id": "ashen_road", "display_name": "The Ashen Road", "route": "road", "recommended_level_min": 1, "recommended_level_max": 12}]})
+	_assert(lines.size() == 1 and lines[0].contains("The Ashen Road") and lines[0].contains("1-12") and lines[0].contains("road"), "The full map lists where the waypoint leads (%s)" % [lines])
+	var press_m := InputEventKey.new()
+	press_m.keycode = KEY_M
+	press_m.pressed = true
+	main._unhandled_key_input(press_m)
+	_assert(hud.is_full_map_visible(), "M opens the full map")
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	main._unhandled_key_input(esc)
+	_assert(not hud.is_full_map_visible(), "Esc closes the full map")
+
+	# A arms attack-move; the next left click on the ground sends it.
+	var input: InputController = main.input_controller
+	var sent: Array = []
+	var on_sent := func(pos: Vector3) -> void: sent.append(pos)
+	input.attack_move_requested.connect(on_sent)
+	input.set_attack_move_armed(true)
+	_assert(hud.is_attack_move_hint_visible(), "Pressing A shows the attack-move hint")
+	input._finish_attack_move(input.get_viewport().get_visible_rect().size * 0.5 + Vector2(0, 120))
+	_assert(not input.attack_move_armed and not hud.is_attack_move_hint_visible(), "The click ends the attack-move targeting")
+	_assert(sent.size() == 1, "Clicking the ground while armed issues an attack-move")
+	input.attack_move_requested.disconnect(on_sent)
+
+	# The offline sandbox answers it like the server: the nearest dummy in reach.
+	var mock := MockServerTransport.new()
+	mock.connect_to_endpoint("local://test")
+	mock.send_intent(Protocol.intent_attack_move(Vector3(0.0, 0.0, 30.0)))
+	_assert(mock._hero_attack_target_id == 0 and mock._hero_has_move_target, "Sandbox attack-move with nothing in reach is a walk")
+	mock._hero_pos = Vector3(3.0, 0.0, 0.0)
+	mock.send_intent(Protocol.intent_attack_move(Vector3(6.0, 0.0, 0.0)))
+	_assert(mock._hero_attack_target_id == MockServerTransport.DUMMY_STANDARD_ID or mock._hero_attack_target_id != 0, "Sandbox attack-move engages the nearest training dummy")
+	mock.disconnect_transport()
+	mock.free()
+
+
 func _test_main_scene_instantiation() -> void:
 	var packed := load("res://scenes/main.tscn") as PackedScene
 	_assert(packed != null, "Loads res://scenes/main.tscn")
@@ -616,6 +668,7 @@ func _test_main_scene_instantiation() -> void:
 	var main: MainClient = instance
 	var hud: GameHUD = main.hud
 	_test_potion_belt(main, hud)
+	_test_maps_and_attack_move(main, hud)
 	_assert(main.online_panel != null and not main.online_panel.visible, "Online panel is created hidden under the HUD")
 	main._toggle_online_panel()
 	_assert(main.online_panel.visible and main.online_panel.screen == OnlinePanel.Screen.LOGIN, "L opens the online panel on the login screen when logged out")

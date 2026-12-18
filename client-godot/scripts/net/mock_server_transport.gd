@@ -10,6 +10,8 @@ const TICK_RATE_HZ := 30.0
 const TICK_DT := 1.0 / TICK_RATE_HZ
 const ARENA_HALF_EXTENT := 18.0
 const HERO_ID := 2
+## Mirrors `game-server`'s `ATTACK_MOVE_ACQUIRE_RADIUS`.
+const MOCK_ATTACK_MOVE_RADIUS := 9.0
 ## Matches `sanctuary_town.waypoint_pos` in `data/zones.toml`.
 const MOCK_WAYPOINT_POS := Vector3(-8.5, 0.0, -1.0)
 ## Baked server obstacles per zone (`scripts/bake-client-data.py`).
@@ -198,6 +200,20 @@ func send_intent(intent: Dictionary) -> bool:
 			_hero_move_target = _clamp_arena(pos)
 			_hero_has_move_target = true
 			_hero_attack_target_id = 0
+			return true
+		"attack_move":
+			# Stand-in for the server rule: the nearest target dummy within reach, else walk.
+			var dest := _clamp_arena(Protocol.vec2_from_dict(intent.get("pos", {})))
+			var best_id := 0
+			var best_dist := MOCK_ATTACK_MOVE_RADIUS
+			for id in _dummies.keys():
+				var dist: float = Vector3(_dummies[id]["pos"]).distance_to(_hero_pos)
+				if dist <= best_dist:
+					best_dist = dist
+					best_id = int(id)
+			_hero_attack_target_id = best_id
+			_hero_has_move_target = best_id == 0
+			_hero_move_target = dest
 			return true
 		"attack_entity":
 			var target_id := int(intent.get("target", 0))

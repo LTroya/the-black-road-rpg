@@ -14,11 +14,19 @@ signal toggle_camera_lock_requested()
 signal online_requested()
 signal character_window_requested()
 
-const MAX_LOG_LINES := 7
+const MAX_LOG_LINES := 6
+## The whole HUD is drawn at this scale (floating combat text is not), so it covers less of
+## the world; anchors still follow the screen edges.
+const UI_SCALE := 0.85
+const MINIMAP_SIZE := 176.0
 const MAX_TOASTS := 4
 const TOAST_SECS := 5.5
 
 var _floating_layer: Control = null
+var _hud_root: Control = null
+var _minimap: ZoneMap = null
+var _full_map: ZoneMap = null
+var _attack_move_hint: Label = null
 var _status_label: Label = null
 var _zone_label: Label = null
 var _telemetry_label: Label = null
@@ -628,8 +636,8 @@ func _build_toasts(root: Control) -> void:
 	_toast_box.anchor_right = 1.0
 	_toast_box.offset_left = -300
 	_toast_box.offset_right = -14
-	_toast_box.offset_top = 96
-	_toast_box.offset_bottom = 560
+	_toast_box.offset_top = 92 + MINIMAP_SIZE + 10
+	_toast_box.offset_bottom = 640
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_box.add_theme_constant_override("separation", 6)
 	root.add_child(_toast_box)
@@ -653,9 +661,12 @@ func _build_ui() -> void:
 
 	var root := Control.new()
 	root.name = "HUDRoot"
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	_hud_root = root
+	_fit_hud_root()
+	if root.get_viewport() != null:
+		root.get_viewport().size_changed.connect(_fit_hud_root)
 
 	_build_top_bar(root)
 	_build_target_frame(root)
@@ -665,6 +676,105 @@ func _build_ui() -> void:
 	_build_toasts(root)
 	_build_quest_tracker(root)
 	_build_boss_bar(root)
+	_build_maps(root)
+
+
+## Keeps the scaled HUD root covering the whole screen.
+func _fit_hud_root() -> void:
+	if _hud_root == null or not _hud_root.is_inside_tree():
+		return
+	_hud_root.scale = Vector2(UI_SCALE, UI_SCALE)
+	_hud_root.position = Vector2.ZERO
+	_hud_root.size = _hud_root.get_viewport_rect().size / UI_SCALE
+
+
+func _build_maps(root: Control) -> void:
+	_minimap = ZoneMap.new()
+	_minimap.name = "Minimap"
+	_minimap.anchor_left = 1.0
+	_minimap.anchor_right = 1.0
+	_minimap.offset_left = -MINIMAP_SIZE - 12.0
+	_minimap.offset_right = -12.0
+	_minimap.offset_top = 92.0
+	_minimap.offset_bottom = 92.0 + MINIMAP_SIZE
+	root.add_child(_minimap)
+
+	_full_map = ZoneMap.new()
+	_full_map.name = "ZoneMapFull"
+	_full_map.detailed = true
+	_full_map.anchor_left = 0.5
+	_full_map.anchor_right = 0.5
+	_full_map.anchor_top = 0.5
+	_full_map.anchor_bottom = 0.5
+	_full_map.offset_left = -430.0
+	_full_map.offset_right = 430.0
+	_full_map.offset_top = -300.0
+	_full_map.offset_bottom = 300.0
+	_full_map.visible = false
+	root.add_child(_full_map)
+
+	_attack_move_hint = Label.new()
+	_attack_move_hint.text = "ATTACK-MOVE: click the ground or a monster  (Esc / right-click cancels)"
+	_attack_move_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_attack_move_hint.add_theme_font_size_override("font_size", 14)
+	_attack_move_hint.add_theme_color_override("font_color", Color(1.0, 0.55, 0.35))
+	_attack_move_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	_attack_move_hint.add_theme_constant_override("outline_size", 4)
+	_attack_move_hint.anchor_left = 0.5
+	_attack_move_hint.anchor_right = 0.5
+	_attack_move_hint.anchor_top = 1.0
+	_attack_move_hint.anchor_bottom = 1.0
+	_attack_move_hint.offset_left = -300.0
+	_attack_move_hint.offset_right = 300.0
+	_attack_move_hint.offset_top = -214.0
+	_attack_move_hint.offset_bottom = -194.0
+	_attack_move_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_attack_move_hint.visible = false
+	root.add_child(_attack_move_hint)
+
+
+## Zone layout for both maps (after every `Welcome`).
+func set_map_zone(title: String, obstacles: Array, waypoint: Dictionary, altars: Array) -> void:
+	for m in [_minimap, _full_map]:
+		if m != null:
+			m.set_zone(title, obstacles, waypoint, altars)
+
+
+func set_map_markers(markers: Array) -> void:
+	if _minimap != null:
+		_minimap.set_markers(markers)
+	if _full_map != null and _full_map.visible:
+		_full_map.set_markers(markers)
+	elif _full_map != null:
+		_full_map.markers = markers
+
+
+func toggle_full_map() -> void:
+	if _full_map != null:
+		_full_map.visible = not _full_map.visible
+		_full_map.queue_redraw()
+
+
+func set_full_map_visible(shown: bool) -> void:
+	if _full_map != null:
+		_full_map.visible = shown
+
+
+func is_full_map_visible() -> bool:
+	return _full_map != null and _full_map.visible
+
+
+func get_minimap() -> ZoneMap:
+	return _minimap
+
+
+func set_attack_move_armed(armed: bool) -> void:
+	if _attack_move_hint != null:
+		_attack_move_hint.visible = armed
+
+
+func is_attack_move_hint_visible() -> bool:
+	return _attack_move_hint != null and _attack_move_hint.visible
 
 
 func _build_top_bar(root: Control) -> void:
@@ -935,15 +1045,17 @@ func _build_bottom_action_bar(root: Control) -> void:
 	panel.anchor_right = 0.5
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
-	panel.offset_left = -225
-	panel.offset_right = 225
-	panel.offset_top = -164
-	panel.offset_bottom = -12
+	panel.offset_left = -280
+	panel.offset_right = 280
+	panel.offset_top = -140
+	panel.offset_bottom = -10
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.09, 0.13, 0.90), Color(0.72, 0.56, 0.26, 0.85)))
 	root.add_child(panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
+	vbox.add_theme_constant_override("separation", 4)
 	panel.add_child(vbox)
 
 	_player_name_label = Label.new()
@@ -955,7 +1067,7 @@ func _build_bottom_action_bar(root: Control) -> void:
 
 	# HP bar
 	var hp_wrap := Control.new()
-	hp_wrap.custom_minimum_size = Vector2(420, 20)
+	hp_wrap.custom_minimum_size = Vector2(300, 18)
 	vbox.add_child(hp_wrap)
 	_player_hp_bar = _make_bar(Color(0.20, 0.76, 0.40), Color(0.09, 0.18, 0.12))
 	_player_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -969,7 +1081,7 @@ func _build_bottom_action_bar(root: Control) -> void:
 
 	# Resource bar
 	var res_wrap := Control.new()
-	res_wrap.custom_minimum_size = Vector2(420, 15)
+	res_wrap.custom_minimum_size = Vector2(300, 13)
 	vbox.add_child(res_wrap)
 	_player_res_bar = _make_bar(Color(0.88, 0.58, 0.18), Color(0.18, 0.13, 0.07))
 	_player_res_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -983,7 +1095,7 @@ func _build_bottom_action_bar(root: Control) -> void:
 
 	# Experience bar
 	var xp_wrap := Control.new()
-	xp_wrap.custom_minimum_size = Vector2(420, 12)
+	xp_wrap.custom_minimum_size = Vector2(300, 10)
 	vbox.add_child(xp_wrap)
 	_player_xp_bar = _make_bar(Color(0.62, 0.42, 0.95), Color(0.12, 0.09, 0.2))
 	_player_xp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -999,13 +1111,13 @@ func _build_bottom_action_bar(root: Control) -> void:
 	# Q W E R D ability hotkey bar (pure intent buttons — zero hardcoded class logic)
 	var skills := HBoxContainer.new()
 	skills.alignment = BoxContainer.ALIGNMENT_CENTER
-	skills.add_theme_constant_override("separation", 8)
+	skills.add_theme_constant_override("separation", 4)
 	vbox.add_child(skills)
 
 	for slot in Protocol.HOTKEY_SLOTS:
 		var btn := Button.new()
 		btn.text = "%s\n—" % slot.to_upper()
-		btn.custom_minimum_size = Vector2(80, 44)
+		btn.custom_minimum_size = Vector2(60, 36)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.clip_text = true
@@ -1021,7 +1133,7 @@ func _build_bottom_action_bar(root: Control) -> void:
 	for i in InputController.BELT_SLOTS:
 		var potion := Button.new()
 		potion.text = "%d\n—" % (i + 1)
-		potion.custom_minimum_size = Vector2(70, 44)
+		potion.custom_minimum_size = Vector2(52, 36)
 		potion.focus_mode = Control.FOCUS_NONE
 		potion.add_theme_font_size_override("font_size", 10)
 		potion.clip_text = true
@@ -1039,8 +1151,8 @@ func _build_bottom_action_bar(root: Control) -> void:
 	_cast_bar.anchor_bottom = 1.0
 	_cast_bar.offset_left = -150
 	_cast_bar.offset_right = 150
-	_cast_bar.offset_top = -194
-	_cast_bar.offset_bottom = -174
+	_cast_bar.offset_top = -172
+	_cast_bar.offset_bottom = -152
 	_cast_bar.visible = false
 	root.add_child(_cast_bar)
 	_cast_label = Label.new()
@@ -1057,10 +1169,10 @@ func _build_combat_log(root: Control) -> void:
 	panel.anchor_right = 0.0
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
-	panel.offset_left = 12
-	panel.offset_right = 380
-	panel.offset_top = -172
-	panel.offset_bottom = -12
+	panel.offset_left = 10
+	panel.offset_right = 330
+	panel.offset_top = -150
+	panel.offset_bottom = -10
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.07, 0.10, 0.78), Color(0.32, 0.34, 0.42, 0.55)))
 	root.add_child(panel)
@@ -1075,12 +1187,13 @@ func _build_combat_log(root: Control) -> void:
 	_log_label.scroll_following = true
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_log_label.add_theme_font_size_override("normal_font_size", 12)
+	_log_label.add_theme_font_size_override("normal_font_size", 11)
 	vbox.add_child(_log_label)
 
 	var hint := Label.new()
-	hint.text = "RMB Move/Attack · S Stop · LMB Select · QWERD Skills · Space Center · Y Lock · I Hero · L Online"
+	hint.text = "RMB Move/Attack · A+Click Attack-move · S Stop · QWERD Skills · M Map · I Hero · L Online"
 	hint.add_theme_font_size_override("font_size", 10)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(hint)

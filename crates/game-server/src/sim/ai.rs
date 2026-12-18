@@ -1107,6 +1107,101 @@ mod tests {
     }
 
     #[test]
+    fn attack_move_fights_each_foe_it_meets_then_finishes_the_walk() {
+        let mut sim = ashen_room();
+        let p = sim
+            .spawn_player("Hero".into(), &ClassId::from("spartan_warlord"), 30)
+            .unwrap()
+            .id;
+        let (_, home) = monsters(&sim, MonsterRank::Normal)[0];
+        teleport(&mut sim, p, Vec2::new(home.x, home.z - 6.0));
+        let dest = sim.nav().resolve(Vec2::new(home.x, home.z + 9.0));
+        sim.apply_intent(p, ClientIntent::AttackMove { pos: dest })
+            .unwrap();
+        let first = sim
+            .entity(p)
+            .unwrap()
+            .attack_target
+            .expect("engages at once");
+        assert_eq!(Some(first), sim.nearest_hostile_in_sight(p, 9.0));
+        assert!(sim.entity(first).unwrap().enemy().is_some());
+
+        let mut fought = vec![first];
+        for _ in 0..(60.0 / DT) as usize {
+            sim.step(DT);
+            let hero = sim.entity(p).unwrap();
+            if let Some(t) = hero.attack_target
+                && !fought.contains(&t)
+            {
+                fought.push(t);
+            }
+            if hero.attack_move.is_none() {
+                break;
+            }
+        }
+        let hero = sim.entity(p).unwrap();
+        assert!(fought.len() >= 2, "moved on to the next foe ({fought:?})");
+        assert!(hero.attack_move.is_none() && hero.attack_target.is_none());
+        assert!(
+            hero.pos.distance_to(dest) < 0.5,
+            "finished the walk at {:?}",
+            hero.pos
+        );
+    }
+
+    #[test]
+    fn attack_move_with_no_foe_in_reach_is_a_walk_and_any_order_replaces_it() {
+        let mut sim = ashen_room();
+        let p = hero(&mut sim, "magician");
+        // Somewhere quiet: no monster within 12 m of the walk.
+        let start = (-30..=30)
+            .flat_map(|x| (-30..=30).map(move |z| Vec2::new(x as f32, z as f32)))
+            .find(|&c| {
+                sim.nav().is_walkable(c)
+                    && sim.nav().segment_clear(c, c + Vec2::new(0.0, 2.0))
+                    && sim
+                        .entities
+                        .values()
+                        .all(|e| e.enemy().is_none() || e.pos.distance_to(c) > 12.0)
+            })
+            .expect("a quiet spot");
+        teleport(&mut sim, p, start);
+        let dest = start + Vec2::new(0.0, 2.0);
+        assert!(sim.nearest_hostile_in_sight(p, 9.0).is_none());
+        sim.apply_intent(p, ClientIntent::AttackMove { pos: dest })
+            .unwrap();
+        run(&mut sim, 1.0);
+        let hero_now = sim.entity(p).unwrap();
+        assert!(
+            hero_now.pos.distance_to(dest) < 1e-3 && hero_now.attack_move.is_none(),
+            "{:?} {:?} {:?} {:?}",
+            hero_now.pos,
+            dest,
+            hero_now.attack_move,
+            hero_now.attack_target
+        );
+
+        sim.apply_intent(p, ClientIntent::AttackMove { pos: start })
+            .unwrap();
+        sim.apply_intent(p, ClientIntent::MoveTo { pos: dest })
+            .unwrap();
+        assert!(sim.entity(p).unwrap().attack_move.is_none());
+        sim.apply_intent(p, ClientIntent::AttackMove { pos: start })
+            .unwrap();
+        sim.apply_intent(p, ClientIntent::Stop).unwrap();
+        assert!(sim.entity(p).unwrap().attack_move.is_none());
+        assert_eq!(
+            sim.apply_intent(
+                p,
+                ClientIntent::AttackMove {
+                    pos: Vec2::new(f32::NAN, 0.0)
+                }
+            ),
+            Err(crate::sim::SimError::InvalidPosition)
+        );
+    }
+
+    #[test]
     fn ashen_road_spawns_zone_monsters_and_boss_with_rigs() {
         let sim = ashen_room();
         let descs = sim.descriptors();

@@ -125,5 +125,19 @@ mod tests {
         let intent_mp = Message::Binary(rmp_serde::to_vec_named(&intent).unwrap().into());
         let (decoded_intent, _) = decode_client_message(&intent_mp).unwrap();
         assert_eq!(decoded_intent, intent);
+
+        // The exact JSON the Godot client sends for "A + click".
+        let attack_move = Message::Text(
+            r#"{"msg":"intent","intent":{"type":"attack_move","pos":{"x":3.0,"z":-4.0}}}"#.into(),
+        );
+        let (decoded_attack_move, _) = decode_client_message(&attack_move).unwrap();
+        assert_eq!(
+            decoded_attack_move,
+            ClientMessage::Intent {
+                intent: ClientIntent::AttackMove {
+                    pos: Vec2::new(3.0, -4.0)
+                }
+            }
+        );
     }
 }

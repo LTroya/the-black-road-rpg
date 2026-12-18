@@ -97,6 +97,9 @@ var _snapshot_clock := SnapshotClock.new()
 var _last_rtt_ms: int = -1
 var _snapshot_times: Array[float] = []
 var _telemetry_timer: float = 0.0
+var _map_timer: float = 0.0
+## How often (s) the minimap and the full map redraw entity markers.
+const MAP_REFRESH_SECS := 0.1
 
 
 func _ready() -> void:
@@ -134,6 +137,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
+	if key.is_action_pressed("toggle_map"):
+		hud.toggle_full_map()
+		get_viewport().set_input_as_handled()
+		return
 	match key.keycode:
 		KEY_I:
 			_toggle_character_window()
@@ -148,7 +155,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			use_altar()
 			get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
-			if character_window.visible or online_panel.visible or travel_menu.visible:
+			if hud.is_full_map_visible():
+				hud.set_full_map_visible(false)
+				get_viewport().set_input_as_handled()
+			elif character_window.visible or online_panel.visible or travel_menu.visible:
 				character_window.visible = false
 				online_panel.visible = false
 				travel_menu.visible = false
@@ -176,6 +186,10 @@ func _process(delta: float) -> void:
 		_cancel_pending_walks()
 	_update_waypoint_proximity()
 	_update_altar_proximity()
+	_map_timer += delta
+	if _map_timer >= MAP_REFRESH_SECS:
+		_map_timer = 0.0
+		_refresh_maps()
 	_telemetry_timer += delta
 	if _telemetry_timer >= 0.2:
 		_telemetry_timer = 0.0
@@ -202,6 +216,8 @@ func _wire_transport(transport: GameTransport) -> void:
 
 func _wire_input() -> void:
 	input_controller.move_to_requested.connect(_on_move_to_requested)
+	input_controller.attack_move_requested.connect(_on_attack_move_requested)
+	input_controller.attack_move_armed_changed.connect(func(armed: bool) -> void: hud.set_attack_move_armed(armed))
 	input_controller.attack_entity_requested.connect(_on_attack_entity_requested)
 	input_controller.stop_requested.connect(_on_stop_requested)
 	input_controller.select_entity_requested.connect(_on_select_entity_requested)
@@ -1060,6 +1076,35 @@ func _on_move_to_requested(world_pos: Vector3) -> void:
 	_walking_to_altar = ""
 	_active_transport.send_intent(Protocol.intent_move_to(world_pos))
 	_spawn_click_indicator(world_pos, Color(0.28, 0.90, 0.85, 0.92))
+
+
+func _on_attack_move_requested(world_pos: Vector3) -> void:
+	if _active_transport == null or not _active_transport.is_transport_connected():
+		return
+	_cancel_pending_walks()
+	_active_transport.send_intent(Protocol.intent_attack_move(world_pos))
+	_spawn_click_indicator(world_pos, Color(1.0, 0.52, 0.22, 0.95))
+
+
+## Feeds the minimap and the full map: the zone layout and every entity as a marker.
+func _refresh_maps() -> void:
+	hud.set_map_zone(_zone_title(zone_manager.current_zone_id), zone_manager.obstacles, _waypoint, _altars)
+	var markers: Array = []
+	for eid in _entities.keys():
+		var ent: WorldEntity = _entities[eid]
+		if not is_instance_valid(ent) or ent.hp <= 0.0:
+			continue
+		markers.append({
+			"pos": ent.global_position,
+			"kind": ZoneMap.marker_kind(ent.visual_role, ent.rank, eid == _local_entity_id),
+			"facing": ent.rotation.y,
+			"name": ent.display_name,
+		})
+	hud.set_map_markers(markers)
+
+
+static func _zone_title(zone_id: String) -> String:
+	return zone_id.replace("_", " ").capitalize()
 
 
 func _on_attack_entity_requested(entity_id: int) -> void:
