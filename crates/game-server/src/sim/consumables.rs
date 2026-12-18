@@ -32,6 +32,8 @@ pub(super) struct CarriedLedger {
     ready_at: BTreeMap<String, f64>,
     /// Stat points the hero has allocated as far as this room knows (`sim::stat_points`).
     pub(super) allocated: Option<PrimaryStats>,
+    /// Newest town change applied to this hero (`sim::town_sync`).
+    pub(super) synced_through: i64,
 }
 
 /// A rejoining hero's loadout after the ledger has had its say.
@@ -162,6 +164,71 @@ impl RoomSim {
                 entity: recipient,
                 consumables: hero.belt.clone(),
             });
+        }
+    }
+
+    /// Potions or stones a hero gained (+) or lost (-) through a town action mid-match
+    /// (`RoomChange::Items`): the ledger always follows, the live hero's belt and stones too.
+    pub(super) fn town_items(
+        &mut self,
+        character: CharacterId,
+        hero: Option<EntityId>,
+        item: &ItemTemplateId,
+        delta: i64,
+    ) {
+        let registry = Arc::clone(&self.registry);
+        let Some(template) = registry.items.get(item) else {
+            return;
+        };
+        let shift = |count: u32| (i64::from(count) + delta).clamp(0, i64::from(u32::MAX)) as u32;
+        let ledger = self.carried.entry(character).or_default();
+        match template.kind {
+            ItemKind::Consumable => {
+                let count = ledger.consumables.entry(item.clone()).or_default();
+                *count = shift(*count);
+                let Some(entity) = hero.and_then(|id| self.entities.get_mut(&id)) else {
+                    return;
+                };
+                match entity.belt.iter().position(|slot| &slot.item_template_id == item) {
+                    Some(index) => {
+                        let left = shift(entity.belt[index].quantity.unwrap_or(0));
+                        if left == 0 {
+                            entity.belt.remove(index);
+                        } else {
+                            entity.belt[index].quantity = Some(left);
+                        }
+                    }
+                    None if delta > 0 => entity.belt.extend(consumable_belt(
+                        [template],
+                        Some(&[ItemCount {
+                            item_template_id: item.clone(),
+                            quantity: shift(0),
+                        }]),
+                    )),
+                    None => return,
+                }
+                self.pending_events.push(CombatEvent::BeltUpdated {
+                    entity: entity.id,
+                    consumables: entity.belt.clone(),
+                });
+            }
+            ItemKind::SummoningStone => {
+                let count = ledger.stones.entry(item.clone()).or_default();
+                *count = shift(*count);
+                let Some(hero) = hero else {
+                    return;
+                };
+                let carried = self.stones.entry(hero).or_default();
+                match carried.iter().position(|c| &c.item_template_id == item) {
+                    Some(index) => carried[index].quantity = shift(carried[index].quantity),
+                    None if delta > 0 => carried.push(ItemCount {
+                        item_template_id: item.clone(),
+                        quantity: shift(0),
+                    }),
+                    None => {}
+                }
+            }
+            _ => {}
         }
     }
 

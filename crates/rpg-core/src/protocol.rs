@@ -71,6 +71,10 @@ pub struct CharacterLoadout {
     /// Potions and elixirs in the hero's backpack (`ItemKind::Consumable`).
     #[serde(default)]
     pub consumables: Vec<ItemCount>,
+    /// Newest `RoomSyncEntry::seq` for this hero already reflected in this loadout: the room
+    /// applies only later town changes to it.
+    #[serde(default)]
+    pub sync_head: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,13 +416,57 @@ pub struct RoomReport {
     pub players: u32,
     pub ended: bool,
     pub issued_at: i64,
+    /// For each persisted hero the room has seen: the newest town change it has applied.
+    #[serde(default)]
+    pub synced: Vec<SyncCursor>,
 }
 
+/// One hero's position in the town-change journal. A hero's own changes are written one at a
+/// time (under its row lock), so its ids only grow and nothing behind the cursor can appear late.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncCursor {
+    pub character_id: CharacterId,
+    pub through: i64,
+}
+
+/// Most town changes one heartbeat reply carries (the rest follow on the next one).
+pub const ROOM_SYNC_MAX_CHANGES: usize = 64;
+
 /// Layer 1's answer: `close` orders the room to send everyone home and end (the host closed
-/// the lobby).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// the lobby); `changes` are town actions its heroes took mid-match, oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoomReportReply {
     pub close: bool,
+    #[serde(default)]
+    pub changes: Vec<RoomSyncEntry>,
+}
+
+/// One town action a hero took through Layer 1 while its match runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomSyncEntry {
+    /// Ever-growing journal id (`room_sync_changes.id`).
+    pub seq: i64,
+    pub character_id: CharacterId,
+    pub change: RoomChange,
+}
+
+/// What the room must apply to a hero after a town action. Layer 1 stays the authority for
+/// everything here; the room only mirrors it on the live hero.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RoomChange {
+    /// Potions (backpack) or summoning stones (backpack + bank) gained (+) or lost (-) through
+    /// crafting, the merchant, quest rewards, the bank or destroying them.
+    Items {
+        item_template_id: ItemTemplateId,
+        delta: i64,
+    },
+    /// The Paper-Doll changed: every worn-gear and set modifier now in effect.
+    Gear { modifiers: Vec<StatModifier> },
+    /// Accepted (or completed, not turned in) quests after accepting, abandoning or turning in.
+    Quests { active: Vec<QuestProgress> },
+    /// Experience granted outside the room (quest turn-ins).
+    Xp { amount: u64 },
 }
 
 pub fn sign_room_report(
@@ -932,6 +980,11 @@ pub enum CombatEvent {
         max_resource: f32,
         /// Unspent stat points after this level-up (spent from the Hero window, `AllocateStats`).
         stat_points: u32,
+    },
+    /// The hero's quest log changed outside the fight (accepted, abandoned or turned in in town).
+    QuestsUpdated {
+        entity: EntityId,
+        quests: Vec<QuestView>,
     },
     /// A hero's point budget: sent when it enters the room and after each `AllocateStats`.
     StatPointsUpdated {

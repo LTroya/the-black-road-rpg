@@ -3,7 +3,9 @@ use app::models::{Account, Character, Item, Lobby, LobbyMember, Slot};
 use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
 use rpg_core::ids::{AccountId, CharacterId, ClassId, LobbyId};
-use rpg_core::protocol::{LOOT_CHECKPOINT_SIGNATURE_HEADER, RoomReport, sign_room_report, verify_join_token};
+use rpg_core::protocol::{
+    LOOT_CHECKPOINT_SIGNATURE_HEADER, RoomReport, SyncCursor, sign_room_report, verify_join_token,
+};
 use rpg_core::stats::StatKind;
 
 #[laravel::test]
@@ -388,12 +390,22 @@ async fn locked_lobby() -> laravel::Result<(Account, Lobby, Character)> {
 }
 
 async fn room_report(app: &Application, lobby: &Lobby, ended: bool) -> laravel::testing::TestResponse {
+    room_heartbeat(app, lobby, ended, Vec::new()).await
+}
+
+async fn room_heartbeat(
+    app: &Application,
+    lobby: &Lobby,
+    ended: bool,
+    synced: Vec<SyncCursor>,
+) -> laravel::testing::TestResponse {
     let secret = laravel::config().section::<Rpg>().resolved_join_token_secret();
     let report = RoomReport {
         lobby_id: LobbyId(lobby.id),
         players: 1,
         ended,
         issued_at: laravel::now().timestamp().as_second(),
+        synced,
     };
     let (body, signature) = sign_room_report(&report, &secret).expect("report signs");
     app.post("/api/game-server/rooms")
@@ -486,6 +498,7 @@ async fn a_silent_room_does_not_keep_a_lobby_from_closing(app: Application) -> l
             players: 1,
             ended: true,
             issued_at: laravel::now().timestamp().as_second(),
+            synced: Vec::new(),
         },
         b"wrong-secret",
     )
@@ -496,6 +509,64 @@ async fn a_silent_room_does_not_keep_a_lobby_from_closing(app: Application) -> l
         .body(String::from_utf8(forged.0).expect("json is utf-8"))
         .await
         .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn town_actions_mid_match_reach_the_room_through_its_heartbeat(app: Application) -> laravel::Result<()> {
+    let (host, lobby, hero) = locked_lobby().await?;
+    let cursor = |through: i64| {
+        vec![SyncCursor {
+            character_id: CharacterId(hero.id),
+            through,
+        }]
+    };
+
+    // Nothing yet: the room is up to date.
+    room_heartbeat(&app, &lobby, false, cursor(0))
+        .await
+        .assert_ok()
+        .assert_json_path("changes", json!([]));
+
+    app.post(format!("/api/characters/{}/quests", hero.id))
+        .acting_as(&host)
+        .json(json!({ "quest_id": "q_the_black_road" }))
+        .await
+        .assert_created();
+
+    let reply = room_heartbeat(&app, &lobby, false, cursor(0)).await;
+    reply.assert_ok();
+    let changes = reply.json()["changes"].clone();
+    assert_eq!(changes.as_array().map(Vec::len), Some(1), "{changes}");
+    assert_eq!(changes[0]["character_id"], json!(hero.id.to_string()));
+    assert_eq!(changes[0]["change"]["type"], "quests");
+    let seq = changes[0]["seq"].as_i64().expect("seq");
+
+    // Past the cursor, or for a hero the room never reported, nothing is sent again.
+    room_heartbeat(&app, &lobby, false, cursor(seq))
+        .await
+        .assert_json_path("changes", json!([]));
+    room_heartbeat(&app, &lobby, false, Vec::new())
+        .await
+        .assert_json_path("changes", json!([]));
+
+    // A fresh join ticket already holds the quest, so the room starts after that change.
+    let token = app
+        .post(format!("/api/lobbies/{}/join-tokens", lobby.id))
+        .acting_as(&host)
+        .await;
+    token.assert_ok();
+    let secret = laravel::config().section::<Rpg>().resolved_join_token_secret();
+    let claims = verify_join_token(
+        token.json()["token"].as_str().unwrap_or_default(),
+        &secret,
+        laravel::now().timestamp().as_second(),
+    )
+    .expect("join token verifies");
+    let loadout = claims.loadout.expect("loadout");
+    assert_eq!(loadout.sync_head, seq);
+    assert_eq!(loadout.quests.len(), 1);
 
     Ok(())
 }

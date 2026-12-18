@@ -28,7 +28,7 @@ pub async fn destroy(
     Params((character_id, slot)): Params<(Uuid, Slot)>,
     registry: Inject<GameRegistry>,
 ) -> laravel::Result<Json<Inventory>> {
-    let character = inventory::unequip(character_id, account.id, slot).await?;
+    let character = inventory::unequip(character_id, account.id, slot, &registry).await?;
 
     Ok(Json(inventory::load(&character, &registry).await?))
 }

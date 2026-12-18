@@ -219,13 +219,9 @@ func _render_inventory() -> void:
 	if not escrow.is_empty():
 		bags.add_child(UiKit.label("In escrow for commissions: %s" % ", ".join(escrow.map(func(i: Dictionary) -> String: return _item_name(i))), 11, UiKit.MUTED))
 	if bool(_inventory.get("in_match", false)):
-		var note := UiKit.wrap_prose(UiKit.label("In a match: gear and bank are locked until the lobby ends. Stat points can be spent now.", 11, UiKit.MUTED))
+		var note := UiKit.wrap_prose(UiKit.label("In a match: gear, bank, crafting, quests and the merchant still work — changes reach your hero in the world within a few seconds.", 11, UiKit.MUTED))
 		doll.add_child(note)
 		doll.move_child(note, 1)
-		for btn in _inv_tab.find_children("*", "Button", true, false):
-			if btn.text in ["Equip", "Unequip", "Bank", "To backpack"]:
-				btn.disabled = true
-				btn.tooltip_text = "Locked during the match (your build was sealed when it started)."
 
 
 func _backpack_row(cid: String, item: Dictionary) -> HBoxContainer:
@@ -406,7 +402,7 @@ func _render_professions() -> void:
 		_prof_tab.add_child(learn_row)
 
 	_prof_tab.add_child(HSeparator.new())
-	_prof_tab.add_child(UiKit.label("Recipes — Craft uses your own backpack/bank materials (between runs); other heroes' recipes go through Commissions or Work Orders", 13, UiKit.MUTED))
+	_prof_tab.add_child(UiKit.label("Recipes — Craft uses your own backpack/bank materials, even mid-match; other heroes' recipes go through Commissions or Work Orders", 13, UiKit.MUTED))
 	var lst := UiKit.scroll_list(300)
 	_prof_tab.add_child(lst.scroll)
 	var levels := {}
@@ -451,7 +447,7 @@ func _render_merchant_rows(cid: String) -> void:
 	UiKit.clear(_shop_tab)
 	var gold := int(_inventory.get("gold", 0))
 	_shop_tab.add_child(UiKit.label("Town Merchant — you have %s" % UiKit.gold_text(gold), 15, UiKit.GOLD))
-	_shop_tab.add_child(UiKit.label("Trade between runs: the merchant closes while your hero is in a lobby.", 12, UiKit.MUTED))
+	_shop_tab.add_child(UiKit.label("Buy and sell any time — potions bought mid-match land on your belt within a few seconds.", 12, UiKit.MUTED))
 	_shop_tab.add_child(UiKit.label("For sale", 13, UiKit.MUTED))
 	var buy_list := UiKit.scroll_list(170)
 	_shop_tab.add_child(buy_list.scroll)
@@ -503,7 +499,7 @@ func _render_quests() -> void:
 	UiKit.clear(_quest_tab)
 	var log: Dictionary = res.data
 	var active: Array = log.get("active", [])
-	_quest_tab.add_child(UiKit.label("Accept quests between matches; progress is counted while you play in a lobby and saved with your loot. Turn finished quests in here for their rewards.", 12, UiKit.MUTED))
+	_quest_tab.add_child(UiKit.label("Accept, abandon or turn in quests any time — even mid-match, your hero picks them up within a few seconds. Progress is counted while you play and saved with your loot.", 12, UiKit.MUTED))
 	var lst := UiKit.scroll_list(440)
 	_quest_tab.add_child(lst.scroll)
 

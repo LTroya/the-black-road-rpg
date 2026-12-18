@@ -59,7 +59,7 @@ func _run() -> void:
 	_check(guest_join.ok and str(guest_join.data.get("token", "")) != "", "Guest receives its own join token")
 	print("  game server: %s" % str(join.get("game_server_addr", "")))
 
-	var fight := await _fight_for_loot(join, hero)
+	var fight := await _fight_for_loot(join, hero, host)
 	_check(fight.welcome_name == hero.name, "Game server accepted the signed token and spawned %s (%s)" % [hero.name, fight.error])
 	_check(fight.loot is Dictionary and bool(fight.loot.get("saved", false)) and not fight.loot.items.is_empty(), "Killing monsters rolls personal loot (items + gold) marked as saved")
 
@@ -83,6 +83,8 @@ func _run() -> void:
 		_check(not saved_points.is_empty() and bool(saved_points.get("in_match", false)), "The point spent mid-match was saved to the hero while the lobby is still running")
 		var http_spend := await host.allocate_stats(hero.id, 1, 0, 0)
 		_check(not http_spend.ok and http_spend.status == 409, "Layer 1 still refuses its own Hero-window spend mid-match (the room owns it)")
+	_check(fight.town_accept_ok, "Quests can be accepted from the Hero window mid-match (%s)" % fight.town_error)
+	_check(fight.town_quests_ms >= 0, "The room picked up the mid-match quest and sent quests_updated (%d ms)" % fight.town_quests_ms)
 	var roster := await host.characters()
 	var waypoints: Array = []
 	for c in (roster.data if roster.ok and roster.data is Array else []):
@@ -92,10 +94,11 @@ func _run() -> void:
 	if not inv.is_empty():
 		print("  inventory: %d gold, backpack %s" % [int(inv.gold), ", ".join(inv.backpack.map(func(i: Dictionary) -> String: return "%s x%d" % [i.template_id, int(i.quantity)]))])
 
-	var mid_match := await host.accept_quest(hero.id, "q_thin_the_grove")
-	_check(not mid_match.ok and mid_match.status == 409, "Quests cannot be accepted mid-match (%s)" % mid_match.error)
 	var quest_log := await host.quests(hero.id)
-	var black_road: Dictionary = quest_log.data.get("active", [{}])[0] if quest_log.ok and not quest_log.data.get("active", []).is_empty() else {}
+	var black_road: Dictionary = {}
+	for q in (quest_log.data.get("active", []) if quest_log.ok else []):
+		if str(q.get("quest_id", "")) == "q_the_black_road":
+			black_road = q
 	_check(str(black_road.get("status", "")) == "completed", "Reaching the Ashen Road completed the quest on the server (%s)" % str(black_road.get("status", "")))
 	var turned_in := await host.turn_in_quest(hero.id, "q_the_black_road")
 	_check(turned_in.ok and int(turned_in.data.get("xp_granted", 0)) == 60, "Turning in pays the quest rewards (%s)" % turned_in.error)
@@ -154,8 +157,19 @@ func _run() -> void:
 				break
 	_check(not sellable.is_empty(), "Backpack items carry the merchant's sell value")
 	if not sellable.is_empty():
-		var busy_sale := await host.sell_item(hero.id, str(sellable.id), 1)
-		_check(not busy_sale.ok and busy_sale.status == 409, "The merchant refuses trades mid-lobby (%s)" % busy_sale.error)
+		var gold_before := int(before_close.data.get("gold", 0))
+		var sale := await host.sell_item(hero.id, str(sellable.id), 1)
+		_check(sale.ok and bool(sale.data.get("in_match", false)) and int(sale.data.get("gold", 0)) == gold_before + int(sellable.sell_value_gold), "The merchant buys from a hero mid-match (%s)" % sale.error)
+		var stock := await host.merchant_stock()
+		var offer: Dictionary = {}
+		if stock.ok and stock.data is Array and not stock.data.is_empty():
+			offer = stock.data[0]
+		_check(not offer.is_empty(), "The merchant lists its stock (%s)" % stock.error)
+		if sale.ok and not offer.is_empty() and int(sale.data.gold) >= int(offer.price_gold):
+			var bought := await host.buy_item(hero.id, str(offer.item_template_id), 1)
+			_check(bought.ok and int(bought.data.get("gold", 0)) == int(sale.data.gold) - int(offer.price_gold) and _owns_template(bought.data, str(offer.item_template_id)), "Buying from the merchant mid-match spends gold and delivers the item (%s)" % bought.error)
+		else:
+			print("  (not enough gold to test a purchase)")
 
 	# The match room is still alive (it ends a while after the last hero leaves), so the close is
 	# pending until the game server winds it down and banks its last loot; keep asking, like the panel.
@@ -166,20 +180,9 @@ func _run() -> void:
 		await create_timer(1.0).timeout
 		closed = await host.close_lobby(lobby_id)
 	_check(closed.ok and str(closed.data.get("status", "")) == "closed", "Host closes the lobby (closing first: %s) (%s)" % [was_closing, closed.error])
-	if not sellable.is_empty():
-		var gold_before := int(before_close.data.get("gold", 0))
-		var sale := await host.sell_item(hero.id, str(sellable.id), 1)
-		_check(sale.ok and int(sale.data.get("gold", 0)) == gold_before + int(sellable.sell_value_gold), "Selling to the merchant pays its value (%s)" % sale.error)
-		var stock := await host.merchant_stock()
-		var offer: Dictionary = {}
-		if stock.ok and stock.data is Array and not stock.data.is_empty():
-			offer = stock.data[0]
-		_check(not offer.is_empty(), "The merchant lists its stock (%s)" % stock.error)
-		if sale.ok and not offer.is_empty() and int(sale.data.gold) >= int(offer.price_gold):
-			var bought := await host.buy_item(hero.id, str(offer.item_template_id), 1)
-			_check(bought.ok and int(bought.data.get("gold", 0)) == int(sale.data.gold) - int(offer.price_gold) and _owns_template(bought.data, str(offer.item_template_id)), "Buying from the merchant spends gold and delivers the item (%s)" % bought.error)
-		else:
-			print("  (not enough gold to test a purchase)")
+	# The point spent mid-match can be refunded in town once the lobby is over (free at low level).
+	var refund := await host.respec_stats(hero.id)
+	_check(refund.ok and int(refund.data.get("alloc_strength", -1)) == 0, "After the match the mid-match point can be respecced (%s)" % refund.error)
 	var no_points := await host.respec_stats(hero.id)
 	_check(not no_points.ok and no_points.status == 409 and no_points.error.contains("no allocated"), "A respec with nothing allocated is refused (%s)" % no_points.error)
 	var removal := await host.request(HTTPClient.METHOD_DELETE, "/characters/%s" % hero.id)
@@ -206,8 +209,9 @@ func _character(api: ControlPlaneApi, char_name: String, class_id: String) -> Di
 
 
 ## Connects with the join token and attacks the nearest normal monster until our loot event shows up.
-func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
-	var out := {"welcome_name": "", "loot": null, "error": "", "points_seen": false, "spent": {}}
+func _fight_for_loot(join: Dictionary, hero: Dictionary, api: ControlPlaneApi) -> Dictionary:
+	var out := {"welcome_name": "", "loot": null, "error": "", "points_seen": false, "spent": {},
+		"town_accept_ok": false, "town_error": "", "town_sent_ms": -1, "town_quests_ms": -1}
 	var ws := WebSocketTransport.new()
 	root.add_child(ws)
 	var me := {"id": 0}
@@ -236,6 +240,10 @@ func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
 				monsters[eid].pos = Protocol.vec2_from_dict(e.get("pos", {}))
 				monsters[eid].hp = float(e.get("hp", 0.0))
 		for ev in s.get("events", []):
+			if str(ev.get("type", "")) == "quests_updated" and int(ev.get("entity", 0)) == me.id and int(out.town_sent_ms) >= 0 \
+					and ev.get("quests", []).any(func(q: Dictionary) -> bool: return str(q.get("quest_id", "")) == "q_thin_the_grove"):
+				out.town_quests_ms = Time.get_ticks_msec() - int(out.town_sent_ms)
+				print("  quests_updated from town after %d ms" % int(out.town_quests_ms))
 			if str(ev.get("type", "")) == "stat_points_updated" and int(ev.get("entity", 0)) == me.id:
 				out.points_seen = true
 				var allocated: Dictionary = ev.get("allocated", {})
@@ -270,9 +278,22 @@ func _fight_for_loot(join: Dictionary, hero: Dictionary) -> Dictionary:
 
 	var started := Time.get_ticks_msec()
 	var next_order := 0
-	# Keep fighting past the loot until a level-up's point has been spent inside the match.
-	while (out.loot == null or out.spent.is_empty()) and out.error.is_empty() and Time.get_ticks_msec() - started < FIGHT_TIMEOUT_MS:
+	# Keep fighting past the loot until a level-up's point has been spent inside the match, then
+	# accept a quest from "town" (Layer 1 HTTP) and wait for the room to pick it up by heartbeat.
+	var town_deadline := 0
+	while out.error.is_empty() and Time.get_ticks_msec() - started < FIGHT_TIMEOUT_MS:
 		await process_frame
+		if out.loot != null and not out.spent.is_empty():
+			if int(out.town_sent_ms) < 0:
+				out.town_sent_ms = Time.get_ticks_msec()
+				town_deadline = Time.get_ticks_msec() + 15000
+				var accepted := await api.accept_quest(str(hero.id), "q_thin_the_grove")
+				out.town_accept_ok = accepted.ok
+				out.town_error = accepted.error
+				if not accepted.ok:
+					break
+			elif int(out.town_quests_ms) >= 0 or Time.get_ticks_msec() > town_deadline:
+				break
 		if me.id == 0 or Time.get_ticks_msec() < next_order:
 			continue
 		next_order = Time.get_ticks_msec() + 700

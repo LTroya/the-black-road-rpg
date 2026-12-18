@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::client_link::{ClientLink, Gone};
 use crate::config::ServerConfig;
-use crate::loot_flush::{LootBatch, LootSink};
+use crate::loot_flush::{LootBatch, LootSink, RoomInbox};
 use crate::sim::{PlayerJoin, RoomSim, SimError};
 
 /// Stable room ID for the Milestone 1 shared sandbox room (used when `Hello.room_id` is `None`).
@@ -383,7 +383,7 @@ async fn run_room_loop(
     let mut sandbox_visited = false;
     // Lobby rooms report to Layer 1, end when the host closes the lobby or when they sit empty.
     let is_lobby = sim.room_id != SANDBOX_ROOM_ID;
-    let close = Arc::new(AtomicBool::new(false));
+    let inbox = Arc::new(RoomInbox::default());
     let mut since_heartbeat = ROOM_HEARTBEAT_SECS;
     let mut idle_secs = 0.0_f32;
 
@@ -411,10 +411,14 @@ async fn run_room_loop(
                 handle_room_command(&mut sim, tick_rate_hz, &mut clients, cmd);
             }
             _ = ticker.tick() => {
+                let town_changes = inbox.take_changes();
+                if !town_changes.is_empty() {
+                    sim.apply_town_changes(town_changes);
+                }
                 let snapshot = sim.step(dt_secs);
                 hand_over_loot(&mut sim, loot_sink.as_ref());
                 if is_lobby {
-                    if close.load(Ordering::Acquire) {
+                    if inbox.close.load(Ordering::Acquire) {
                         tracing::info!(room_id = %sim.room_id, "Lobby closed by its host; ending the room");
                         end_room(&mut sim, &mut clients, loot_sink.as_ref(), is_lobby, "lobby_closed");
                         break;
@@ -430,7 +434,12 @@ async fn run_room_loop(
                         && let Some(sink) = &loot_sink
                     {
                         since_heartbeat = 0.0;
-                        sink.heartbeat(sim.room_id, clients.len() as u32, Arc::clone(&close));
+                        sink.heartbeat(
+                            sim.room_id,
+                            clients.len() as u32,
+                            sim.sync_cursors(),
+                            Arc::clone(&inbox),
+                        );
                     }
                 }
                 // Always drained (even with nobody connected) so the queues never grow.

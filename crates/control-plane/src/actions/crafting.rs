@@ -8,7 +8,8 @@ use rpg_core::registry::GameRegistry;
 use serde::Serialize;
 
 use crate::actions::characters::lock_owned_character;
-use crate::actions::inventory::{ItemView, NewItems, Storage, ensure_outside_lobby, grant, lock_items};
+use crate::actions::inventory::{ItemView, NewItems, Storage, grant, lock_items};
+use crate::actions::room_sync::RoomSync;
 use crate::actions::professions::{self, ProfessionSheet, profession_conflict};
 use crate::models::{Container, Item, rpg_now};
 
@@ -36,7 +37,7 @@ pub async fn craft(
 
     let crafted = db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
-        ensure_outside_lobby(&character, "craft")?;
+        let sync = RoomSync::begin(&character, registry).await?;
 
         let known = professions::known(character.id).await?;
         validate_craft_recipe(recipe, &known).map_err(profession_conflict)?;
@@ -102,6 +103,7 @@ pub async fn craft(
             professions::grant_xp(character.id, profession, recipe.profession_xp_gain).await?;
         }
 
+        sync.finish(&character, registry).await?;
         Ok(granted)
     })
     .await?;

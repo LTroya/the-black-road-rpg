@@ -11,7 +11,7 @@ use rpg_core::world::{
 use serde::Serialize;
 
 use crate::actions::characters::{CharacterSheet, lock_owned_character};
-use crate::actions::inventory;
+use crate::actions::{inventory, room_sync};
 use crate::config::rpg::Rpg;
 use crate::models::{Account, Character, Lobby, LobbyMember, LobbyStatus};
 
@@ -457,11 +457,14 @@ pub async fn record_room_report(report: RoomReport) -> laravel::Result<RoomRepor
                 })
                 .await?;
             }
-            return Ok(RoomReportReply { close: false });
+            return Ok(RoomReportReply::default());
         }
 
         if lobby.status != LobbyStatus::InProgress {
-            return Ok(RoomReportReply { close: true });
+            return Ok(RoomReportReply {
+                close: true,
+                ..RoomReportReply::default()
+            });
         }
 
         update!(lobby {
@@ -469,8 +472,10 @@ pub async fn record_room_report(report: RoomReport) -> laravel::Result<RoomRepor
         })
         .await?;
 
+        let changes = room_sync::changes_after(lobby.id, &report.synced).await?;
         Ok(RoomReportReply {
             close: lobby.close_requested_at.is_some(),
+            changes,
         })
     })
     .await
@@ -517,8 +522,13 @@ async fn build_join_token(
     rpg_config: &Rpg,
     registry: &GameRegistry,
 ) -> laravel::Result<JoinTokenPayload> {
-    let character = Character::find_or_fail(character_id).await?;
-    let loadout = inventory::loadout(&character, registry).await?;
+    // Under the row lock no town action is half-committed, so the loadout and its `sync_head`
+    // describe the same moment.
+    let loadout = db::transaction(async |_| {
+        let character = inventory::lock_characters(&[character_id]).await?.remove(0);
+        inventory::loadout(&character, registry).await
+    })
+    .await?;
     let lobby_config = Lobby::find_or_fail(lobby_id).await?.config();
     let issued_at = laravel::now().timestamp().as_second();
     let expires_at = issued_at + rpg_config.resolved_join_token_ttl_secs();

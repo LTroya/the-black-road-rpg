@@ -17,6 +17,7 @@ use rpg_core::stats::{DerivedStats, PrimaryStats};
 use serde::Serialize;
 
 use crate::actions::characters::lock_owned_character;
+use crate::actions::room_sync::RoomSync;
 use crate::models::{BindState, Character, Container, Item, Slot, from_chrono};
 
 #[derive(Serialize)]
@@ -181,13 +182,14 @@ pub async fn loadout(
             &[Container::Backpack],
         )
         .await?,
+        sync_head: crate::actions::room_sync::head(character.id).await?,
     })
 }
 
 /// Totals per template of one item kind in the given containers: summoning stones (backpack
 /// and bank) so Titan altars can check them mid-match, and potions (backpack only) for the
 /// potion belt.
-async fn carried_items(
+pub(crate) async fn carried_items(
     character_id: Uuid,
     registry: &GameRegistry,
     kind: ItemKind,
@@ -230,7 +232,7 @@ pub async fn equip(
 ) -> laravel::Result<Character> {
     db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
-        ensure_outside_lobby(&character, "change equipment")?;
+        let sync = RoomSync::begin(&character, registry).await?;
 
         let mut item = lock_owned_item(item_id, character.id).await?;
         if !matches!(item.container, Container::Backpack | Container::Bank) {
@@ -290,15 +292,21 @@ pub async fn equip(
         })
         .await?;
 
+        sync.finish(&character, registry).await?;
         Ok(character)
     })
     .await
 }
 
-pub async fn unequip(character_id: Uuid, account_id: Uuid, slot: Slot) -> laravel::Result<Character> {
+pub async fn unequip(
+    character_id: Uuid,
+    account_id: Uuid,
+    slot: Slot,
+    registry: &GameRegistry,
+) -> laravel::Result<Character> {
     db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
-        ensure_outside_lobby(&character, "change equipment")?;
+        let sync = RoomSync::begin(&character, registry).await?;
 
         let Some(mut item) = Item::query()
             .filter(
@@ -324,6 +332,7 @@ pub async fn unequip(character_id: Uuid, account_id: Uuid, slot: Slot) -> larave
         })
         .await?;
 
+        sync.finish(&character, registry).await?;
         Ok(character)
     })
     .await
@@ -367,16 +376,15 @@ pub async fn move_item(
     item_id: Uuid,
     container: Container,
     slot_index: Option<i16>,
+    registry: &GameRegistry,
 ) -> laravel::Result<Character> {
     db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
+        let sync = RoomSync::begin(&character, registry).await?;
         let mut item = lock_owned_item(item_id, character.id).await?;
 
         if !matches!(item.container, Container::Backpack | Container::Bank) {
             laravel::abort!(409, "Only backpack or bank items can be moved.");
-        }
-        if (item.container == Container::Bank || container == Container::Bank) && character.is_in_active_lobby() {
-            laravel::abort!(409, "The bank is only reachable outside an active lobby.");
         }
 
         let target_index = match slot_index {
@@ -417,6 +425,7 @@ pub async fn move_item(
         })
         .await?;
 
+        sync.finish(&character, registry).await?;
         Ok(character)
     })
     .await
@@ -430,17 +439,16 @@ pub async fn destroy(
 ) -> laravel::Result<()> {
     db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
+        let sync = RoomSync::begin(&character, registry).await?;
         let item = lock_owned_item(item_id, character.id).await?;
 
         if !matches!(item.container, Container::Backpack | Container::Bank) {
             laravel::abort!(409, "Unequip or release the item before destroying it.");
         }
-        if character.is_in_active_lobby() && template_for(&item, registry)?.kind.tracked_mid_match() {
-            laravel::abort!(409, "Potions and Titan stones can be destroyed after the match.");
-        }
 
         item.delete().await?;
 
+        sync.finish(&character, registry).await?;
         Ok(())
     })
     .await
@@ -653,13 +661,6 @@ pub(crate) async fn lock_owned_item(item_id: Uuid, character_id: Uuid) -> larave
     }
 
     Item::find_or_fail(item_id).await
-}
-
-pub(crate) fn ensure_outside_lobby(character: &Character, action: &str) -> laravel::Result<()> {
-    if character.is_in_active_lobby() {
-        laravel::abort!(409, "Cannot {action} while in an active lobby.");
-    }
-    Ok(())
 }
 
 fn capacity(container: Container) -> u16 {

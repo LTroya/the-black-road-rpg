@@ -809,6 +809,11 @@ func _handle_combat_event(ev: Dictionary) -> void:
 					if int(obj.get("current", 0)) > 0 and int(obj.get("current", 0)) <= int(obj.get("target", 1)):
 						hud.push_combat_log("[color=#c9d4e0]%s: %s %d/%d[/color]" % [quest_name, str(obj.get("label", "")), int(obj.get("current", 0)), int(obj.get("target", 1))])
 
+		"quests_updated":
+			# A quest accepted, abandoned or turned in from the Hero window mid-match (Layer 1 → room).
+			if int(ev.get("entity", 0)) == _local_entity_id:
+				hud.set_quests(ev.get("quests", []))
+
 		"waypoint_discovered":
 			if int(ev.get("entity", 0)) != _local_entity_id:
 				return

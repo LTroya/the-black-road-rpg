@@ -14,7 +14,7 @@
 //! with no TLS stack (and no crypto-provider setup to get wrong).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,7 +28,8 @@ use rpg_core::ids::{CharacterId, ItemTemplateId, LobbyId};
 use rpg_core::protocol::{
     CheckpointReason, GoldAward, ItemConsumption, LOOT_CHECKPOINT_MAX_DROPS,
     LOOT_CHECKPOINT_SIGNATURE_HEADER, LootCheckpoint, LootDrop, QuestUpdate, RoomReport,
-    RoomReportReply, StatAllocation, WaypointUnlock, XpAward, sign_loot_checkpoint, sign_room_report,
+    RoomReportReply, RoomSyncEntry, StatAllocation, SyncCursor, WaypointUnlock, XpAward, sign_loot_checkpoint,
+    sign_room_report,
 };
 use rpg_core::progression::XP_MAX_PER_AWARD;
 use rpg_core::quests::QuestProgress;
@@ -58,17 +59,44 @@ pub struct LootBatch {
 #[derive(Debug)]
 enum Message {
     Loot(LootBatch),
-    /// A lobby room is alive with `players` connected; `close` is raised when Layer 1 answers
-    /// that the host closed the lobby.
+    /// A lobby room is alive with `players` connected; Layer 1's answer lands in `inbox`.
     Heartbeat {
         room_id: LobbyId,
         players: u32,
-        close: Arc<AtomicBool>,
+        synced: Vec<SyncCursor>,
+        inbox: Arc<RoomInbox>,
     },
     /// The room is gone: its remaining loot is flushed, then Layer 1 hears that it ended.
     Ended(LobbyId),
     /// The server is stopping: flush every room, try each queued delivery once more, then stop.
     Shutdown(oneshot::Sender<()>),
+}
+
+/// Layer 1's latest heartbeat answers for one room, read by its tick loop.
+#[derive(Debug, Default)]
+pub struct RoomInbox {
+    /// Raised when the host closed the lobby.
+    pub close: AtomicBool,
+    changes: Mutex<Vec<RoomSyncEntry>>,
+}
+
+impl RoomInbox {
+    /// Town changes received since the last call.
+    pub fn take_changes(&self) -> Vec<RoomSyncEntry> {
+        self.changes
+            .lock()
+            .map(|mut changes| std::mem::take(&mut *changes))
+            .unwrap_or_default()
+    }
+
+    fn deliver(&self, reply: RoomReportReply) {
+        if reply.close {
+            self.close.store(true, Ordering::Release);
+        }
+        if let Ok(mut changes) = self.changes.lock() {
+            changes.extend(reply.changes);
+        }
+    }
 }
 
 /// Cheap, cloneable handle rooms use to hand off loot without blocking their tick.
@@ -82,11 +110,18 @@ impl LootSink {
         self.push(Message::Loot(batch));
     }
 
-    pub fn heartbeat(&self, room_id: LobbyId, players: u32, close: Arc<AtomicBool>) {
+    pub fn heartbeat(
+        &self,
+        room_id: LobbyId,
+        players: u32,
+        synced: Vec<SyncCursor>,
+        inbox: Arc<RoomInbox>,
+    ) {
         self.push(Message::Heartbeat {
             room_id,
             players,
-            close,
+            synced,
+            inbox,
         });
     }
 
@@ -340,9 +375,9 @@ impl Flusher {
                         break;
                     }
                     Some(Message::Loot(batch)) => self.take_loot(batch).await,
-                    Some(Message::Heartbeat { room_id, players, close }) => {
-                        if self.heartbeat(room_id, players).await {
-                            close.store(true, Ordering::Release);
+                    Some(Message::Heartbeat { room_id, players, synced, inbox }) => {
+                        if let Some(reply) = self.heartbeat(room_id, players, synced).await {
+                            inbox.deliver(reply);
                         }
                     }
                     Some(Message::Ended(room_id)) => {
@@ -436,6 +471,7 @@ impl Flusher {
                         players: 0,
                         ended: true,
                         issued_at: unix_now(),
+                        synced: Vec::new(),
                     };
                     self.post_report(&report, REQUEST_TIMEOUT).await
                 }
@@ -483,21 +519,26 @@ impl Flusher {
         self.queues.remove(&room_id);
     }
 
-    /// Tells Layer 1 the room is alive; `true` when it answers that the lobby is closing.
-    async fn heartbeat(&self, room_id: LobbyId, players: u32) -> bool {
+    /// Tells Layer 1 the room is alive and where its heroes stand in the town journal; the
+    /// answer says whether the lobby is closing and carries their newer town changes.
+    async fn heartbeat(
+        &self,
+        room_id: LobbyId,
+        players: u32,
+        synced: Vec<SyncCursor>,
+    ) -> Option<RoomReportReply> {
         let report = RoomReport {
             lobby_id: room_id,
             players,
             ended: false,
             issued_at: unix_now(),
+            synced,
         };
         match self.post_report(&report, HEARTBEAT_TIMEOUT).await {
-            Delivery::Stored(text) => serde_json::from_str::<RoomReportReply>(&text)
-                .map(|reply| reply.close)
-                .unwrap_or(false),
+            Delivery::Stored(text) => serde_json::from_str::<RoomReportReply>(&text).ok(),
             Delivery::Retry(reason) | Delivery::Rejected(reason) => {
                 tracing::debug!(lobby_id = %room_id, %reason, "Room heartbeat not delivered");
-                false
+                None
             }
         }
     }
@@ -802,7 +843,10 @@ mod tests {
                         if report.ended {
                             log.lock().unwrap().push("ended".into());
                         }
-                        axum::Json(RoomReportReply { close: true })
+                        axum::Json(RoomReportReply {
+                            close: true,
+                            ..RoomReportReply::default()
+                        })
                     }
                 }),
             );
@@ -827,8 +871,8 @@ mod tests {
                 loot: vec![loot],
             });
         }
-        let close = Arc::new(AtomicBool::new(false));
-        sink.heartbeat(room, 1, Arc::clone(&close));
+        let inbox = Arc::new(RoomInbox::default());
+        sink.heartbeat(room, 1, Vec::new(), Arc::clone(&inbox));
         sink.ended(room);
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -840,7 +884,7 @@ mod tests {
             ["gold:1", "gold:2", "ended"],
             "the first checkpoint's retry holds back everything after it"
         );
-        assert!(close.load(Ordering::Acquire), "Layer 1 asked the room to close");
+        assert!(inbox.close.load(Ordering::Acquire), "Layer 1 asked the room to close");
     }
 
     /// Boss-kill loot is posted at once, signed with the shared secret, to a real HTTP endpoint.

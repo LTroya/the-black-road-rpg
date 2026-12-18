@@ -90,7 +90,7 @@ async fn the_merchant_buys_backpack_items_and_sells_its_stock(app: Application) 
 }
 
 #[laravel::test]
-async fn the_merchant_refuses_banked_equipped_and_mid_match_trades(app: Application) -> laravel::Result<()> {
+async fn the_merchant_refuses_banked_and_equipped_items_and_serves_live_matches(app: Application) -> laravel::Result<()> {
     let account = Account::factory().create().await?;
     let hero = create!(Character::factory() { account: &account, gold: 100_i64 }).await?;
     let banked = Item::factory()
@@ -131,13 +131,30 @@ async fn the_merchant_refuses_banked_equipped_and_mid_match_trades(app: Applicat
         .filter(laravel::db::col("id").eq(hero.id))
         .update(values! { active_lobby_id: lobby.id })
         .await?;
+    // The merchant stays open mid-match: a bought potion joins the live hero's belt.
     app.post(format!("/api/characters/{}/merchant-purchases", hero.id))
         .acting_as(&account)
-        .json(json!({ "item_template_id": "draught_minor_healing", "quantity": 1 }))
+        .json(json!({ "item_template_id": "draught_minor_healing", "quantity": 2 }))
         .await
-        .assert_status(409);
+        .assert_ok();
 
-    assert_eq!(Character::find_or_fail(hero.id).await?.gold, 100);
+    assert!(Character::find_or_fail(hero.id).await?.gold < 100);
     assert_eq!(stack_of(&hero, "mat_living_bark").await?, (0, 5));
+    assert_eq!(
+        room_changes(hero.id).await?,
+        vec![json!({ "type": "items", "item_template_id": "draught_minor_healing", "delta": 2 })]
+    );
     Ok(())
+}
+
+/// What the game server's room will mirror for this hero (`room_sync_changes`), oldest first.
+async fn room_changes(character_id: laravel::str::Uuid) -> laravel::Result<Vec<serde_json::Value>> {
+    Ok(laravel::db::table("room_sync_changes")
+        .filter(laravel::db::col("character_id").eq(character_id))
+        .order_by(laravel::db::col("id").asc())
+        .pluck::<laravel::db::Json<serde_json::Value>>("change")
+        .await?
+        .into_iter()
+        .map(|change| change.0)
+        .collect())
 }

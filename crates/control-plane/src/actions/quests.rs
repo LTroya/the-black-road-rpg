@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::actions::characters::lock_owned_character;
 use crate::actions::inventory::{NewItems, Storage, grant};
+use crate::actions::room_sync::RoomSync;
 use crate::models::{Character, rpg_now};
 
 #[derive(db::FromRow)]
@@ -186,15 +187,6 @@ fn quest_conflict(error: QuestError) -> laravel::Error {
     laravel::abort_with(409, error.to_string())
 }
 
-/// Accepting and abandoning happen between matches: the game server tracks the quests it was
-/// handed at match start.
-fn refuse_mid_match(character: &Character) -> laravel::Result<()> {
-    if character.is_in_active_lobby() {
-        laravel::abort!(409, "Accept or abandon quests between matches.");
-    }
-    Ok(())
-}
-
 pub async fn accept(
     character_id: Uuid,
     account_id: Uuid,
@@ -204,7 +196,7 @@ pub async fn accept(
     let def = quest_def(registry, quest_id)?;
     let character = db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
-        refuse_mid_match(&character)?;
+        let sync = RoomSync::begin(&character, registry).await?;
         let taken = statuses(&rows(character.id).await?);
         validate_accept(def, character.level_u8(), &taken).map_err(quest_conflict)?;
 
@@ -218,6 +210,7 @@ pub async fn accept(
             })
             .await?;
 
+        sync.finish(&character, registry).await?;
         Ok(character)
     })
     .await?;
@@ -233,7 +226,7 @@ pub async fn abandon(
 ) -> laravel::Result<QuestLog> {
     let character = db::transaction(async |_| {
         let character = lock_owned_character(character_id, account_id).await?;
-        refuse_mid_match(&character)?;
+        let sync = RoomSync::begin(&character, registry).await?;
         let deleted = db::table("character_quests")
             .filter(
                 col("character_id").eq(character.id)
@@ -245,6 +238,7 @@ pub async fn abandon(
         if deleted == 0 {
             laravel::abort!(404);
         }
+        sync.finish(&character, registry).await?;
         Ok(character)
     })
     .await?;
@@ -262,6 +256,7 @@ pub async fn turn_in(
     let def = quest_def(registry, quest_id)?;
     let (character, items_granted, levels_gained) = db::transaction(async |_| {
         let mut character = lock_owned_character(character_id, account_id).await?;
+        let sync = RoomSync::begin(&character, registry).await?;
         let row: Option<QuestRow> = db::table("character_quests")
             .select(["quest_id", "status", "progress"])
             .filter(col("character_id").eq(character.id) & col("quest_id").eq(quest_id))
@@ -317,6 +312,7 @@ pub async fn turn_in(
                 turned_in_at: laravel::now().timestamp(),
             })
             .await?;
+        sync.finish(&character, registry).await?;
 
         Ok((character, items_granted, u32::from(gain.levels_gained)))
     })

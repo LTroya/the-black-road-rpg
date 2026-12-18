@@ -305,7 +305,7 @@ async fn drunk_potions_come_out_of_the_backpack_before_the_bank(app: Application
         .iter()
         .map(|item| (item.container, item.quantity))
         .collect();
-    left.sort_by_key(|(_, quantity)| *quantity);
+    left.sort_by_key(|(container, quantity)| (*quantity, *container != Container::Backpack));
     assert_eq!(
         left,
         vec![(Container::Backpack, 1), (Container::Bank, 1)],

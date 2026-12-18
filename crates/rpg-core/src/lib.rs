@@ -554,6 +554,7 @@ mod tests {
             players: 3,
             ended: false,
             issued_at: 1_700_000_000,
+            synced: Vec::new(),
         };
         let (body, signature) = sign_room_report(&report, secret).unwrap();
         assert_eq!(

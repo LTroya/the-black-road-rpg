@@ -8,4 +8,5 @@ pub mod loot;
 pub mod merchant;
 pub mod professions;
 pub mod quests;
+pub mod room_sync;
 pub mod trades;

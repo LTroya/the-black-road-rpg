@@ -315,10 +315,6 @@ async fn potions_stay_on_a_hero_in_a_lobby_and_shrunken_stacks_void_the_trade(ap
         .json(offer(&potions))
         .await
         .assert_status(409);
-    app.delete(format!("/api/characters/{}/items/{}", fighter.id, potions.id))
-        .acting_as(&alice)
-        .await
-        .assert_status(409);
 
     let proposed = app.post("/api/trades").acting_as(&alice).json(offer(&bark)).await;
     proposed.assert_created();
@@ -330,6 +326,16 @@ async fn potions_stay_on_a_hero_in_a_lobby_and_shrunken_stacks_void_the_trade(ap
         .assert_status(409);
     assert_eq!(Item::find_or_fail(bark.id).await?.owner_character_id, fighter.id);
     assert_eq!(Item::find_or_fail(potions.id).await?.quantity, 5);
+
+    // Throwing them away is a town action the room mirrors (the belt loses them).
+    app.delete(format!("/api/characters/{}/items/{}", fighter.id, potions.id))
+        .acting_as(&alice)
+        .await
+        .assert_no_content();
+    assert_eq!(
+        room_changes(fighter.id).await?,
+        vec![json!({ "type": "items", "item_template_id": "draught_minor_healing", "delta": -5 })]
+    );
     Ok(())
 }
 
@@ -367,4 +373,16 @@ async fn offers_saved_before_stack_sizes_were_recorded_must_be_proposed_again(ap
     assert_eq!(Item::find_or_fail(bark.id).await?.owner_character_id, seller.id);
 
     Ok(())
+}
+
+/// What the game server's room will mirror for this hero (`room_sync_changes`), oldest first.
+async fn room_changes(character_id: laravel::str::Uuid) -> laravel::Result<Vec<serde_json::Value>> {
+    Ok(laravel::db::table("room_sync_changes")
+        .filter(laravel::db::col("character_id").eq(character_id))
+        .order_by(laravel::db::col("id").asc())
+        .pluck::<laravel::db::Json<serde_json::Value>>("change")
+        .await?
+        .into_iter()
+        .map(|change| change.0)
+        .collect())
 }

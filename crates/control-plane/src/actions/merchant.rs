@@ -8,7 +8,8 @@ use rpg_core::registry::GameRegistry;
 use serde::Serialize;
 
 use crate::actions::characters::lock_owned_character;
-use crate::actions::inventory::{NewItems, Storage, ensure_outside_lobby, grant, lock_owned_item, template_for};
+use crate::actions::inventory::{NewItems, Storage, grant, lock_owned_item, template_for};
+use crate::actions::room_sync::RoomSync;
 use crate::models::{Character, Container, rpg_now};
 
 /// One line of the merchant's stock as the shop window shows it.
@@ -45,7 +46,7 @@ pub async fn sell(
 ) -> laravel::Result<Character> {
     db::transaction(async |_| {
         let mut character = lock_owned_character(character_id, account_id).await?;
-        ensure_outside_lobby(&character, "trade with the merchant")?;
+        let sync = RoomSync::begin(&character, registry).await?;
         let mut item = lock_owned_item(item_id, character.id).await?;
         let template = template_for(&item, registry)?;
 
@@ -67,6 +68,7 @@ pub async fn sell(
         }
         update!(character { gold += gold as i64 }).await?;
 
+        sync.finish(&character, registry).await?;
         Ok(character)
     })
     .await
@@ -83,7 +85,7 @@ pub async fn buy(
 ) -> laravel::Result<Character> {
     db::transaction(async |_| {
         let mut character = lock_owned_character(character_id, account_id).await?;
-        ensure_outside_lobby(&character, "trade with the merchant")?;
+        let sync = RoomSync::begin(&character, registry).await?;
 
         let cost = registry
             .economy
@@ -111,6 +113,7 @@ pub async fn buy(
         .await?;
         update!(character { gold -= cost as i64 }).await?;
 
+        sync.finish(&character, registry).await?;
         Ok(character)
     })
     .await

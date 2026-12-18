@@ -21,7 +21,7 @@ pub async fn update(
     registry: Inject<GameRegistry>,
     Valid(input): Valid<MoveItem>,
 ) -> laravel::Result<Json<Inventory>> {
-    let character = inventory::move_item(character.id, account.id, item.id, input.container, input.slot_index).await?;
+    let character = inventory::move_item(character.id, account.id, item.id, input.container, input.slot_index, &registry).await?;
 
     Ok(Json(inventory::load(&character, &registry).await?))
 }

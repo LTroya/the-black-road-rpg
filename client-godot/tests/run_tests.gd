@@ -605,6 +605,16 @@ func _test_live_stat_points(main: MainClient) -> void:
 	_assert(int(win.live_points.get("stat_points", 0)) == 14, "A level-up refreshes the points left")
 	main._toggle_character_window()
 
+	# Live town: a quest accepted from the Hero window mid-match reaches the tracker through the room.
+	var before := main.hud.get_quest_tracker_text()
+	var grove := {"quest_id": "q_town_test", "display_name": "Town Errand", "completed": false, "objectives": [{"label": "Slay wolves", "current": 0, "target": 3}]}
+	main._handle_combat_event({"type": "quests_updated", "entity": main._local_entity_id + 999, "quests": [grove]})
+	_assert(main.hud.get_quest_tracker_text() == before, "Another hero's quest list is ignored")
+	main._handle_combat_event({"type": "quests_updated", "entity": main._local_entity_id, "quests": [grove]})
+	_assert(main.hud.get_quest_tracker_text().contains("Town Errand") and main.hud.get_quest_tracker_text().contains("0/3"), "quests_updated replaces the tracker")
+	main._handle_combat_event({"type": "quests_updated", "entity": main._local_entity_id, "quests": []})
+	_assert(not main.hud.get_quest_tracker_text().contains("Town Errand"), "An abandoned quest leaves the tracker")
+
 	# The offline mock keeps the same budget: 5 points a level.
 	var mock := MockServerTransport.new()
 	root.add_child(mock)
@@ -1166,7 +1176,7 @@ func _test_character_window_paper_doll() -> void:
 	for b in [paid, free, broke]:
 		b.free()
 
-	# Mid-match: gear and bank lock, points go through the room when the client is in it.
+	# Mid-match (live town): gear and bank stay usable, points go through the room when the client is in it.
 	win._inventory["in_match"] = true
 	win._inventory["available_stat_points"] = 3
 	win._inventory["allocated"] = {"strength": 2}
@@ -1174,8 +1184,9 @@ func _test_character_window_paper_doll() -> void:
 	win._render_inventory()
 	var locked: Array = win.find_children("*", "Button", true, false)
 	var by_text := func(t: String) -> Array: return locked.filter(func(b: Button) -> bool: return b.text == t)
-	_assert(_label_text(win).contains("In a match: gear and bank are locked"), "A hero in a match is told why gear is locked")
-	_assert(by_text.call("Unequip")[0].disabled and by_text.call("Bank")[0].disabled and by_text.call("+STR")[0].disabled, "Gear, bank and points are locked outside the match room")
+	_assert(_label_text(win).contains("changes reach your hero in the world"), "A hero in a match is told town changes reach the room")
+	_assert(not by_text.call("Unequip")[0].disabled and not by_text.call("Bank")[0].disabled, "Gear and bank stay usable mid-match (live town)")
+	_assert(by_text.call("+STR")[0].disabled, "Points are spent from inside the match room, not over HTTP")
 	_assert(not locked.any(func(b: Button) -> bool: return b.text.begins_with("Reset")), "No respec mid-match")
 	win.in_live_room = true
 	win.live_points = {"stat_points": 8, "allocated": {"strength": 2}}

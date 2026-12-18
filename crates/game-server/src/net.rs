@@ -291,6 +291,7 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                 character_id: Some(claims.character_id),
                 allocated: loadout.allocated,
                 gear_modifiers: loadout.gear_modifiers.clone(),
+                sync_head: loadout.sync_head,
             },
             None => PlayerJoin {
                 character_id: Some(claims.character_id),

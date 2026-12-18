@@ -108,9 +108,9 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
-    /// Kinds the game server counts on a hero for the whole match (potion belt, Titan stones):
-    /// they may not leave the hero through Layer 1 while it is in an active lobby, or the
-    /// checkpoint that spends them would find nothing left to take.
+    /// Kinds the game server counts on a hero for the whole match (potion belt, Titan stones).
+    /// Town actions that add or remove them mid-match are journaled for the room
+    /// (`RoomChange::Items`); direct trades still refuse them while a lobby runs.
     pub fn tracked_mid_match(self) -> bool {
         matches!(self, Self::Consumable | Self::SummoningStone)
     }

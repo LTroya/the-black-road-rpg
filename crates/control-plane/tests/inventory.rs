@@ -95,7 +95,7 @@ async fn paper_doll_equips_swaps_and_activates_set_bonuses(app: Application) -> 
 }
 
 #[laravel::test]
-async fn equipping_enforces_requirements_slots_ownership_and_lobby_lock(app: Application) -> laravel::Result<()> {
+async fn equipping_enforces_requirements_slots_ownership_and_syncs_live_matches(app: Application) -> laravel::Result<()> {
     let account = Account::factory().create().await?;
     let rookie = warlord(&account, 10).await?;
     let veteran = warlord(&account, 50).await?;
@@ -145,16 +145,28 @@ async fn equipping_enforces_requirements_slots_ownership_and_lobby_lock(app: App
     })
     .await?;
     let raider_sword = item(&raider, "adamantium_greatsword", 0).await?;
+    // Mid-match gear changes are allowed; the room picks up the new bonuses from the journal.
     app.post(format!("/api/characters/{}/equipment", raider.id))
         .acting_as(&account)
         .json(json!({ "item_id": raider_sword.id }))
         .await
-        .assert_status(409);
+        .assert_ok()
+        .assert_json_path("in_match", true);
 
     assert_eq!(
         Item::find_or_fail(raider_sword.id).await?.container,
-        Container::Backpack
+        Container::Equipped
     );
+    let changes = room_changes(raider.id).await?;
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0]["type"], "gear");
+    assert!(changes[0]["modifiers"].as_array().is_some_and(|m| m.iter().any(|m| m["value"] == 145.0)));
+    app.delete(format!("/api/characters/{}/equipment/weapon", raider.id))
+        .acting_as(&account)
+        .await
+        .assert_ok();
+    let changes = room_changes(raider.id).await?;
+    assert_eq!((changes.len(), &changes[1]["modifiers"]), (2, &json!([])));
 
     Ok(())
 }
@@ -211,11 +223,23 @@ async fn items_move_between_backpack_and_bank_and_can_be_destroyed(app: Applicat
     })
     .await?;
     let loot = item(&raider, "mat_phoenix_ash", 0).await?;
+    let potion = item(&raider, "draught_minor_healing", 1).await?;
+    // The bank stays open mid-match; only the potion belt (backpack potions) concerns the room.
     app.patch(format!("/api/characters/{}/items/{}", raider.id, loot.id))
         .acting_as(&account)
         .json(json!({ "container": "bank" }))
         .await
-        .assert_status(409);
+        .assert_ok();
+    assert!(room_changes(raider.id).await?.is_empty());
+    app.patch(format!("/api/characters/{}/items/{}", raider.id, potion.id))
+        .acting_as(&account)
+        .json(json!({ "container": "bank" }))
+        .await
+        .assert_ok();
+    assert_eq!(
+        room_changes(raider.id).await?,
+        vec![json!({ "type": "items", "item_template_id": "draught_minor_healing", "delta": -1 })]
+    );
 
     let equipped = Item::factory()
         .for_(Item::owner, &hero)
@@ -229,4 +253,16 @@ async fn items_move_between_backpack_and_bank_and_can_be_destroyed(app: Applicat
         .assert_status(409);
 
     Ok(())
+}
+
+/// What the game server's room will mirror for this hero (`room_sync_changes`), oldest first.
+async fn room_changes(character_id: laravel::str::Uuid) -> laravel::Result<Vec<serde_json::Value>> {
+    Ok(laravel::db::table("room_sync_changes")
+        .filter(laravel::db::col("character_id").eq(character_id))
+        .order_by(laravel::db::col("id").asc())
+        .pluck::<laravel::db::Json<serde_json::Value>>("change")
+        .await?
+        .into_iter()
+        .map(|change| change.0)
+        .collect())
 }

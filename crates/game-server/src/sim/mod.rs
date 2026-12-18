@@ -7,6 +7,7 @@ pub mod prng;
 mod quests;
 pub mod sandbox_bag;
 mod stat_points;
+mod town_sync;
 mod titans;
 mod travel;
 
@@ -100,6 +101,8 @@ pub struct PlayerJoin {
     /// Potions and elixirs in the hero's backpack (persisted heroes; sandbox heroes get an
     /// unlimited belt of every consumable).
     pub consumables: Vec<ItemCount>,
+    /// Newest town change already in this loadout (`sim::town_sync`).
+    pub sync_head: i64,
 }
 
 impl PlayerJoin {
@@ -116,6 +119,7 @@ impl PlayerJoin {
             quests: Vec::new(),
             summoning_items: Vec::new(),
             consumables: Vec::new(),
+            sync_head: 0,
         }
     }
 }
@@ -252,6 +256,7 @@ impl RoomSim {
             quests,
             summoning_items,
             consumables,
+            sync_head,
         } = join;
         let class_id = &class_id;
         if let Some(character_id) = character_id
@@ -298,6 +303,8 @@ impl RoomSim {
         let (consumables, summoning_items) = match character_id {
             Some(character_id) => {
                 let carried = self.reconcile_carried(character_id, consumables, summoning_items);
+                let ledger = self.carried.entry(character_id).or_default();
+                ledger.synced_through = ledger.synced_through.max(sync_head);
                 player.consumable_cooldowns = carried.cooldowns;
                 (carried.consumables, carried.stones)
             }
