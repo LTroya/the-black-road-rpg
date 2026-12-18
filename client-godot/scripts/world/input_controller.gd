@@ -22,11 +22,25 @@ const BELT_SLOTS := 4
 const GROUND_COLLISION_MASK := 1
 const ENTITY_COLLISION_MASK := 2
 const HOLD_MOVE_INTERVAL_SECS := 0.11
+## While the button is held the order is only renewed when the cursor moved on screen, the hero
+## is about to arrive, or the hero stopped. With the camera locked the ground under a still
+## cursor travels with the hero, so renewing on a timer alone chased a point that flipped
+## between the far and near side of a rock or wall and turned the hero back and forth.
+const HOLD_RESEND_PIXELS := 8.0
+const HOLD_ARRIVE_DISTANCE := 1.5
+const HOLD_STALL_SECS := 0.25
+const HERO_STILL_EPSILON := 0.01
 
 var camera: Camera3D = null
+## The local hero (set by `main.gd`); drives when a held move order is renewed.
+var hero: Node3D = null
 var _hovered_entity_id: int = 0
 var _holding_rmb_move: bool = false
 var _hold_move_timer: float = 0.0
+var _hold_sent_screen: Vector2 = Vector2.ZERO
+var _hold_sent_ground: Vector3 = Vector3.ZERO
+var _hero_last_pos: Vector3 = Vector3.ZERO
+var _hero_still_secs: float = 0.0
 
 
 func _process(delta: float) -> void:
@@ -42,13 +56,45 @@ func _process(delta: float) -> void:
 		_hovered_entity_id = hit_entity
 		hover_entity_changed.emit(_hovered_entity_id)
 
+	_track_hero(delta)
 	if _holding_rmb_move:
 		_hold_move_timer -= delta
 		if _hold_move_timer <= 0.0:
 			_hold_move_timer = HOLD_MOVE_INTERVAL_SECS
-			var ground := _raycast_ground(mouse_pos)
-			if ground.has("position"):
-				move_to_requested.emit(ground["position"])
+			if should_renew_hold_move(mouse_pos):
+				var ground := _raycast_ground(mouse_pos)
+				if ground.has("position"):
+					_send_move(mouse_pos, ground["position"])
+
+
+## Whether a held move order should be sent again now (see `HOLD_RESEND_PIXELS`).
+func should_renew_hold_move(mouse_pos: Vector2) -> bool:
+	if not is_instance_valid(hero):
+		return true
+	if mouse_pos.distance_to(_hold_sent_screen) > HOLD_RESEND_PIXELS:
+		return true
+	var flat := hero.global_position - _hold_sent_ground
+	flat.y = 0.0
+	return flat.length() < HOLD_ARRIVE_DISTANCE or _hero_still_secs >= HOLD_STALL_SECS
+
+
+func _track_hero(delta: float) -> void:
+	if not is_instance_valid(hero):
+		_hero_still_secs = 0.0
+		return
+	var pos := hero.global_position
+	if pos.distance_to(_hero_last_pos) < HERO_STILL_EPSILON:
+		_hero_still_secs += delta
+	else:
+		_hero_still_secs = 0.0
+	_hero_last_pos = pos
+
+
+func _send_move(mouse_pos: Vector2, ground: Vector3) -> void:
+	_hold_sent_screen = mouse_pos
+	_hold_sent_ground = ground
+	_hero_still_secs = 0.0
+	move_to_requested.emit(ground)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -67,7 +113,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					var ground := _raycast_ground(mb.position)
 					if ground.has("position"):
-						move_to_requested.emit(ground["position"])
+						_send_move(mb.position, ground["position"])
 						_holding_rmb_move = true
 						_hold_move_timer = HOLD_MOVE_INTERVAL_SECS
 			else:

@@ -39,7 +39,12 @@ func get_camera() -> Camera3D:
 	return _camera
 
 
+## Called with every snapshot: only a *new* target snaps the camera. Snapping on each call
+## yanked the camera onto the hero 30 times a second while `_process` eased it behind, so
+## the whole world shook by a few pixels every frame while walking.
 func set_follow_target(node: Node3D) -> void:
+	if node == _follow_target:
+		return
 	_follow_target = node
 	if _follow_target != null and camera_locked:
 		global_position = Vector3(_follow_target.global_position.x, 0.0, _follow_target.global_position.z)

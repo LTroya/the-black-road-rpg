@@ -360,7 +360,9 @@ impl RoomSim {
                 if !pos.is_finite() {
                     return Err(SimError::InvalidPosition);
                 }
-                let dest = self.clamp_walkable_pos(pos);
+                // A click on scenery walks up to its near side (see `NavMap::resolve_toward`).
+                let from = self.entities[&actor_id].pos;
+                let dest = self.nav.resolve_toward(pos, from);
                 let actor = self
                     .entities
                     .get_mut(&actor_id)

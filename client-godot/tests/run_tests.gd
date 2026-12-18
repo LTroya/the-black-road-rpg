@@ -19,6 +19,7 @@ func _process(_delta: float) -> bool:
 	_test_protocol_client_messages_and_intents()
 	_test_protocol_server_messages()
 	_test_entity_snapshot_interpolation()
+	_test_snapshot_clock_and_smooth_follow()
 	_test_character_rigs()
 	_test_monsters_and_ashen_road()
 	_test_ability_protocol_and_hotbar()
@@ -236,6 +237,71 @@ func _test_entity_snapshot_interpolation() -> void:
 	_assert(Vector3(mid["pos"]).is_equal_approx(Vector3(11.0, 0.0, 2.0)), "WorldEntity linearly interpolates midpoint position")
 	_assert(is_equal_approx(float(mid["facing"]), 1.25), "WorldEntity interpolates facing angle smoothly")
 	ent.free()
+
+
+func _test_snapshot_clock_and_smooth_follow() -> void:
+	var clock := SnapshotClock.new()
+	clock.set_tick_rate(30.0)
+	_assert(not clock.is_synced(), "SnapshotClock waits for its first snapshot")
+	# Ticks 300.. sent every 1/30 s; arrivals jitter by 0-40 ms.
+	var jitter := [0.0, 0.04, 0.0, 0.035, 0.002, 0.0, 0.03, 0.01, 0.0, 0.04]
+	for i in 60:
+		clock.observe(300 + i, 5.0 + i / 30.0 + float(jitter[i % jitter.size()]))
+	_assert(is_equal_approx(clock.server_time_of(330), 11.0), "Snapshots are stamped with tick / tick rate")
+	var d := clock.delay()
+	_assert(d > 1.5 / 30.0 and d <= SnapshotClock.MAX_DELAY_SECS, "The render delay covers a tick plus the observed jitter (%.3f s)" % d)
+	var local := 5.0 + 59.0 / 30.0 + 0.04
+	var rt := clock.render_time(local)
+	_assert(rt < clock.server_time_of(359) and rt > clock.server_time_of(359) - 0.3, "Render time trails the newest tick (%.3f vs %.3f)" % [rt, clock.server_time_of(359)])
+	_assert(is_equal_approx(clock.render_time(local + 0.1) - rt, 0.1), "Render time advances with the local clock, not with arrivals")
+	clock.observe(10, 70.0)
+	_assert(absf(clock.render_time(70.0) - (clock.server_time_of(10) - clock.delay())) < 0.001, "A new room's tick numbers resync the clock")
+
+	# Two snapshots landing in one frame still play back a tick apart.
+	var ent := WorldEntity.new()
+	root.add_child(ent)
+	ent.configure(1, WorldEntity.VisualRole.LOCAL_PLAYER, "Tester")
+	ent.push_snapshot({"id": 1, "pos": Vector3(0.0, 0.0, 0.0), "hp": 100.0, "max_hp": 100.0}, 1.0, 10.0)
+	ent.push_snapshot({"id": 1, "pos": Vector3(0.2, 0.0, 0.0), "hp": 100.0, "max_hp": 100.0}, 1.0, 10.0 + 1.0 / 30.0)
+	var mid := ent.sample_interpolated_pose(10.0 + 0.5 / 30.0)
+	_assert(Vector3(mid["pos"]).is_equal_approx(Vector3(0.1, 0.0, 0.0)), "Bunched snapshots interpolate on server time")
+	ent.push_snapshot({"id": 1, "pos": Vector3(0.25, 0.0, 0.0), "hp": 100.0, "max_hp": 100.0}, 1.0, 10.0 + 1.0 / 30.0)
+	_assert(Vector3(ent.sample_interpolated_pose(11.0)["pos"]).is_equal_approx(Vector3(0.25, 0.0, 0.0)), "A repeat of the newest tick updates it in place")
+	ent.free()
+
+	# The camera eases after the hero; per-snapshot calls no longer yank it onto the hero.
+	var cam := IsometricCamera.new()
+	root.add_child(cam)
+	var hero := Node3D.new()
+	root.add_child(hero)
+	cam.set_follow_target(hero)
+	hero.global_position = Vector3(1.0, 0.0, 0.0)
+	cam.set_follow_target(hero)
+	_assert(cam.global_position.is_equal_approx(Vector3.ZERO), "Re-following the same hero does not snap the camera")
+	var other := Node3D.new()
+	root.add_child(other)
+	other.global_position = Vector3(5.0, 0.0, 5.0)
+	cam.set_follow_target(other)
+	_assert(cam.global_position.is_equal_approx(Vector3(5.0, 0.0, 5.0)), "A new follow target snaps the camera")
+	cam.free()
+	other.free()
+
+	# Holding the move button renews the order only when it means something new.
+	var input := InputController.new()
+	root.add_child(input)
+	input.hero = hero
+	hero.global_position = Vector3.ZERO
+	input._send_move(Vector2(400, 300), Vector3(6.0, 0.0, 0.0))
+	_assert(not input.should_renew_hold_move(Vector2(402, 301)), "A still cursor does not re-target a walking hero")
+	_assert(input.should_renew_hold_move(Vector2(420, 300)), "Moving the cursor re-targets")
+	hero.global_position = Vector3(5.0, 0.0, 0.0)
+	_assert(input.should_renew_hold_move(Vector2(400, 300)), "Nearly there: the order is extended toward the cursor")
+	hero.global_position = Vector3(2.0, 0.0, 0.0)
+	input._track_hero(0.0)
+	input._track_hero(0.3)
+	_assert(input.should_renew_hold_move(Vector2(400, 300)), "A hero that stopped (blocked) gets the order again")
+	input.free()
+	hero.free()
 
 
 func _test_character_rigs() -> void:

@@ -56,6 +56,9 @@ var casting: Dictionary = {}
 
 var _snapshots: Array[Dictionary] = []
 var _clock_secs: float = 0.0
+## Online play: snapshots carry server time and this clock says what server time to draw.
+## Without it (tests, tools) samples are stamped with `_clock_secs`.
+var render_clock: SnapshotClock = null
 var _is_selected: bool = false
 var _is_hovered: bool = false
 var _hit_flash_timer: float = 0.0
@@ -117,10 +120,12 @@ func configure(id: int, role: VisualRole, label: String, rig_id: String = "", en
 	_update_ring_visual()
 
 
-func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
+## `server_secs`: the snapshot's server time (see `SnapshotClock`); otherwise it is stamped
+## with the local clock.
+func push_snapshot(snap: Dictionary, now_secs: float = -1.0, server_secs: float = -1.0) -> void:
 	if now_secs >= 0.0:
 		_clock_secs = now_secs
-	var sample_time := _clock_secs
+	var sample_time := server_secs if server_secs >= 0.0 else _clock_secs
 	var next_pos: Vector3 = snap.get("pos", Vector3.ZERO)
 	var next_facing: float = float(snap.get("facing_radians", 0.0))
 
@@ -165,11 +170,17 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0) -> void:
 			position = next_pos
 			_last_pos = next_pos
 			rotation.y = next_facing
-		_snapshots.append({
-			"time": sample_time,
-			"pos": next_pos,
-			"facing": next_facing,
-		})
+		var newest: Dictionary = _snapshots[_snapshots.size() - 1] if not _snapshots.is_empty() else {}
+		if not newest.is_empty() and sample_time <= float(newest["time"]):
+			# Same tick again (a descriptor beside its snapshot): newer data, same moment.
+			newest["pos"] = next_pos
+			newest["facing"] = next_facing
+		else:
+			_snapshots.append({
+				"time": sample_time,
+				"pos": next_pos,
+				"facing": next_facing,
+			})
 		while _snapshots.size() > MAX_SNAPSHOT_BUFFER:
 			_snapshots.pop_front()
 
@@ -321,7 +332,10 @@ static func rank_color(entity_rank: String) -> Color:
 func _process(delta: float) -> void:
 	_clock_secs += delta
 	if not _snapshots.is_empty():
-		var pose := sample_interpolated_pose(_clock_secs - INTERPOLATION_DELAY_SECS)
+		var render_time := _clock_secs - INTERPOLATION_DELAY_SECS
+		if render_clock != null and render_clock.is_synced():
+			render_time = render_clock.render_time(SnapshotClock.local_now())
+		var pose := sample_interpolated_pose(render_time)
 		var target_pos: Vector3 = pose["pos"]
 		var target_facing: float = float(pose["facing"])
 		position = position.lerp(target_pos, clampf(delta * 26.0, 0.0, 1.0))

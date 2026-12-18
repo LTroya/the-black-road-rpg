@@ -29,6 +29,21 @@ pub const MIN_PASSAGE: f32 = 1.6;
 pub const ENTRANCE_CLEARING: f32 = 7.0;
 /// A chased goal may drift this far before the remembered path is thrown away.
 const REPATH_DISTANCE: f32 = 1.0;
+/// Grid steps of A*, as `(dx, dz, cost)`; the index is the bit of [`NavMap::edge_blocked`].
+const GRID_STEPS: [(isize, isize, u32); 8] = [
+    (1, 0, 10),
+    (-1, 0, 10),
+    (0, 1, 10),
+    (0, -1, 10),
+    (1, 1, 14),
+    (1, -1, 14),
+    (-1, 1, 14),
+    (-1, -1, 14),
+];
+/// Sampling step (m) of [`NavMap::resolve_toward`].
+const RESOLVE_TOWARD_STEP: f32 = 0.1;
+/// Cells searched around a point for a free cell it can walk straight to.
+const ENTRY_SEARCH_RADIUS: isize = 2;
 const EPS: f32 = 1e-3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,6 +302,11 @@ pub struct NavMap {
     obstacles: Vec<ObstacleDef>,
     cols: usize,
     blocked: Vec<bool>,
+    /// Per cell, one bit per [`GRID_STEPS`] entry: the straight walk to that neighbour clips an
+    /// obstacle although both cell centres are free. A* skips those steps so every grid path is
+    /// one an agent can really walk; otherwise a follower re-plans onto it every tick and
+    /// shuffles back and forth beside a corner.
+    edge_blocked: Vec<u8>,
 }
 
 impl NavMap {
@@ -297,6 +317,7 @@ impl NavMap {
             obstacles,
             cols,
             blocked: vec![false; cols * cols],
+            edge_blocked: vec![0; cols * cols],
         };
         // Rasterize each obstacle over the cells its inflated bounds cover.
         for o in &map.obstacles {
@@ -308,6 +329,30 @@ impl NavMap {
                     let cell = iz * cols + ix;
                     if o.distance(map.cell_center(cell)) < AGENT_RADIUS - EPS {
                         map.blocked[cell] = true;
+                    }
+                }
+            }
+        }
+        for o in &map.obstacles {
+            let reach = o.bounding_radius() + AGENT_RADIUS + 2.0 * NAV_CELL_SIZE;
+            let lo = map.cell_of(o.pos - Vec2::new(reach, reach));
+            let hi = map.cell_of(o.pos + Vec2::new(reach, reach));
+            for iz in lo / cols..=hi / cols {
+                for ix in lo % cols..=hi % cols {
+                    let cell = iz * cols + ix;
+                    if map.blocked[cell] {
+                        continue;
+                    }
+                    let from = map.cell_center(cell);
+                    for (bit, &(dx, dz, _)) in GRID_STEPS.iter().enumerate() {
+                        let Some(next) = map.neighbor(ix as isize + dx, iz as isize + dz) else {
+                            continue;
+                        };
+                        if !map.blocked[next]
+                            && o.segment_distance(from, map.cell_center(next)) < AGENT_RADIUS - EPS
+                        {
+                            map.edge_blocked[cell] |= 1 << bit;
+                        }
                     }
                 }
             }
@@ -370,6 +415,27 @@ impl NavMap {
             .map_or(q, |c| self.cell_center(c))
     }
 
+    /// Where a walk order for `p` issued from `from` should end: `p` itself when walkable,
+    /// otherwise the edge of whatever covers `p` on the side facing `from` (a click on a rock
+    /// walks up to it). Unlike [`Self::resolve`] the answer never jumps to the far side of a
+    /// wall as the point moves inside it, so holding the button on scenery does not make the
+    /// hero turn back and forth.
+    pub fn resolve_toward(&self, p: Vec2, from: Vec2) -> Vec2 {
+        let p = self.clamp(if p.is_finite() { p } else { Vec2::ZERO });
+        if self.is_walkable(p) || !from.is_finite() {
+            return self.resolve(p);
+        }
+        let span = p.distance_to(from);
+        let steps = (span / RESOLVE_TOWARD_STEP).ceil().min(1024.0) as usize;
+        for i in 1..=steps {
+            let q = p + (from - p).scale(i as f32 / steps as f32);
+            if self.is_walkable(q) {
+                return q;
+            }
+        }
+        self.resolve(p)
+    }
+
     /// An agent can walk straight from `a` to `b`.
     pub fn segment_clear(&self, a: Vec2, b: Vec2) -> bool {
         self.obstacles
@@ -391,10 +457,7 @@ impl NavMap {
         if self.segment_clear(from, goal) {
             return vec![goal];
         }
-        let (Some(start), Some(end)) = (
-            self.nearest_free_cell(self.cell_of(from)),
-            self.nearest_free_cell(self.cell_of(goal)),
-        ) else {
+        let (Some(start), Some(end)) = (self.entry_cell(from), self.entry_cell(goal)) else {
             return Vec::new();
         };
         let (cells, reached) = self.astar(start, end);
@@ -411,10 +474,7 @@ impl NavMap {
         if self.segment_clear(from, to) {
             return true;
         }
-        match (
-            self.nearest_free_cell(self.cell_of(from)),
-            self.nearest_free_cell(self.cell_of(to)),
-        ) {
+        match (self.entry_cell(from), self.entry_cell(to)) {
             (Some(s), Some(e)) => self.astar(s, e).1,
             _ => false,
         }
@@ -433,6 +493,32 @@ impl NavMap {
             -self.half_extent + (ix as f32 + 0.5) * NAV_CELL_SIZE,
             -self.half_extent + (iz as f32 + 0.5) * NAV_CELL_SIZE,
         )
+    }
+
+    /// The free cell whose centre `p` can walk to in a straight line, nearest first; else the
+    /// nearest free cell at all. Starting a path from a centre that cannot be walked to would
+    /// send the agent into the obstacle edge and back.
+    fn entry_cell(&self, p: Vec2) -> Option<usize> {
+        let home = self.cell_of(p);
+        let (hx, hz) = ((home % self.cols) as isize, (home / self.cols) as isize);
+        let mut best: Option<(f32, usize)> = None;
+        for dz in -ENTRY_SEARCH_RADIUS..=ENTRY_SEARCH_RADIUS {
+            for dx in -ENTRY_SEARCH_RADIUS..=ENTRY_SEARCH_RADIUS {
+                let Some(cell) = self.neighbor(hx + dx, hz + dz) else {
+                    continue;
+                };
+                if self.blocked[cell] {
+                    continue;
+                }
+                let center = self.cell_center(cell);
+                let d = p.distance_to(center);
+                if best.is_none_or(|(bd, _)| d < bd) && self.segment_clear(p, center) {
+                    best = Some((d, cell));
+                }
+            }
+        }
+        best.map(|(_, cell)| cell)
+            .or_else(|| self.nearest_free_cell(home))
     }
 
     fn nearest_free_cell(&self, cell: usize) -> Option<usize> {
@@ -493,20 +579,11 @@ impl NavMap {
                 return (self.trace(&came_from, cell), true);
             }
             let (x, z) = ((cell % self.cols) as isize, (cell / self.cols) as isize);
-            for (dx, dz, step) in [
-                (1, 0, 10),
-                (-1, 0, 10),
-                (0, 1, 10),
-                (0, -1, 10),
-                (1, 1, 14),
-                (1, -1, 14),
-                (-1, 1, 14),
-                (-1, -1, 14),
-            ] {
+            for (bit, &(dx, dz, step)) in GRID_STEPS.iter().enumerate() {
                 let Some(next) = self.neighbor(x + dx, z + dz) else {
                     continue;
                 };
-                if self.blocked[next] || closed[next] {
+                if self.blocked[next] || closed[next] || self.edge_blocked[cell] & (1 << bit) != 0 {
                     continue;
                 }
                 if dx != 0 && dz != 0 {
@@ -861,5 +938,57 @@ mod tests {
             pos,
             "waits instead of re-planning"
         );
+    }
+
+    /// A grid step that clips a corner (the Ashen Road standing stone) used to be planned anew
+    /// every tick: the hero shuffled 10 cm back and forth forever instead of walking round.
+    #[test]
+    fn a_follower_never_shuffles_beside_a_corner_the_grid_would_cut() {
+        let nav = NavMap::new(
+            40.0,
+            vec![ObstacleDef::rect(
+                "standing_stone",
+                Vec2::new(5.99, 22.76),
+                0.45,
+                0.35,
+                50.4,
+            )],
+        );
+        let goal = Vec2::new(5.09, 23.75);
+        let mut f = PathFollower::default();
+        let mut pos = Vec2::new(6.68, 23.19);
+        let mut last_dir: Option<Vec2> = None;
+        for _ in 0..60 {
+            let next = f.advance(&nav, pos, goal, 6.5 / 30.0);
+            assert!(
+                nav.segment_clear(pos, next) && nav.is_walkable(next),
+                "{pos:?} -> {next:?}"
+            );
+            let d = next - pos;
+            if d.length() > 1e-3 {
+                let dir = d.normalized();
+                if let Some(l) = last_dir {
+                    assert!(l.x * dir.x + l.z * dir.z > -0.5, "turned back at {pos:?}");
+                }
+                last_dir = Some(dir);
+            }
+            pos = next;
+        }
+        assert_eq!(pos, goal);
+    }
+
+    #[test]
+    fn walk_orders_on_scenery_stop_on_the_side_facing_the_hero() {
+        let nav = NavMap::new(20.0, vec![ObstacleDef::circle("boulder", Vec2::ZERO, 1.5)]);
+        // Just past the centre: the nearest edge is the far one, but the hero is south.
+        let p = Vec2::new(0.0, 0.2);
+        assert!(nav.resolve(p).z > 1.5);
+        let near = nav.resolve_toward(p, Vec2::new(0.0, -4.0));
+        assert!(
+            nav.is_walkable(near) && near.z < -1.5 && near.z > -2.1,
+            "{near:?}"
+        );
+        let open = Vec2::new(3.0, 3.0);
+        assert_eq!(nav.resolve_toward(open, Vec2::ZERO), open);
     }
 }

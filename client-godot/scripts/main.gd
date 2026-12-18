@@ -92,6 +92,8 @@ var _online_character: Dictionary = {}
 var _ability_casters_this_tick: Dictionary = {}
 
 var _last_tick: int = 0
+## Server timeline that entities interpolate on (see `SnapshotClock`).
+var _snapshot_clock := SnapshotClock.new()
 var _last_rtt_ms: int = -1
 var _snapshot_times: Array[float] = []
 var _telemetry_timer: float = 0.0
@@ -432,6 +434,7 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 	hud.set_quests(welcome.get("quests", []))
 
 	var hz := int(welcome.get("tick_rate_hz", 30))
+	_snapshot_clock.set_tick_rate(hz)
 	hud.push_combat_log("[color=#9ec5fe]Joined %s as entity #%d (%d Hz)[/color]" % [zone_id, _local_entity_id, hz])
 
 
@@ -458,6 +461,7 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 
 	_record_snapshot_timestamp()
 	_last_tick = int(snapshot.get("tick", _last_tick))
+	var server_secs := _snapshot_clock.observe(_last_tick, SnapshotClock.local_now())
 
 	var zone_id := str(snapshot.get("zone_id", ZoneManager.DEFAULT_ZONE_ID))
 	if zone_id != zone_manager.current_zone_id:
@@ -478,7 +482,7 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 			continue
 		seen_ids[eid] = true
 		var ent := _get_or_spawn_entity(eid, raw_ent)
-		ent.push_snapshot(raw_ent)
+		ent.push_snapshot(raw_ent, -1.0, server_secs)
 
 	for existing_id in _entities.keys():
 		if not seen_ids.has(existing_id):
@@ -487,6 +491,7 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	var local_ent: WorldEntity = _entities.get(_local_entity_id, null)
 	if local_ent != null:
 		iso_camera.set_follow_target(local_ent)
+	input_controller.hero = local_ent
 	hud.update_player_vitals(local_ent)
 	hud.update_target_vitals(_entities.get(_selected_entity_id, null))
 	hud.update_party(_party_members())
@@ -537,7 +542,8 @@ func _spawn_from_descriptor(desc: Dictionary) -> WorldEntity:
 		return null
 	_descriptors[eid] = desc
 	var ent := _get_or_spawn_entity(eid, desc)
-	ent.push_snapshot(desc)
+	var server_secs := _snapshot_clock.server_time_of(_last_tick) if _snapshot_clock.is_synced() else -1.0
+	ent.push_snapshot(desc, -1.0, server_secs)
 	return ent
 
 
@@ -551,6 +557,7 @@ func _get_or_spawn_entity(eid: int, raw_ent: Dictionary) -> WorldEntity:
 	var role := _resolve_visual_role(eid, desc)
 	var label := str(desc.get("display_name", ""))
 	node.configure(eid, role, label, str(desc.get("visual_rig_id", "")), str(desc.get("rank", "")))
+	node.render_clock = _snapshot_clock
 	_entities[eid] = node
 	return node
 
@@ -1193,6 +1200,7 @@ func _clear_world_entities() -> void:
 	_selected_entity_id = 0
 	_hovered_entity_id = 0
 	_last_tick = 0
+	_snapshot_clock.reset()
 	_last_rtt_ms = -1
 	_snapshot_times.clear()
 	_set_waypoint({})
