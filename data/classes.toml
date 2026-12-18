@@ -88,6 +88,8 @@ visual_rig_id = "rig_assassin"
 active_abilities = [
   "assassin_shadowstep",
   "assassin_eviscerate",
+  "assassin_fan_of_blades",
+  "assassin_shadow_dance",
 ]
 
 [classes.base_stats]
@@ -122,6 +124,8 @@ visual_rig_id = "rig_magician"
 active_abilities = [
   "magician_frost_nova",
   "magician_meteor_strike",
+  "magician_ice_lance",
+  "magician_arcane_overload",
 ]
 
 [classes.base_stats]

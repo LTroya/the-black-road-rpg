@@ -426,7 +426,13 @@ mod tests {
                 .as_str(),
             "magician_frost_nova"
         );
-        assert!(ability_for_slot(mage, &reg, HotkeySlot::R).is_none());
+        // Every class fills Q, W, E and R.
+        for class in reg.classes.values() {
+            for slot in [HotkeySlot::Q, HotkeySlot::W, HotkeySlot::E, HotkeySlot::R] {
+                assert!(ability_for_slot(class, &reg, slot).is_some(), "{} has no {slot:?}", class.id);
+            }
+        }
+        assert!(ability_for_slot(mage, &reg, HotkeySlot::D).is_none());
     }
 
     #[test]

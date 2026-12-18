@@ -25,6 +25,11 @@ const STYLES := {
 	"vfx_rebirth": {"style": "pillar", "color": Color(1.0, 0.92, 0.6), "accent": Color(1.0, 1.0, 1.0)},
 	"vfx_shadowstep": {"style": "blink", "color": Color(0.45, 0.2, 0.7), "accent": Color(0.12, 0.06, 0.18)},
 	"vfx_eviscerate": {"style": "slash", "color": Color(0.95, 0.12, 0.2), "accent": Color(1.0, 0.6, 0.6)},
+	"vfx_fan_of_blades": {"style": "cone", "color": Color(0.78, 0.82, 0.9), "accent": Color(0.95, 0.15, 0.22)},
+	"vfx_shadow_dance": {"style": "shout", "color": Color(0.42, 0.16, 0.68), "accent": Color(0.1, 0.05, 0.16)},
+	# Magician: a frost shard streaks to its target; Overload wraps the caster in arcane light.
+	"vfx_ice_lance": {"style": "arrow", "color": Color(0.6, 0.9, 1.0), "accent": Color(0.95, 1.0, 1.0)},
+	"vfx_arcane_overload": {"style": "pillar", "color": Color(0.55, 0.4, 1.0), "accent": Color(0.75, 0.95, 1.0)},
 	"vfx_ground_slam": {"style": "nova", "color": Color(0.42, 0.95, 0.22), "accent": Color(0.55, 0.42, 0.26)},
 	"vfx_boulder_toss": {"style": "meteor", "color": Color(0.5, 0.4, 0.3), "accent": Color(0.45, 0.95, 0.25)},
 	"vfx_rootquake": {"style": "nova", "color": Color(0.3, 0.75, 0.15), "accent": Color(0.35, 0.22, 0.12)},
@@ -61,6 +66,9 @@ const STATUS_STYLES := {
 	"chilled": {"tint": Color(0.45, 0.8, 1.0, 0.45)},
 	"sundered": {"marker": Color(1.0, 0.55, 0.2)},
 	"exposed": {"marker": Color(1.0, 0.15, 0.2)},
+	"bleeding": {"tint": Color(0.85, 0.08, 0.12, 0.35)},
+	"shadow_dance": {"tint": Color(0.3, 0.12, 0.5, 0.45), "halo": Color(0.42, 0.16, 0.68)},
+	"arcane_overload": {"halo": Color(0.55, 0.4, 1.0)},
 	# Boss punish window: guard broken, standing still.
 	"staggered": {"tint": Color(1.0, 0.86, 0.3, 0.38), "marker": Color(1.0, 0.86, 0.3)},
 	"sanctuary_mark": {"halo": Color(1.0, 0.88, 0.45)},

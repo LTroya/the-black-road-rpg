@@ -494,11 +494,15 @@ impl RoomSim {
                 block_roll: self.rng.next_unit_f32(),
             },
         );
+        let floor = self.phase_hp_floor(target_id);
         let Some(target) = self.entities.get_mut(&target_id) else {
             return;
         };
         let (to_hp, absorbed) = absorb_damage(&mut target.statuses, resolution.final_damage);
-        target.hp = (target.hp - to_hp).max(0.0);
+        // A boss cannot be pushed past its next phase threshold before it enters that phase.
+        let before = target.hp;
+        target.hp = (before - to_hp).max(floor.min(before)).max(0.0);
+        let to_hp = before - target.hp;
         if let EntityArchetype::TrainingDummy {
             idle_since_damaged_secs,
         } = &mut target.archetype
@@ -796,7 +800,10 @@ mod tests {
             .iter()
             .map(|a| a.ability_id.as_str())
             .collect();
-        assert_eq!(names, ["magician_frost_nova", "magician_meteor_strike"]);
+        assert_eq!(
+            names,
+            ["magician_frost_nova", "magician_meteor_strike", "magician_ice_lance", "magician_arcane_overload"]
+        );
 
         cast(
             &mut sim,
@@ -814,7 +821,7 @@ mod tests {
             Err(SimError::Cast(CastError::OnCooldown))
         );
         assert_eq!(
-            cast(&mut sim, mage, HotkeySlot::R, CastTarget::SelfTarget),
+            cast(&mut sim, mage, HotkeySlot::D, CastTarget::SelfTarget),
             Err(SimError::Cast(CastError::UnknownSlot))
         );
     }
@@ -890,6 +897,43 @@ mod tests {
         );
         // 100 - 15 (bash) - 25 (strike) + 15 (synergy)
         assert!((sim.entity(spartan).unwrap().resource - 75.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn ice_lance_hits_chilled_targets_harder_and_leaves_the_chill_for_meteor() {
+        let (mut sim, dummy) = room();
+        let mage = spawn(&mut sim, "magician");
+        let at_dummy = CastTarget::Entity { entity_id: dummy };
+        cast(&mut sim, mage, HotkeySlot::E, at_dummy.clone()).unwrap();
+        let plain = damage_to(&run(&mut sim, 1), dummy);
+        assert_eq!(plain.len(), 1, "one hit on an unchilled target");
+
+        cast(&mut sim, mage, HotkeySlot::Q, CastTarget::Point { pos: Vec2::new(6.0, 0.5) }).unwrap();
+        run(&mut sim, 1);
+        run(&mut sim, (5.0 / DT) as usize); // Ice Lance cooldown
+        cast(&mut sim, mage, HotkeySlot::E, at_dummy).unwrap();
+        let chilled = damage_to(&run(&mut sim, 1), dummy);
+        assert_eq!(chilled.len(), 2, "the chill adds a bonus hit");
+        assert_eq!(
+            status_stacks(&sim.entity(dummy).unwrap().statuses, &"chilled".into()),
+            1,
+            "the chill is still there for Meteor"
+        );
+    }
+
+    #[test]
+    fn shadow_dance_speeds_up_the_assassin_for_a_while() {
+        let (mut sim, _) = room();
+        let assassin = spawn(&mut sim, "assassin");
+        let before = sim.entity(assassin).unwrap().stats;
+        cast(&mut sim, assassin, HotkeySlot::R, CastTarget::SelfTarget).unwrap();
+        run(&mut sim, 1);
+        let during = sim.entity(assassin).unwrap().stats;
+        assert!(during.attack_speed > before.attack_speed * 1.2);
+        assert!(during.crit_chance > before.crit_chance + 0.1);
+        run(&mut sim, (8.5 / DT) as usize);
+        let after = sim.entity(assassin).unwrap().stats;
+        assert!((after.attack_speed - before.attack_speed).abs() < 1e-4, "the dance ends");
     }
 
     #[test]
@@ -1228,5 +1272,93 @@ mod tests {
             "the arrow passes through"
         );
         assert!(hits_on(&events, aside).is_empty(), "off the line");
+    }
+
+    /// Sustained damage of `class` at `level` on a training dummy over `secs`, casting every
+    /// ability the moment it is ready on top of auto-attacks.
+    pub(crate) fn class_dps(class: &str, level: u8, secs: f32) -> f32 {
+        class_dps_with(class, level, secs, &[HotkeySlot::Q, HotkeySlot::W, HotkeySlot::E, HotkeySlot::R])
+    }
+
+    pub(crate) fn class_dps_with(class: &str, level: u8, secs: f32, slots: &[HotkeySlot]) -> f32 {
+        let (mut sim, dummy) = room();
+        let hero = sim.spawn_player("Hero".into(), &ClassId::from(class), level).unwrap().id;
+        sim.apply_intent(hero, ClientIntent::AttackEntity { target: dummy }).unwrap();
+        let dummy_pos = sim.entity(dummy).unwrap().pos;
+        // A dummy that never drops (resets would wipe marks and cap overkill).
+        let registry = Arc::clone(&sim.registry);
+        let d = sim.entities.get_mut(&dummy).unwrap();
+        d.stat_profile.modifiers.push(rpg_core::stats::StatModifier {
+            stat: rpg_core::stats::StatKind::MaxHp,
+            op: rpg_core::stats::ModifierOp::Flat,
+            value: 1.0e8,
+        });
+        d.refresh_stats(&registry);
+        d.hp = d.stats.max_hp;
+        let targets = [
+            CastTarget::Entity { entity_id: dummy },
+            CastTarget::Point { pos: dummy_pos },
+            CastTarget::SelfTarget,
+            CastTarget::Entity { entity_id: hero },
+        ];
+        let ticks = (secs / DT) as usize;
+        let mut total = 0.0;
+        for _ in 0..ticks {
+            for &slot in slots {
+                for t in &targets {
+                    if cast(&mut sim, hero, slot, t.clone()).is_ok() {
+                        break;
+                    }
+                }
+            }
+            total += damage_to(&sim.step(DT).events, dummy).iter().map(|(d, _)| d).sum::<f32>();
+        }
+        total / secs
+    }
+
+    /// Single-target damage dealers stay within ±25% of each other at mid and high levels
+    /// (the Magician trades some single-target damage for its AoE, the Assassin gets a melee
+    /// premium). Run `balance_probe` with `--ignored --nocapture` for the full table.
+    #[test]
+    fn damage_dealers_stay_within_a_band() {
+        for level in [20u8, 40] {
+            let dps: Vec<(&str, f32)> = ["assassin", "magician", "ranger", "hexweaver"]
+                .iter()
+                .map(|c| (*c, class_dps(c, level, 60.0)))
+                .collect();
+            let mean = dps.iter().map(|(_, d)| d).sum::<f32>() / dps.len() as f32;
+            for (class, d) in &dps {
+                let ratio = d / mean;
+                assert!((0.75..=1.25).contains(&ratio), "L{level} {class}: {d:.0} vs mean {mean:.0} ({dps:?})");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn balance_probe() {
+        for level in [1u8, 10, 20, 30, 40] {
+            let row: Vec<String> = ["spartan_warlord", "cleric", "assassin", "magician", "ranger", "hexweaver"]
+                .iter()
+                .map(|c| format!("{c}={:.0}", class_dps(c, level, 120.0)))
+                .collect();
+            println!("L{level}: {}", row.join("  "));
+            let autos: Vec<String> = ["spartan_warlord", "assassin", "magician", "ranger", "hexweaver"]
+                .iter()
+                .map(|c| format!("{c}={:.0}", class_dps_with(c, level, 120.0, &[])))
+                .collect();
+            println!("  autos only: {}", autos.join("  "));
+            for c in ["assassin", "magician", "ranger"] {
+                let all = [HotkeySlot::Q, HotkeySlot::W, HotkeySlot::E, HotkeySlot::R];
+                let without: Vec<String> = all
+                    .iter()
+                    .map(|skip| {
+                        let rest: Vec<_> = all.iter().copied().filter(|s| s != skip).collect();
+                        format!("-{skip:?}={:.0}", class_dps_with(c, level, 120.0, &rest))
+                    })
+                    .collect();
+                println!("  {c} without: {}", without.join("  "));
+            }
+        }
     }
 }

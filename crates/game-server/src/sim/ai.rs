@@ -9,7 +9,7 @@ use rpg_core::combat::DamageRequest;
 use rpg_core::ids::{AbilityId, BossId, EntityId, MonsterId};
 use rpg_core::monsters::{
     MonsterDef, MonsterSkillDef, OUT_OF_COMBAT_REGEN_DELAY_SECS, OUT_OF_COMBAT_REGEN_PER_SEC,
-    PLAYER_RESPAWN_SECS, SOCIAL_AGGRO_RADIUS, SkillAim, SummonDef, phase_for_hp,
+    PLAYER_RESPAWN_SECS, SOCIAL_AGGRO_RADIUS, SkillAim, SummonDef, phase_for_hp, phase_hp_floor,
     pick_threat_target, should_leash, spawn_group_positions,
 };
 use rpg_core::protocol::{CombatEvent, Vec2};
@@ -411,6 +411,20 @@ impl RoomSim {
     // -----------------------------------------------------------------------
     // Boss phases
     // -----------------------------------------------------------------------
+
+    /// HP that damage cannot take `id` below until it enters its next phase (0 for anything else).
+    pub(super) fn phase_hp_floor(&self, id: EntityId) -> f32 {
+        let Some(e) = self.entities.get(&id) else {
+            return 0.0;
+        };
+        let Some(state) = e.enemy() else {
+            return 0.0;
+        };
+        self.registry
+            .monsters
+            .get(&state.monster_id)
+            .map_or(0.0, |def| phase_hp_floor(&def.phases, state.phase) * e.stats.max_hp)
+    }
 
     /// Advances the phase when HP crosses a threshold.
     /// Returns true while the boss is holding (phase roar or post-skill punish window).
@@ -1954,6 +1968,47 @@ mod tests {
         assert!(phase_events(&events, phoenix).is_empty());
         assert!(!events.iter().any(|ev| matches!(ev,
             CombatEvent::HealingDone { source, .. } if *source == phoenix)));
+    }
+
+    /// No burst skips a phase: a killing blow on a fresh phoenix stops at each threshold, so it
+    /// still announces every phase, calls its adds and rises once before it can die.
+    #[test]
+    fn a_burst_cannot_skip_the_phoenix_phases_or_its_rebirth() {
+        let mut sim = cinderwood_room();
+        let tank = hero_at(&mut sim, "spartan_warlord", 24);
+        let (phoenix, home) = monsters(&sim, MonsterRank::Boss)[0];
+        teleport(&mut sim, tank, Vec2::new(home.x, home.z + 2.5));
+        run_immortal(&mut sim, 0.5, &[tank]);
+        let one_shot = rpg_core::combat::DamageRequest {
+            raw_damage: 1.0e9,
+            school: rpg_core::abilities::DamageSchool::True,
+            can_crit: false,
+            guaranteed_crit: false,
+        };
+        let fraction = |sim: &RoomSim| {
+            let boss = sim.entity(phoenix).unwrap();
+            boss.hp / boss.stats.max_hp
+        };
+
+        let mut seen = Vec::new();
+        for expected_floor in [0.6, 0.3] {
+            sim.deal_damage(tank, phoenix, one_shot, 1.0);
+            assert!((fraction(&sim) - expected_floor).abs() < 1e-3, "held at {expected_floor}");
+            sim.deal_damage(tank, phoenix, one_shot, 1.0);
+            assert!(
+                (fraction(&sim) - expected_floor).abs() < 1e-3,
+                "the threshold holds until the phase begins"
+            );
+            seen.extend(phase_events(&run_immortal(&mut sim, 0.2, &[tank]), phoenix));
+        }
+        assert_eq!(
+            seen,
+            vec![(2, "Wildfire".to_owned()), (3, "Rebirth".to_owned())]
+        );
+        assert!(fraction(&sim) > 0.5, "it rose again before it could die");
+
+        sim.deal_damage(tank, phoenix, one_shot, 1.0);
+        assert!(!sim.entity(phoenix).unwrap().is_alive(), "the last phase dies");
     }
 
     /// Level-band sanity check for the mid-level zone: each class beats a Cinderling at 12 and

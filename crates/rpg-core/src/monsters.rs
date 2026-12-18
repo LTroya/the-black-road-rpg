@@ -353,13 +353,25 @@ impl MonsterPhaseDef {
 }
 
 /// Index of the phase a boss at `hp_fraction` should be in, never going back before
-/// `current` (phases only advance). Phases are ordered by descending `hp_below`.
+/// `current` (phases only advance) and one phase at a time, so every phase's announcement,
+/// adds and rebirth happen. Phases are ordered by descending `hp_below`.
 pub fn phase_for_hp(phases: &[MonsterPhaseDef], hp_fraction: f32, current: usize) -> usize {
     let reached = phases
         .iter()
         .rposition(|p| hp_fraction <= p.hp_below)
         .unwrap_or(0);
-    reached.max(current).min(phases.len().saturating_sub(1))
+    reached
+        .clamp(current, current + 1)
+        .min(phases.len().saturating_sub(1))
+}
+
+/// Lowest HP fraction damage can take a boss to while it is in phase `current`: the threshold of
+/// the next phase, which it must enter first (no burst skips a phase or kills through a rebirth).
+/// `0.0` in the last phase or for monsters without phases.
+pub fn phase_hp_floor(phases: &[MonsterPhaseDef], current: usize) -> f32 {
+    phases
+        .get(current + 1)
+        .map_or(0.0, |next| next.hp_below.clamp(0.0, 1.0))
 }
 
 pub fn monster_baseline(level: u8) -> DerivedStats {
@@ -529,9 +541,14 @@ mod tests {
         assert_eq!(phase_for_hp(&phases, 0.3, 0), 1);
         assert_eq!(
             phase_for_hp(&phases, 0.1, 0),
-            2,
-            "big hits can skip a phase"
+            1,
+            "phases advance one at a time"
         );
+        assert_eq!(phase_for_hp(&phases, 0.1, 1), 2);
+        assert_eq!(phase_hp_floor(&phases, 0), 0.5);
+        assert_eq!(phase_hp_floor(&phases, 1), 0.25);
+        assert_eq!(phase_hp_floor(&phases, 2), 0.0, "the last phase can die");
+        assert_eq!(phase_hp_floor(&[], 0), 0.0);
         assert_eq!(phase_for_hp(&phases, 0.9, 2), 2, "healing does not rewind");
         assert_eq!(phase_for_hp(&[], 0.1, 0), 0);
         let mut fast = phase("fast", 0.2);

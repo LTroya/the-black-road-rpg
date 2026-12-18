@@ -158,6 +158,58 @@ base = 14.0
 spell_power_scale = 0.25
 healing_power_scale = 0.25
 
+# Assassin: Fan of Blades bleeds, Shadow Dance is the burst window.
+[[statuses]]
+id = "bleeding"
+display_name = "Bleeding"
+kind = "damage_over_time"
+duration_secs = 5.0
+max_stacks = 2
+dispellable = true
+tick_interval_secs = 1.0
+tick_school = "physical"
+
+[statuses.tick_formula]
+base = 5.0
+attack_power_scale = 0.10
+
+[[statuses]]
+id = "shadow_dance"
+display_name = "Shadow Dance"
+kind = "buff"
+duration_secs = 8.0
+max_stacks = 1
+dispellable = false
+
+[[statuses.stat_modifiers]]
+stat = "attack_speed"
+op = "percent_add"
+value = 0.25
+
+[[statuses.stat_modifiers]]
+stat = "crit_chance"
+op = "flat"
+value = 0.15
+
+# Magician: Arcane Overload is the caster's burst window.
+[[statuses]]
+id = "arcane_overload"
+display_name = "Arcane Overload"
+kind = "buff"
+duration_secs = 10.0
+max_stacks = 1
+dispellable = false
+
+[[statuses.stat_modifiers]]
+stat = "spell_power"
+op = "percent_add"
+value = 0.40
+
+[[statuses.stat_modifiers]]
+stat = "attack_speed"
+op = "percent_add"
+value = 0.25
+
 # =============================================================================
 # SPARTAN WARLORD ABILITIES
 # =============================================================================
@@ -419,8 +471,8 @@ school = "physical"
 [abilities.effects.formula]
 base = 80.0
 per_rank = 30.0
-agility_scale = 2.2
-attack_power_scale = 1.3
+agility_scale = 1.4
+attack_power_scale = 1.0
 
 [[abilities.synergies]]
 [abilities.synergies.condition]
@@ -435,7 +487,7 @@ school = "physical"
 guaranteed_crit = true
 [abilities.synergies.bonus_effects.formula]
 base = 95.0
-agility_scale = 2.5
+agility_scale = 1.4
 
 [[abilities]]
 id = "assassin_lethal_tempo"
@@ -453,6 +505,46 @@ value = 0.10
 stat = "crit_multiplier"
 op = "flat"
 value = 0.35
+
+[[abilities]]
+id = "assassin_fan_of_blades"
+display_name = "Fan of Blades"
+description = "Whirls a fan of knives in front of you, cutting every enemy in the arc and making them bleed."
+slot = "e"
+target_type = "cone"
+range = 4.5
+cooldown_secs = 9.0
+resource_cost = 30.0
+vfx_id = "vfx_fan_of_blades"
+
+[[abilities.effects]]
+type = "damage"
+school = "physical"
+[abilities.effects.formula]
+base = 40.0
+per_rank = 15.0
+agility_scale = 0.8
+attack_power_scale = 0.6
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "bleeding"
+stacks = 1
+
+[[abilities]]
+id = "assassin_shadow_dance"
+display_name = "Shadow Dance"
+description = "Melts into the shadows for 8 seconds: faster strikes and more critical hits."
+slot = "r"
+target_type = "self_only"
+cooldown_secs = 40.0
+resource_cost = 40.0
+vfx_id = "vfx_shadow_dance"
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "shadow_dance"
+stacks = 1
 
 # =============================================================================
 # MAGICIAN ABILITIES
@@ -529,6 +621,57 @@ target_type = "passive"
 stat = "spell_power"
 op = "percent_add"
 value = 0.15
+
+[[abilities]]
+id = "magician_ice_lance"
+display_name = "Ice Lance"
+description = "Hurls a shard of ice at one enemy. Chilled targets take heavy bonus damage (the chill stays for Meteor)."
+slot = "e"
+target_type = "single_enemy"
+range = 11.0
+cooldown_secs = 5.0
+resource_cost = 30.0
+vfx_id = "vfx_ice_lance"
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 30.0
+per_rank = 14.0
+spell_power_scale = 1.5
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "chilled"
+min_stacks = 1
+
+[[abilities.synergies.bonus_effects]]
+type = "damage"
+school = "magical"
+[abilities.synergies.bonus_effects.formula]
+base = 25.0
+spell_power_scale = 0.9
+
+[[abilities]]
+id = "magician_arcane_overload"
+display_name = "Arcane Overload"
+description = "Overloads your focus for 10 seconds: much stronger spells and faster bolts, and a burst of mana."
+slot = "r"
+target_type = "self_only"
+cooldown_secs = 45.0
+resource_cost = 0.0
+vfx_id = "vfx_arcane_overload"
+
+[[abilities.effects]]
+type = "apply_status"
+status_id = "arcane_overload"
+stacks = 1
+
+[[abilities.effects]]
+type = "restore_resource"
+flat = 40.0
 
 # =============================================================================
 # RANGER ABILITIES

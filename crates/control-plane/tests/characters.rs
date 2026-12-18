@@ -378,3 +378,24 @@ async fn a_respec_takes_off_gear_the_hero_can_no_longer_wear(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn the_sheet_counts_milestone_passives_like_the_game_server(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+    let mut block = Vec::new();
+    for level in [14, 15] {
+        let hero = Character::factory()
+            .for_(Character::account, &account)
+            .class("spartan_warlord")
+            .level(level)
+            .create()
+            .await?;
+        let sheet = app.get(format!("/api/characters/{}", hero.id)).acting_as(&account).await;
+        block.push(sheet.assert_ok().json()["derived_stats"]["block_chance"].as_f64().unwrap());
+    }
+
+    // Phalanx Mastery unlocks at level 15: +15% block chance on the web sheet too.
+    assert!((block[1] - block[0] - 0.15).abs() < 1e-4, "{block:?}");
+
+    Ok(())
+}

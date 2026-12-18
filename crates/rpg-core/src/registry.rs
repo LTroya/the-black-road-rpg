@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -17,7 +17,11 @@ use crate::monsters::{MonsterDef, MonsterRank};
 use crate::navigation::{zone_key_points, NavMap, ARENA_HALF_EXTENT};
 use crate::protocol::Vec2;
 use crate::quests::{QuestDef, QuestObjective};
+use crate::stats::StatModifier;
 use crate::world::ZoneDef;
+
+/// Monsters may drop a boss's summoning stone only within this many levels of the boss.
+pub const MAX_STONE_SOURCE_LEVEL_GAP: u8 = 15;
 
 #[derive(Debug, Error)]
 pub enum RegistryError {
@@ -154,6 +158,30 @@ impl GameRegistry {
         Ok(registry)
     }
 
+    /// Stat modifiers granted by the class's milestone passives unlocked at `level`.
+    ///
+    /// Each passive counts once at the highest rank unlocked, and its `passive_modifiers` scale
+    /// with that rank. Layer 1 (character sheet, equip checks) and Layer 2 (combat) both call
+    /// this, so the web sheet shows exactly the stats the hero fights with.
+    pub fn milestone_passive_modifiers(&self, class: &ClassDef, level: u8) -> Vec<StatModifier> {
+        let mut ranks: BTreeMap<&AbilityId, u8> = BTreeMap::new();
+        for mp in class.milestone_passives.iter().filter(|mp| level >= mp.unlock_level) {
+            let rank = ranks.entry(&mp.ability_id).or_insert(0);
+            *rank = (*rank).max(mp.rank);
+        }
+        ranks
+            .into_iter()
+            .filter_map(|(id, rank)| self.abilities.get(id).map(|a| (a, rank.max(1) as f32)))
+            .flat_map(|(ability, scale)| {
+                ability.passive_modifiers.iter().map(move |m| StatModifier {
+                    stat: m.stat,
+                    op: m.op,
+                    value: m.value * scale,
+                })
+            })
+            .collect()
+    }
+
     /// Verifies referential integrity across all data files at boot time.
     pub fn validate(&self) -> Result<(), RegistryError> {
         for class in self.classes.values() {
@@ -255,6 +283,18 @@ impl GameRegistry {
                 }
             }
             for boss in &zone.bosses {
+                // A summoning stone must not be farmable far below the boss it wakes.
+                if let Some(stone) = &boss.summoning_item_id
+                    && let Some(low) = self.monsters.values().find(|m| {
+                        m.level.saturating_add(MAX_STONE_SOURCE_LEVEL_GAP) < boss.level
+                            && m.loot.drops.iter().chain(&m.loot.pick_one).any(|d| &d.item_template_id == stone)
+                    })
+                {
+                    return Err(RegistryError::InvalidData(format!(
+                        "level-{} monster '{}' drops '{}', which wakes the level-{} boss '{}'",
+                        low.level, low.id, stone, boss.level, boss.id
+                    )));
+                }
                 if let Some(stone) = &boss.summoning_item_id
                     && !self.items.contains_key(stone)
                 {

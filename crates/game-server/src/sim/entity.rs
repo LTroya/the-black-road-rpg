@@ -212,7 +212,7 @@ impl SimEntity {
             level: clamped_level,
             base: class_def.base_stats,
             per_level: class_def.stats_per_level,
-            modifiers: collect_milestone_passive_modifiers(class_def, clamped_level, registry),
+            modifiers: registry.milestone_passive_modifiers(class_def, clamped_level),
         };
         let stats = stat_profile.derive(&[]);
 
@@ -466,7 +466,7 @@ impl SimEntity {
         let mut modifiers = registry
             .classes
             .get(class_id)
-            .map(|class_def| collect_milestone_passive_modifiers(class_def, gain.level, registry))
+            .map(|class_def| registry.milestone_passive_modifiers(class_def, gain.level))
             .unwrap_or_default();
         modifiers.extend_from_slice(gear);
         self.stat_profile.level = gain.level;
@@ -645,36 +645,3 @@ impl StatProfile {
     }
 }
 
-/// Collects passive `StatModifier`s from unlocked milestone passives (taking highest unlocked rank per ability).
-fn collect_milestone_passive_modifiers(
-    class_def: &ClassDef,
-    level: u8,
-    registry: &GameRegistry,
-) -> Vec<StatModifier> {
-    let mut best_rank_by_ability: std::collections::HashMap<&rpg_core::ids::AbilityId, u8> =
-        std::collections::HashMap::new();
-
-    for mp in &class_def.milestone_passives {
-        if level >= mp.unlock_level {
-            let entry = best_rank_by_ability.entry(&mp.ability_id).or_insert(0);
-            if mp.rank > *entry {
-                *entry = mp.rank;
-            }
-        }
-    }
-
-    let mut modifiers = Vec::new();
-    for (ability_id, rank) in best_rank_by_ability {
-        if let Some(ability) = registry.abilities.get(ability_id) {
-            let scale = rank.max(1) as f32;
-            for m in &ability.passive_modifiers {
-                modifiers.push(StatModifier {
-                    stat: m.stat,
-                    op: m.op,
-                    value: m.value * scale,
-                });
-            }
-        }
-    }
-    modifiers
-}

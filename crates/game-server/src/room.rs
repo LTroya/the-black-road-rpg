@@ -13,12 +13,15 @@ use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio::time::{interval, MissedTickBehavior};
 use uuid::Uuid;
 
+use crate::client_link::{ClientLink, Gone};
 use crate::config::ServerConfig;
 use crate::loot_flush::{LootBatch, LootSink};
 use crate::sim::{PlayerJoin, RoomSim, SimError};
 
 /// Stable room ID for the Milestone 1 shared sandbox room (used when `Hello.room_id` is `None`).
 pub const SANDBOX_ROOM_ID: LobbyId = LobbyId(Uuid::nil());
+
+type Clients = HashMap<EntityId, ClientLink>;
 const MAX_ACTIVE_ROOMS: usize = 64;
 const ROOM_CMD_CHANNEL_CAP: usize = 256;
 /// A lobby room nobody has been connected to for this long ends (its loot is flushed first).
@@ -368,7 +371,7 @@ async fn run_room_loop(
     let mut ticker = interval(tick_duration);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
-    let mut clients: HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>> = HashMap::new();
+    let mut clients: Clients = HashMap::new();
     let home_zone = sim.zone_id.clone();
     // The shared sandbox reopens fresh (home zone, camps, dummy) whenever its last player leaves.
     let mut sandbox_visited = false;
@@ -438,19 +441,42 @@ async fn run_room_loop(
                 sandbox_visited = true;
                 // Lifecycle first: a snapshot must never mention an entity the client has no
                 // descriptor for (it would render as a placeholder).
-                let lifecycle = spawned
+                let lifecycle: Vec<Arc<ServerMessage>> = spawned
                     .into_iter()
                     .map(|entity| ServerMessage::EntitySpawned { entity })
-                    .chain(despawned.into_iter().map(|entity_id| ServerMessage::EntityDespawned { entity_id }));
-                for lifecycle_msg in lifecycle {
-                    for dead_id in broadcast_message(&clients, Arc::new(lifecycle_msg)) {
-                        remove_client(&mut sim, &mut clients, dead_id);
+                    .chain(despawned.into_iter().map(|entity_id| ServerMessage::EntityDespawned { entity_id }))
+                    .map(Arc::new)
+                    .collect();
+                let shared = Arc::new(ServerMessage::Snapshot(snapshot));
+                let ServerMessage::Snapshot(snapshot) = shared.as_ref() else { unreachable!() };
+                let mut dropped = Vec::new();
+                for (&entity_id, link) in clients.iter_mut() {
+                    // A client that lost a state frame gets the whole world again instead
+                    // (which already holds this tick's spawns and despawns).
+                    let mut welcomed = false;
+                    if link.needs_welcome() {
+                        let welcome = || sim.welcome_for(entity_id, tick_rate_hz);
+                        if link.send_welcome(welcome, dt_secs).is_err() {
+                            dropped.push(entity_id);
+                            continue;
+                        }
+                        welcomed = !link.needs_welcome();
+                    }
+                    let sent = lifecycle
+                        .iter()
+                        .filter(|_| !welcomed)
+                        .try_for_each(|msg| link.send_state(Arc::clone(msg)))
+                        .and_then(|()| link.send_snapshot(&shared, snapshot, dt_secs));
+                    if sent.is_err() {
+                        dropped.push(entity_id);
+                    } else if link.gave_up() {
+                        let room_id = sim.room_id;
+                        tracing::warn!(%room_id, entity_id = entity_id.0, "Client fell too far behind; dropping it");
+                        dropped.push(entity_id);
                     }
                 }
-                let msg = Arc::new(ServerMessage::Snapshot(snapshot));
-                let dead_clients = broadcast_message(&clients, msg);
-                for dead_id in dead_clients {
-                    remove_client(&mut sim, &mut clients, dead_id);
+                for entity_id in dropped {
+                    remove_client(&mut sim, &mut clients, entity_id);
                 }
             }
         }
@@ -475,7 +501,7 @@ fn hand_over_loot(sim: &mut RoomSim, loot_sink: Option<&LootSink>) {
 /// the `ended` report behind it.
 fn end_room(
     sim: &mut RoomSim,
-    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
+    clients: &mut Clients,
     loot_sink: Option<&LootSink>,
     is_lobby: bool,
     reason: &str,
@@ -490,7 +516,8 @@ fn end_room(
     });
     // A slow client's queue may be full of snapshots: wait (briefly) for room rather than drop
     // the goodbye. Each task owns the last sender, so the socket closes right after it.
-    for (id, tx) in clients.drain() {
+    for (id, link) in clients.drain() {
+        let tx = link.into_sender();
         let goodbye = Arc::clone(&goodbye);
         tokio::spawn(async move {
             let _ = tokio::time::timeout(GOODBYE_SEND_WAIT, tx.send(goodbye)).await;
@@ -517,7 +544,7 @@ fn unix_now() -> i64 {
 fn handle_room_command(
     sim: &mut RoomSim,
     tick_rate_hz: u16,
-    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
+    clients: &mut Clients,
     cmd: RoomCommand,
 ) {
     match cmd {
@@ -532,12 +559,9 @@ fn handle_room_command(
                     let spawned_msg = Arc::new(ServerMessage::EntitySpawned {
                         entity: descriptor,
                     });
-                    let dead_clients = broadcast_message(clients, spawned_msg);
-                    for dead_id in dead_clients {
-                        remove_client(sim, clients, dead_id);
-                    }
+                    broadcast_state(sim, clients, spawned_msg);
 
-                    clients.insert(entity_id, outbound_tx);
+                    clients.insert(entity_id, ClientLink::new(outbound_tx));
 
                     let ack = JoinAck {
                         entity_id,
@@ -563,12 +587,12 @@ fn handle_room_command(
             }
             if let Err(err) = result {
                 let room_err = RoomError::Sim(err);
-                if let Some(tx) = clients.get(&entity_id) {
+                if let Some(link) = clients.get(&entity_id) {
                     let err_msg = Arc::new(ServerMessage::Error {
                         code: room_err.code().to_owned(),
                         message: room_err.to_string(),
                     });
-                    let _ = tx.try_send(err_msg);
+                    let _ = link.send_lossy(err_msg);
                 }
             }
         }
@@ -576,12 +600,12 @@ fn handle_room_command(
             entity_id,
             client_time_ms,
         } => {
-            if let Some(tx) = clients.get(&entity_id) {
+            if let Some(link) = clients.get(&entity_id) {
                 let pong = Arc::new(ServerMessage::Pong {
                     client_time_ms,
                     server_tick: sim.tick,
                 });
-                let _ = tx.try_send(pong);
+                let _ = link.send_lossy(pong);
             }
         }
         RoomCommand::Shutdown { done_tx } => {
@@ -601,16 +625,13 @@ fn handle_room_command(
 }
 
 /// After the party changed zone every client reloads from a fresh `Welcome` (new zone, entities
-/// and waypoint stone); the lifecycle queues were already reset by the travel.
-fn resend_welcomes(
-    sim: &mut RoomSim,
-    tick_rate_hz: u16,
-    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
-) {
+/// and waypoint stone); the lifecycle queues were already reset by the travel. A client whose
+/// queue is full gets its `Welcome` as soon as there is room (see `ClientLink`).
+fn resend_welcomes(sim: &mut RoomSim, tick_rate_hz: u16, clients: &mut Clients) {
     let mut dead = Vec::new();
-    for (&entity_id, tx) in clients.iter() {
+    for (&entity_id, link) in clients.iter_mut() {
         let welcome = Arc::new(sim.welcome_for(entity_id, tick_rate_hz));
-        if let Err(mpsc::error::TrySendError::Closed(_)) = tx.try_send(welcome) {
+        if link.send_state(welcome) == Err(Gone) {
             dead.push(entity_id);
         }
     }
@@ -619,36 +640,25 @@ fn resend_welcomes(
     }
 }
 
-/// Non-blocking broadcast (`try_send`): slow clients drop stale frames rather than stalling 30 Hz ticks.
-/// Returns entity IDs whose outbound channels are closed.
-fn broadcast_message(
-    clients: &HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
-    msg: Arc<ServerMessage>,
-) -> Vec<EntityId> {
-    let mut dead = Vec::new();
-    for (&entity_id, tx) in clients {
-        match tx.try_send(Arc::clone(&msg)) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                tracing::debug!(?entity_id, "Dropping frame for slow client");
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
-                dead.push(entity_id);
-            }
-        }
+/// A state frame (spawn/despawn) to every client; a client that cannot take it is resynced.
+fn broadcast_state(sim: &mut RoomSim, clients: &mut Clients, msg: Arc<ServerMessage>) {
+    let dead: Vec<EntityId> = clients
+        .iter_mut()
+        .filter_map(|(&id, link)| link.send_state(Arc::clone(&msg)).is_err().then_some(id))
+        .collect();
+    for entity_id in dead {
+        remove_client(sim, clients, entity_id);
     }
-    dead
 }
 
 fn remove_client(
     sim: &mut RoomSim,
-    clients: &mut HashMap<EntityId, mpsc::Sender<Arc<ServerMessage>>>,
+    clients: &mut Clients,
     entity_id: EntityId,
 ) {
     clients.remove(&entity_id);
     if sim.despawn_entity(entity_id) {
-        let msg = Arc::new(ServerMessage::EntityDespawned { entity_id });
-        let _ = broadcast_message(clients, msg);
+        broadcast_state(sim, clients, Arc::new(ServerMessage::EntityDespawned { entity_id }));
     }
 }
 

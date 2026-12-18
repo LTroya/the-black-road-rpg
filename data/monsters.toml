@@ -266,13 +266,6 @@ chance = 1.0
 min_quantity = 1
 max_quantity = 2
 
-# Rarely, the golem's heart still hums with the Titan's echo.
-[[monsters.loot.drops]]
-item_template_id = "stone_kronos_echo"
-chance = 0.1
-min_quantity = 1
-max_quantity = 1
-
 [[monsters.loot.drops]]
 item_template_id = "mat_amber_resin"
 chance = 1.0

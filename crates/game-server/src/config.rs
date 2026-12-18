@@ -11,6 +11,9 @@ pub const DEFAULT_ZONE_ID: &str = "ashen_road";
 pub const DEFAULT_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_OUTBOUND_QUEUE_CAP: usize = 64;
 pub const DEFAULT_LOOT_FLUSH_SECS: u64 = 15;
+/// Sustained client frames per second (hold-to-move sends ~9/s) and the burst on top of it.
+pub const DEFAULT_CLIENT_FRAMES_PER_SEC: f32 = 20.0;
+pub const DEFAULT_CLIENT_FRAME_BURST: u32 = 40;
 pub const DEFAULT_DEV_JOIN_SECRET: &str = "black-road-rpg-dev-join-secret";
 
 /// Runtime configuration for the Layer 2 game server.
@@ -43,6 +46,10 @@ pub struct ServerConfig {
     pub control_plane_host: Option<String>,
     /// How often non-boss loot is checkpointed (`GAME_SERVER_LOOT_FLUSH_SECS`).
     pub loot_flush_interval: Duration,
+    /// Inbound frame budget per connection (see `rate_limit`): excess frames are dropped and a
+    /// sustained flood at more than twice this rate is disconnected.
+    pub client_frames_per_sec: f32,
+    pub client_frame_burst: u32,
 }
 
 impl Default for ServerConfig {
@@ -61,6 +68,8 @@ impl Default for ServerConfig {
             control_plane_url: None,
             control_plane_host: None,
             loot_flush_interval: Duration::from_secs(DEFAULT_LOOT_FLUSH_SECS),
+            client_frames_per_sec: DEFAULT_CLIENT_FRAMES_PER_SEC,
+            client_frame_burst: DEFAULT_CLIENT_FRAME_BURST,
         }
     }
 }

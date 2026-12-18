@@ -38,6 +38,7 @@ const ROOM_GOODBYE_TEXT := {
 	"room_idle": "The match room closed after everyone left.",
 	"stale_join_token": "That join ticket was already used. Press \"Enter world\" in the lobby (L) for a fresh one.",
 	"missing_join_token": "Lobby rooms need a join ticket from your lobby (L).",
+	"rate_limited": "Disconnected for sending too many commands. Enter the world again from the lobby (L).",
 }
 ## A walk to the waypoint stone or an altar that hasn't arrived by then is dropped, so the
 ## travel menu or the Titan never pop up later just because the hero wandered past.

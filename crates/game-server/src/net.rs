@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -14,6 +14,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::codec::{decode_client_message, encode_server_message, WireFormat};
+use crate::rate_limit::{FrameBudget, Verdict};
 use crate::sim::PlayerJoin;
 use crate::room::{RoomManager, RoomSummary, SANDBOX_ROOM_ID};
 
@@ -299,6 +300,9 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
         None => PlayerJoin::sandbox(display_name, class_id, level),
     };
 
+    // A weak handle can still post the rate-limit notice without keeping the channel open
+    // (the writer closes the socket once the room drops its sender).
+    let notice_tx = outbound_tx.downgrade();
     let ack = match room.join(join, outbound_tx).await {
         Ok(ack) => ack,
         Err(err) => {
@@ -355,6 +359,11 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
         let _ = ws_tx.send(Message::Close(None)).await;
     });
 
+    let config = rooms.config();
+    let mut budget = FrameBudget::new(config.client_frames_per_sec, config.client_frame_burst, Instant::now());
+    let mut dropped_frames = 0u64;
+    let mut kicked = false;
+
     while let Some(next_frame) = ws_rx.next().await {
         let frame = match next_frame {
             Ok(f) => f,
@@ -363,6 +372,30 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
                 break;
             }
         };
+
+        if matches!(frame, Message::Text(_) | Message::Binary(_)) {
+            match budget.check(Instant::now()) {
+                Verdict::Allow => {}
+                Verdict::Drop => {
+                    dropped_frames += 1;
+                    if dropped_frames == 1 {
+                        tracing::warn!(entity_id = entity_id.0, "Client over its frame budget: dropping");
+                    }
+                    continue;
+                }
+                Verdict::Kick => {
+                    tracing::warn!(entity_id = entity_id.0, dropped_frames, "Disconnecting flooding client");
+                    if let Some(tx) = notice_tx.upgrade() {
+                        let _ = tx.try_send(Arc::new(ServerMessage::Error {
+                            code: "rate_limited".into(),
+                            message: "Too many messages: disconnected".into(),
+                        }));
+                    }
+                    kicked = true;
+                    break;
+                }
+            }
+        }
 
         match frame {
             Message::Close(_) => break,
@@ -394,7 +427,15 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>) {
 
     // 5. Clean disconnect
     room.leave(entity_id).await;
-    writer_task.abort();
+    if kicked {
+        // Let the writer flush the notice and close the socket (the room dropped its sender).
+        let abort = writer_task.abort_handle();
+        if tokio::time::timeout(Duration::from_secs(2), writer_task).await.is_err() {
+            abort.abort();
+        }
+    } else {
+        writer_task.abort();
+    }
     tracing::info!(room_id = %room.room_id, entity_id = entity_id.0, "Client disconnected");
 }
 

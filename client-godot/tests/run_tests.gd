@@ -476,6 +476,10 @@ func _test_ability_vfx_and_status_visuals() -> void:
 		if fx.get_child_count() > 0:
 			built += 1
 	_assert(built == ids.size(), "Every vfx style (and the fallback) builds an effect")
+	for vfx in ["vfx_fan_of_blades", "vfx_shadow_dance", "vfx_ice_lance", "vfx_arcane_overload"]:
+		_assert(AbilityVfx.STYLES.has(vfx), "Assassin/Magician E and R have a VFX style (%s)" % vfx)
+	for status in ["bleeding", "shadow_dance", "arcane_overload"]:
+		_assert(AbilityVfx.STATUS_STYLES.has(status), "Status %s is visible on the hero" % status)
 	var wind_up := AbilityVfx.spawn_cast(holder, "vfx_meteor_strike", Vector3(4, 0, 0), 5.0, 1.1)
 	_assert(wind_up.get_child_count() > 0, "Cast-time wind-up (falling meteor) builds")
 	holder.free()

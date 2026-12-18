@@ -84,13 +84,16 @@ impl Character {
         modifiers: &[StatModifier],
     ) -> Option<DerivedStats> {
         let class = registry.classes.get(&ClassId::new(&self.class_id))?;
+        // Same layering as Layer 2: milestone passives first, then gear.
+        let mut all = registry.milestone_passive_modifiers(class, self.level_u8());
+        all.extend_from_slice(modifiers);
 
         Some(compute_derived_stats(
             self.level_u8(),
             class.base_stats,
             class.stats_per_level,
             self.allocated_stats(),
-            modifiers,
+            &all,
         ))
     }
 

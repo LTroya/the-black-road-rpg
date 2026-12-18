@@ -379,6 +379,42 @@ mod tests {
     }
 
     #[test]
+    fn milestone_passives_unlock_by_level_and_scale_with_the_best_rank() {
+        use crate::ids::ClassId;
+        let registry = registry();
+        let spartan = &registry.classes[&ClassId::from("spartan_warlord")];
+        let block = |level: u8| {
+            let mods = registry.milestone_passive_modifiers(spartan, level);
+            let (base, per_level) = (spartan.base_stats, spartan.stats_per_level);
+            compute_derived_stats(level, base, per_level, PrimaryStats::default(), &mods).block_chance
+        };
+        assert!(registry.milestone_passive_modifiers(spartan, 14).is_empty());
+        assert!((block(15) - block(14) - 0.15).abs() < 1e-4);
+        // Rank 2 replaces rank 1 instead of stacking with it.
+        let at_45 = registry.milestone_passive_modifiers(spartan, 45);
+        let blocks: Vec<_> = at_45.iter().filter(|m| m.stat == StatKind::BlockChance).collect();
+        assert_eq!(blocks.len(), 1);
+        assert!((blocks[0].value - 0.30).abs() < 1e-4);
+    }
+
+    #[test]
+    fn titan_stones_cannot_drop_from_low_level_monsters() {
+        use crate::ids::MonsterId;
+        use crate::monsters::LootEntryDef;
+        let mut registry = registry();
+        registry.validate().expect("shipped data is fine");
+        let golem = registry.monsters.get_mut(&MonsterId::from("mossback_golem")).unwrap();
+        golem.loot.drops.push(LootEntryDef {
+            item_template_id: ItemTemplateId::from("stone_kronos_echo"),
+            chance: 0.1,
+            min_quantity: 1,
+            max_quantity: 1,
+        });
+        let err = registry.validate().unwrap_err().to_string();
+        assert!(err.contains("mossback_golem") && err.contains("boss_shattered_colossus"), "{err}");
+    }
+
+    #[test]
     fn rings_fit_either_finger_and_other_slots_are_exclusive() {
         use crate::items::EquipSlot;
         assert!(EquipSlot::Ring2.accepts(EquipSlot::Ring1));

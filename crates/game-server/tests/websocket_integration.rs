@@ -849,3 +849,48 @@ async fn travelling_by_waypoint_resends_welcome_for_the_new_zone() {
     }
     assert!(welcomed && announced, "the party reloads the town and hears about the trip");
 }
+
+#[tokio::test]
+async fn a_flooding_client_is_told_and_disconnected() {
+    let addr = spawn_test_server().await;
+    let (mut ws, _) = connect_async(format!("ws://{addr}/ws")).await.expect("ws connect");
+    send_json(
+        &mut ws,
+        &ClientMessage::Hello {
+            display_name: "Spammer".into(),
+            class_id: ClassId::from("assassin"),
+            level: Some(5),
+            room_id: None,
+            join_token: None,
+        },
+    )
+    .await;
+    assert!(matches!(recv_json(&mut ws).await, ServerMessage::Welcome { .. }));
+
+    // Thousands of intents with no pause: far past the 20/s budget.
+    let stop = ClientMessage::Intent { intent: ClientIntent::Stop };
+    for _ in 0..2000 {
+        if ws.send(WsMessage::Text(serde_json::to_string(&stop).unwrap().into())).await.is_err() {
+            break;
+        }
+    }
+
+    let (mut told, mut closed) = (false, false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(frame) = tokio::time::timeout_at(deadline, ws.next()).await {
+        match frame {
+            Some(Ok(WsMessage::Text(txt))) => {
+                if let Ok(ServerMessage::Error { code, .. }) = serde_json::from_str(&txt) {
+                    told |= code == "rate_limited";
+                }
+            }
+            Some(Ok(WsMessage::Close(_)) | Err(_)) | None => {
+                closed = true;
+                break;
+            }
+            Some(Ok(_)) => {}
+        }
+    }
+    assert!(told, "the client learns why it was dropped");
+    assert!(closed, "the socket is closed after the notice");
+}

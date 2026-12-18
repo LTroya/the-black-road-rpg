@@ -847,6 +847,23 @@ pub enum CombatEvent {
     },
 }
 
+impl CombatEvent {
+    /// Events that change what the player owns or knows (loot, XP, quests, belt, travel...).
+    /// A lagging client may skip combat feedback, but these must still reach it late rather
+    /// than never; cosmetic ones (damage numbers, casts, telegraphs) are fine to lose.
+    pub fn must_arrive(&self) -> bool {
+        !matches!(
+            self,
+            CombatEvent::DamageDealt { .. }
+                | CombatEvent::HealingDone { .. }
+                | CombatEvent::AbilityCastStarted { .. }
+                | CombatEvent::AbilityResolved { .. }
+                | CombatEvent::CastInterrupted { .. }
+                | CombatEvent::BossTelegraph { .. }
+        )
+    }
+}
+
 /// A zone's waypoint stone as one hero sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WaypointView {
