@@ -5,20 +5,20 @@ use std::path::Path;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::abilities::{AbilityDef, StatusEffectDef};
+use crate::abilities::{AbilityDef, StatusEffectDef, StatusKind};
 use crate::classes::ClassDef;
 use crate::crafting::RecipeDef;
 use crate::economy::EconomyConfig;
 use crate::ids::{
-    AbilityId, ClassId, ItemTemplateId, MonsterId, QuestId, RecipeId, SetId, StatusId, ZoneId,
+    AbilityId, BossId, ClassId, ItemTemplateId, MonsterId, QuestId, RecipeId, SetId, StatusId, ZoneId,
 };
 use crate::items::{ItemKind, ItemTemplate, SetDef};
 use crate::monsters::{MonsterDef, MonsterRank};
-use crate::navigation::{zone_key_points, NavMap, ARENA_HALF_EXTENT};
+use crate::navigation::{zone_key_points, NavMap, ObstacleDef, ARENA_HALF_EXTENT};
 use crate::protocol::Vec2;
 use crate::quests::{QuestDef, QuestObjective};
 use crate::stats::StatModifier;
-use crate::world::ZoneDef;
+use crate::world::{BossEncounterDef, ZoneDef};
 
 /// Monsters may drop a boss's summoning stone only within this many levels of the boss.
 pub const MAX_STONE_SOURCE_LEVEL_GAP: u8 = 15;
@@ -52,6 +52,8 @@ pub enum RegistryError {
 #[derive(Debug, Deserialize)]
 struct ClassesFile {
     classes: Vec<ClassDef>,
+    #[serde(default)]
+    class_aliases: HashMap<ClassId, ClassId>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,6 +87,17 @@ struct MonstersFile {
 #[derive(Debug, Deserialize)]
 struct ZonesFile {
     zones: Vec<ZoneDef>,
+    playground: Option<PlaygroundDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlaygroundDef {
+    pub boss_zone: ZoneId,
+    pub boss_id: BossId,
+    pub ally_class: ClassId,
+    pub ally_debuff: StatusId,
+    #[serde(default)]
+    pub obstacles: Vec<ObstacleDef>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,12 +111,14 @@ struct QuestsFile {
 #[derive(Debug, Default, Clone)]
 pub struct GameRegistry {
     pub classes: HashMap<ClassId, ClassDef>,
+    pub class_aliases: HashMap<ClassId, ClassId>,
     pub statuses: HashMap<StatusId, StatusEffectDef>,
     pub abilities: HashMap<AbilityId, AbilityDef>,
     pub items: HashMap<ItemTemplateId, ItemTemplate>,
     pub sets: HashMap<SetId, SetDef>,
     pub recipes: HashMap<RecipeId, RecipeDef>,
     pub zones: HashMap<ZoneId, ZoneDef>,
+    pub playground: Option<PlaygroundDef>,
     pub monsters: HashMap<MonsterId, MonsterDef>,
     pub quests: HashMap<QuestId, QuestDef>,
     pub economy: EconomyConfig,
@@ -123,6 +138,8 @@ impl GameRegistry {
 
         let mut registry = Self {
             economy,
+            playground: zones_file.playground,
+            class_aliases: classes_file.class_aliases,
             ..Self::default()
         };
 
@@ -158,6 +175,18 @@ impl GameRegistry {
         Ok(registry)
     }
 
+    /// Accept earlier client IDs at the boundary, keeping saves and simulation state canonical.
+    pub fn resolve_class(&self, id: &ClassId) -> Option<&ClassDef> {
+        self.classes.get(self.class_aliases.get(id).unwrap_or(id))
+    }
+
+    pub fn playground_boss(&self) -> Option<(&BossEncounterDef, &MonsterDef)> {
+        let setup = self.playground.as_ref()?;
+        let zone = self.zones.get(&setup.boss_zone)?;
+        let boss = zone.bosses.iter().find(|boss| boss.id == setup.boss_id)?;
+        Some((boss, self.monsters.get(boss.monster_id.as_ref()?)?))
+    }
+
     /// Stat modifiers granted by the class's milestone passives unlocked at `level`.
     ///
     /// Each passive counts once at the highest rank unlocked, and its `passive_modifiers` scale
@@ -184,6 +213,40 @@ impl GameRegistry {
 
     /// Verifies referential integrity across all data files at boot time.
     pub fn validate(&self) -> Result<(), RegistryError> {
+        if let Some(setup) = &self.playground {
+            if setup.obstacles.iter().any(|obstacle| !obstacle.is_valid()) {
+                return Err(RegistryError::InvalidData("invalid playground obstacle".into()));
+            }
+            if !self.playground_boss().is_some_and(|(_, m)| m.rank == MonsterRank::Boss) {
+                return Err(RegistryError::InvalidData(format!(
+                    "playground needs a playable boss '{}' in '{}'", setup.boss_id, setup.boss_zone
+                )));
+            }
+            if !self.classes.contains_key(&setup.ally_class) {
+                return Err(RegistryError::InvalidData(format!(
+                    "unknown playground ally class '{}'", setup.ally_class
+                )));
+            }
+            if !self.statuses.get(&setup.ally_debuff).is_some_and(|s| {
+                s.dispellable && s.kind == StatusKind::Debuff
+            }) {
+                return Err(RegistryError::InvalidData(format!(
+                    "playground ally needs a dispellable debuff, got '{}'", setup.ally_debuff
+                )));
+            }
+        }
+        for (alias, target) in &self.class_aliases {
+            if alias.as_str().trim().is_empty() || self.classes.contains_key(alias) {
+                return Err(RegistryError::InvalidData(format!("invalid class alias '{alias}'")));
+            }
+            if !self.classes.contains_key(target) {
+                return Err(RegistryError::BrokenReference {
+                    context: format!("class alias '{alias}'"),
+                    target_kind: "class",
+                    target_id: target.to_string(),
+                });
+            }
+        }
         for class in self.classes.values() {
             for ability_id in &class.active_abilities {
                 if !self.abilities.contains_key(ability_id) {

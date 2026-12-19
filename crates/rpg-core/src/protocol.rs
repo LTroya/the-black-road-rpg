@@ -623,11 +623,51 @@ pub enum CastTarget {
     Point { pos: Vec2 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PracticeEncounter {
+    Targets,
+    Allies,
+    Boss,
+}
+
+/// Only the private playground accepts these commands. A restart replaces every actor
+/// except the connection's entity id, so old targets, projectiles and casts cannot carry over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum PlaygroundAction {
+    Restart {
+        class_id: ClassId,
+        level: u8,
+        encounter: PracticeEncounter,
+        /// One-based starting phase for the boss.
+        phase: u8,
+    },
+    Rules {
+        free_cast: bool,
+        death_protection: bool,
+    },
+    Refill,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaygroundView {
+    pub encounter: PracticeEncounter,
+    pub boss_name: String,
+    pub phases: Vec<String>,
+    pub start_phase: u8,
+    pub free_cast: bool,
+    pub death_protection: bool,
+}
+
 /// Client-engine-agnostic intents sent from Layer 3 (Godot/Unity) to Layer 2 (30 Hz Rust Server).
 /// Notice: AI Party Bots added later can emit this exact same enum server-side!
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientIntent {
+    Playground {
+        command: PlaygroundAction,
+    },
     MoveTo {
         pos: Vec2,
     },
@@ -1073,6 +1113,8 @@ pub enum ClientMessage {
 pub enum ServerMessage {
     Welcome {
         your_entity_id: EntityId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        playground: Option<PlaygroundView>,
         tick_rate_hz: u16,
         zone_id: ZoneId,
         room_id: LobbyId,

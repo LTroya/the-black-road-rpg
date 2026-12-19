@@ -379,6 +379,16 @@ mod tests {
     }
 
     #[test]
+    fn class_aliases_cannot_shadow_classes_or_point_to_missing_classes() {
+        let mut data = registry();
+        data.class_aliases.insert("warlock".into(), "cleric".into());
+        assert!(data.validate().is_err());
+        data.class_aliases.remove(&"warlock".into());
+        data.class_aliases.insert("old_name".into(), "unknown".into());
+        assert!(data.validate().is_err());
+    }
+
+    #[test]
     fn milestone_passives_unlock_by_level_and_scale_with_the_best_rank() {
         use crate::ids::ClassId;
         let registry = registry();

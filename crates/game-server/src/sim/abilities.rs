@@ -184,11 +184,13 @@ impl RoomSim {
         let Some(caster) = self.entities.get_mut(&caster_id) else {
             return;
         };
-        caster.resource = (caster.resource - ability.resource_cost).max(0.0);
-        if ability.cooldown_secs > 0.0 {
-            caster
-                .ability_cooldowns
-                .insert(ability.id.clone(), ability.cooldown_secs);
+        if !self.playground.as_ref().is_some_and(|p| p.free_cast) {
+            caster.resource = (caster.resource - ability.resource_cost).max(0.0);
+            if ability.cooldown_secs > 0.0 {
+                caster
+                    .ability_cooldowns
+                    .insert(ability.id.clone(), ability.cooldown_secs);
+            }
         }
         caster.move_target = None;
         caster.queued_cast = None;
@@ -494,7 +496,11 @@ impl RoomSim {
                 block_roll: self.rng.next_unit_f32(),
             },
         );
-        let floor = self.phase_hp_floor(target_id);
+        let floor = if self.protects_player(target_id) {
+            1.0
+        } else {
+            self.phase_hp_floor(target_id)
+        };
         let Some(target) = self.entities.get_mut(&target_id) else {
             return;
         };
@@ -1129,7 +1135,7 @@ mod tests {
     #[test]
     fn withering_hex_stacks_ticks_every_second_and_reap_consumes_three_stacks() {
         let (mut sim, dummy) = room();
-        let hex = spawn(&mut sim, "hexweaver");
+        let hex = spawn(&mut sim, "warlock");
         sim.entities.get_mut(&hex).unwrap().pos = Vec2::new(0.0, 0.0);
         let on_dummy = CastTarget::Entity { entity_id: dummy };
 
@@ -1181,7 +1187,7 @@ mod tests {
     #[test]
     fn dark_mending_heals_an_ally_each_second_and_dots_fizzle_when_their_caster_leaves() {
         let (mut sim, dummy) = room();
-        let hex = spawn(&mut sim, "hexweaver");
+        let hex = spawn(&mut sim, "warlock");
         let ally = spawn(&mut sim, "spartan_warlord");
         sim.entities.get_mut(&hex).unwrap().pos = Vec2::new(0.0, 0.0);
         sim.entities.get_mut(&ally).unwrap().pos = Vec2::new(1.0, 1.0);
@@ -1322,7 +1328,7 @@ mod tests {
     #[test]
     fn damage_dealers_stay_within_a_band() {
         for level in [20u8, 40] {
-            let dps: Vec<(&str, f32)> = ["assassin", "magician", "ranger", "hexweaver"]
+            let dps: Vec<(&str, f32)> = ["assassin", "magician", "ranger", "warlock"]
                 .iter()
                 .map(|c| (*c, class_dps(c, level, 60.0)))
                 .collect();
@@ -1338,12 +1344,12 @@ mod tests {
     #[ignore]
     fn balance_probe() {
         for level in [1u8, 10, 20, 30, 40] {
-            let row: Vec<String> = ["spartan_warlord", "cleric", "assassin", "magician", "ranger", "hexweaver"]
+            let row: Vec<String> = ["spartan_warlord", "cleric", "assassin", "magician", "ranger", "warlock"]
                 .iter()
                 .map(|c| format!("{c}={:.0}", class_dps(c, level, 120.0)))
                 .collect();
             println!("L{level}: {}", row.join("  "));
-            let autos: Vec<String> = ["spartan_warlord", "assassin", "magician", "ranger", "hexweaver"]
+            let autos: Vec<String> = ["spartan_warlord", "assassin", "magician", "ranger", "warlock"]
                 .iter()
                 .map(|c| format!("{c}={:.0}", class_dps_with(c, level, 120.0, &[])))
                 .collect();

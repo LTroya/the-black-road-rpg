@@ -115,7 +115,7 @@ stat = "move_speed"
 op = "percent_add"
 value = -0.6
 
-# Hexweaver curses: periodic statuses tick for `tick_formula` (per stack), evaluated from the
+# Warlock curses: periodic statuses tick for `tick_formula` (per stack), evaluated from the
 # caster's stats when applied.
 [[statuses]]
 id = "withering_hex"
@@ -795,11 +795,11 @@ op = "percent_add"
 value = 0.10
 
 # =============================================================================
-# HEXWEAVER ABILITIES
+# WARLOCK ABILITIES
 # =============================================================================
 
 [[abilities]]
-id = "hexweaver_withering_hex"
+id = "warlock_withering_hex"
 display_name = "Withering Hex"
 description = "Curses an enemy: a little damage now and a stacking Withering Hex (up to 3) that eats it every second."
 slot = "q"
@@ -823,7 +823,7 @@ status_id = "withering_hex"
 stacks = 1
 
 [[abilities]]
-id = "hexweaver_blight_bloom"
+id = "warlock_blight_bloom"
 display_name = "Blight Bloom"
 description = "A bloom of rot bursts in an area, damaging every enemy and leaving them Blighted."
 slot = "w"
@@ -848,7 +848,7 @@ status_id = "blight"
 stacks = 1
 
 [[abilities]]
-id = "hexweaver_dark_mending"
+id = "warlock_dark_mending"
 display_name = "Dark Mending"
 description = "Stitches an ally's wounds with borrowed shadow: heals them every second for 8 seconds."
 slot = "e"
@@ -865,7 +865,7 @@ status_id = "dark_mending"
 stacks = 1
 
 [[abilities]]
-id = "hexweaver_reap"
+id = "warlock_reap"
 display_name = "Reap"
 description = "Tears at the target's soul. Consumes 3 stacks of Withering Hex for massive bonus damage."
 slot = "r"
@@ -899,7 +899,7 @@ base = 150.0
 spell_power_scale = 2.0
 
 [[abilities]]
-id = "hexweaver_deepening_dark"
+id = "warlock_deepening_dark"
 display_name = "Deepening Dark"
 description = "Milestone passive: increases spell power."
 slot = "passive"

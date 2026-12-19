@@ -1,343 +1,514 @@
-"""
-Ranger — forest warden archer (rig_ranger).
-
-Original design, read at the 52 deg camera:
-  * deep green pointed hood (tip falls back) with two small bone antler tines, shadowed face with
-    lime eyes, cowl scarf over the mouth
-  * overlapping leaf-scale mantle on the shoulders, short tattered moss cloak
-  * olive tunic + tan leather: bracer on the bow arm, crossbody quiver strap, belt pouches, knife
-  * quiver on the back with rust-fletched arrows peeking over the right shoulder
-  * warden longbow in the LEFT hand with a glowing lime string (class colour)
-Palette: forest/moss greens, olive, tan + dark leather, bone, rust fletching, lime glow.
-Animations: the kit's `archer` style (bow-ready Idle, Attack_Cast = draw and loose) plus signature
-clips named after the abilities (Piercing_Arrow, Hunters_Mark, Snare_Volley, Heartseeker).
-"""
+"""Forest warden with an antler crown, a mantle of cut leaves and a recurved yew bow."""
 
 import math
 
 import bmesh
-from mathutils import Matrix, Vector
-
-from brkit import (Prop, add_leaf, add_loft, add_polyline_trim, add_ring_trim, add_spike, archer_draw_pose,
-                   basic_head, basic_limbs, basic_torso, build_mesh_obj, cloth_panel, default_animations,
-                   ellipse_ring, make_gradient_cloth_material, make_material, mirror_sides)
+from brkit import (
+    Prop,
+    add_facet,
+    add_hood,
+    add_jewel,
+    add_medallion,
+    add_profile,
+    add_rivet,
+    add_tube,
+    add_visor_eyes,
+    add_wrap,
+    archer_draw_pose,
+    build_palette_mesh,
+    cloth_panel,
+    color_fade,
+    fitted_animations,
+    fitted_limbs,
+    hero_palette,
+    mirror_sides,
+    planted_pose,
+    raised_plate,
+)
+from mathutils import Vector
 
 NAME = "ranger"
 ANIM_STYLE = "archer"
 
-STUDIO = {
-    "world_strength": 0.5,
-    "lights": [
-        ("KeyLight", (-2.4, -3.2, 3.8), (52, 0, -36), 230.0, (1.0, 0.97, 0.9), 2.2),
-        ("FillLight", (3.0, -2.0, 2.2), (65, 0, 52), 70.0, (0.75, 0.9, 1.0), 3.0),
-        ("LeafRim", (2.6, 1.4, 2.4), (100, 0, 120), 160.0, (0.65, 1.0, 0.45), 1.4),
-        ("WarmRim", (-2.5, 2.0, 2.6), (112, 0, -134), 170.0, (1.0, 0.8, 0.5), 1.6),
-    ],
-}
+VOID, SHADE, PINE, MOSS, LEAF, BUFF, LEATHER, UMBER, RED, BONE, BRONZE, GOLD, LIME, STRING = range(14)
 
 
 def materials(kit):
-    return {
-        "shadow": make_material("Mat_HoodShadow", (0.012, 0.016, 0.012), roughness=0.95),
-        "eyes": make_material("Mat_LimeEyes", (0.6, 1.0, 0.35), roughness=0.3,
-                              emission=(0.55, 1.0, 0.25), emission_strength=4.0),
-        "hood": make_gradient_cloth_material("Mat_ForestHood", (0.10, 0.27, 0.09), (0.035, 0.09, 0.035),
-                                             roughness=0.82, z_min=1.45, z_max=1.95, sheen=0.15),
-        "cloak": make_gradient_cloth_material("Mat_MossCloak", (0.11, 0.24, 0.07), (0.035, 0.07, 0.025),
-                                              roughness=0.85, z_min=0.45, z_max=1.45, sheen=0.15),
-        "leaf": make_material("Mat_LeafScale", (0.16, 0.36, 0.08), roughness=0.7, sheen=0.1),
-        "tunic": make_material("Mat_OliveTunic", (0.20, 0.17, 0.07), roughness=0.88),
-        "trousers": make_material("Mat_DarkTrousers", (0.06, 0.06, 0.045), roughness=0.9),
-        "leather": make_material("Mat_TanLeather", (0.30, 0.16, 0.065), metallic=0.03, roughness=0.7),
-        "dark_leather": make_material("Mat_DarkLeather", (0.085, 0.045, 0.025), metallic=0.03, roughness=0.75),
-        "bone": make_material("Mat_Antler", (0.80, 0.72, 0.56), roughness=0.55),
-        "wood": make_material("Mat_BowWood", (0.30, 0.15, 0.06), roughness=0.6, coat=0.2),
-        "brass": make_material("Mat_Brass", (0.70, 0.50, 0.22), metallic=0.85, roughness=0.35),
-        "fletch": make_material("Mat_RustFletch", (0.62, 0.14, 0.06), roughness=0.8),
-        "glow": make_material("Mat_LeafGlow", (0.55, 1.0, 0.30), roughness=0.3,
-                              emission=(0.50, 1.0, 0.22), emission_strength=1.4),
-    }
+    return hero_palette(
+        "Warden",
+        {
+            VOID: (0.005, 0.011, 0.012),
+            SHADE: (0.014, 0.05, 0.042),
+            PINE: color_fade((0.008, 0.038, 0.027), (0.041, 0.211, 0.112), 0.51, 1.85),
+            MOSS: (0.091, 0.246, 0.072),
+            LEAF: (0.29, 0.46, 0.079),
+            BUFF: (0.44, 0.208, 0.075),
+            LEATHER: (0.175, 0.058, 0.026),
+            UMBER: (0.05, 0.024, 0.021),
+            RED: (0.667, 0.108, 0.027),
+            BONE: (0.677, 0.514, 0.301),
+        },
+        {BRONZE: (0.335, 0.137, 0.039), GOLD: (0.796, 0.464, 0.137)},
+        {LIME: ((0.64, 1, 0.135), 2.25), STRING: ((0.25, 0.68, 0.066), 0.75)},
+    )
 
 
-def _tube(bm, pts, radii, mat_idx, segs=7):
-    rings = []
-    for i, p in enumerate(pts):
-        a = Vector(pts[min(i + 1, len(pts) - 1)]) - Vector(pts[max(i - 1, 0)])
-        t = a.normalized()
-        ref = Vector((0.0, 1.0, 0.0)) if abs(t.y) < 0.9 else Vector((1.0, 0.0, 0.0))
-        n = t.cross(ref).normalized()
-        b = t.cross(n).normalized()
-        rings.append([tuple(Vector(p) + (math.cos(2 * math.pi * k / segs) * n + math.sin(2 * math.pi * k / segs) * b) * radii[i])
-                      for k in range(segs)])
-    add_loft(bm, rings, mat_idx=mat_idx)
-
-
-# ---------------------------------------------------------------------------
-# Head: pointed hood with antler tines, glowing eyes, cowl
-# ---------------------------------------------------------------------------
-
-def build_eyes(mats):
+def hood(pal):
     bm = bmesh.new()
-    for s in (-1.0, 1.0):
-        bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=6, radius=0.018,
-                                  matrix=Matrix.Translation((s * 0.036, -0.100, 1.712)) @ Matrix.Diagonal((1.25, 0.45, 0.8, 1)))
-    return build_mesh_obj("Mesh_LimeEyes", bm, [mats["eyes"]], smooth_angle=60.0)
+    add_hood(bm, PINE, MOSS, SHADE, VOID, width=0.177, peak=0.004, fold=0.016)
+    # Two forked antlers, darker at the root and pale along the tines.
+    for _, s in mirror_sides():
+        add_tube(
+            bm,
+            [
+                (s * 0.124, 0.015, 1.709),
+                (s * 0.183, 0.025, 1.756),
+                (s * 0.218, 0.033, 1.821),
+                (s * 0.249, 0.063, 1.921),
+                (s * 0.242, 0.123, 1.988),
+            ],
+            [0.038, 0.034, 0.026, 0.015, 0.002],
+            [BRONZE, BUFF, BONE, BONE],
+            8,
+        )
+        add_tube(
+            bm,
+            [(s * 0.219, 0.039, 1.833), (s * 0.291, 0.055, 1.86), (s * 0.336, 0.081, 1.929)],
+            [0.021, 0.016, 0.001],
+            BONE,
+        )
+        add_tube(
+            bm,
+            [(s * 0.181, 0.022, 1.748), (s * 0.256, 0.021, 1.77), (s * 0.301, 0.01, 1.799)],
+            [0.023, 0.012, 0.002],
+            [BUFF, BONE],
+        )
+        # Yellow-green edge follows the hood above each eye.
+        add_facet(
+            bm,
+            [
+                (s * 0.131, -0.102, 1.657, 0.003),
+                (s * 0.128, -0.134, 1.726, 0.017),
+                (s * 0.074, -0.174, 1.784, 0.015),
+                (0.012, -0.227, 1.824, 0.002),
+            ],
+            (s * 0.8, 0, 0.6),
+            (0, -1, 0.25),
+            (LEAF, MOSS, GOLD),
+        )
+    add_visor_eyes(bm, LIME, y=-0.13, z=1.689, size=0.039, rise=0.006)
+    add_wrap(
+        bm,
+        [
+            (1.498, 0.118, 0.123, 0.021, 0),
+            (1.58, 0.145, 0.157, 0.02, 0.015),
+            (1.638, 0.12, 0.158, 0.013, -0.012),
+            (1.662, 0.092, 0.143, 0.014, -0.004),
+        ],
+        [PINE, SHADE, PINE],
+    )
+    add_facet(
+        bm,
+        [(0.012, -0.222, 1.781, 0.002), (0.016, -0.225, 1.835, 0.026), (0.014, -0.151, 1.867, 0.002)],
+        (1, 0, 0),
+        (0, -1, 1),
+        (GOLD, BRONZE, GOLD),
+    )
+    return build_palette_mesh("Mesh_StagHood", bm, pal, 31)
 
 
-def build_hood(mats):
+def mantle(pal):
     bm = bmesh.new()
-    segs = 18
-    rows = [  # (z, cy, rx, ry)
-        (1.470, 0.010, 0.175, 0.150),
-        (1.540, 0.012, 0.140, 0.132),
-        (1.620, 0.014, 0.124, 0.130),
-        (1.700, 0.016, 0.120, 0.132),
-        (1.780, 0.028, 0.112, 0.126),
-        (1.850, 0.052, 0.088, 0.104),
-        (1.900, 0.090, 0.056, 0.070),
-        (1.915, 0.150, 0.030, 0.036),
-        (1.880, 0.230, 0.012, 0.014),
-        (1.820, 0.285, 0.003, 0.003),
+    add_wrap(
+        bm,
+        [
+            (1.304, 0.339, 0.163, 0.073, -0.008),
+            (1.384, 0.326, 0.181, 0.039, 0),
+            (1.471, 0.185, 0.155, 0.02, 0),
+            (1.501, 0.144, 0.126, 0, 0),
+        ],
+        [SHADE, PINE, PINE],
+    )
+    # Layered sprays of leaf armor wrap around both shoulders.
+    for _, s in mirror_sides():
+        for row in range(2):
+            for i in range(7):
+                a = math.radians(-82 + i * 27 + row * 8)
+                n = Vector((s * math.cos(a), math.sin(a), 0))
+                u = (s * -math.sin(a), math.cos(a), 0)
+                root = Vector((s * (0.224 - 0.057 * row), 0, 1.409 + row * 0.049))
+                length = 0.204 + 0.014 * math.cos(i * 3.1) - 0.012 * row
+                path = []
+                for dist, down, w in [
+                    (0.008, 0, 0.023),
+                    (0.094, 0.024, 0.069),
+                    (0.154, 0.071, 0.058),
+                    (0.205, 0.153, 0.002),
+                ]:
+                    p = root + n * (dist * length / 0.205) + Vector((s * dist * 0.145, 0, -down))
+                    path.append((*p, w))
+                green = [MOSS, LEAF, MOSS, PINE, LEAF, MOSS, LEAF][(i + row * 3) % 7]
+                add_facet(bm, path, u, (*n[:2], 1.3), (green, PINE if row == 0 else MOSS, LEAF), 0.027)
+    add_wrap(
+        bm,
+        [
+            (1.354, 0.182, 0.175, 0.095, 0.04),
+            (1.405, 0.238, 0.21, 0.104, 0.025),
+            (1.451, 0.214, 0.206, 0.079, 0.006),
+            (1.47, 0.192, 0.19, 0.054, -0.02),
+            (1.482, 0.222, 0.193, 0.036, -0.023),
+            (1.535, 0.195, 0.164, 0.012, 0.021),
+            (1.556, 0.153, 0.148, 0.03, 0.026),
+        ],
+        [SHADE, PINE, MOSS, SHADE, PINE, MOSS],
+    )
+    add_medallion(bm, (-0.122, -0.182, 1.392), 0.044, (BRONZE, GOLD, RED), 8)
+    for i, s in enumerate([1, -1]):
+        add_facet(
+            bm,
+            [
+                (-0.126 + s * 0.004, -0.183, 1.393, 0.006),
+                (-0.13 + s * 0.018, -0.195, 1.345, 0.018),
+                (-0.14 + s * 0.037, -0.182, 1.26 + 0.049 * i, 0.002),
+            ],
+            (1, 0, 0),
+            (0, -1, 0),
+            (RED, LEATHER, BUFF),
+        )
+    return build_palette_mesh("Mesh_LeafMantle", bm, pal, 28)
+
+
+def tunic(pal):
+    bm = bmesh.new()
+    add_profile(
+        bm,
+        [
+            (0.849, 0.182, 0.126),
+            (0.979, 0.163, 0.129),
+            (1.09, 0.172, 0.133),
+            (1.209, 0.21, 0.15),
+            (1.298, 0.228, 0.164),
+            (1.376, 0.217, 0.136),
+            (1.477, 0.103, 0.082),
+            (1.546, 0.084, 0.078),
+        ],
+        [UMBER, LEATHER, LEATHER, LEATHER, LEATHER, PINE, SHADE],
+        16,
+    )
+    # The warm leather breastplate carries a raised seed pattern.
+    for s in [-1, 1]:
+        for j in range(3):
+            z = 1.032 + 0.078 * j
+            x = 0.121 + j * 0.016
+            raised_plate(
+                bm,
+                [
+                    (0, -0.157 - j * 0.01, z),
+                    (0.036 * s, -0.145 - j * 0.01, z + 0.113),
+                    (s * x, -0.093, z + 0.14),
+                    (s * (x + 0.028), -0.066, z + 0.063),
+                    (0.046 * s, -0.148 - j * 0.01, z + 0.017),
+                ],
+                (0, -0.01, 0),
+                LEATHER,
+                BUFF,
+                0.088,
+            )
+            add_rivet(bm, (s * 0.124, -0.123, z + 0.059), 0.009, colors=(BRONZE, GOLD), sides=6)
+    path = [
+        (-0.214, -0.085, 1.401),
+        (-0.115, -0.189, 1.294),
+        (-0.022, -0.187, 1.173),
+        (0.089, -0.15, 1.05),
+        (0.147, -0.112, 0.971),
     ]
-    add_loft(bm, [ellipse_ring(0.0, cy, z, rx, ry, segs=segs, front_bulge=0.012 if z < 1.8 else 0.0)
-                  for z, cy, rx, ry in rows], cap_bottom=False, mat_idx=0)
-    # Face opening: the shadowed head shows through.
-    bm.faces.ensure_lookup_table()
-    cut = [f for f in bm.faces if (c := f.calc_center_median()).y < -0.05 and 1.585 < c.z < 1.805 and abs(c.x) < 0.09]
-    bmesh.ops.delete(bm, geom=cut, context='FACES')
-    # Rim around the opening, so the cut reads as a thick hood edge.
-    rim = [(math.sin(a) * 0.088, -0.118 + 0.02 * (1 - math.cos(a)), 1.695 + math.cos(a) * 0.115)
-           for a in [math.radians(-110 + 220 * i / 12) for i in range(13)]]
-    add_polyline_trim(bm, rim, 0.024, 0.018, 0, pad=0.006)
-    # Two small antler tines branching out of the hood.
-    for _, s in mirror_sides():
-        base = (s * 0.072, 0.035, 1.835)
-        add_spike(bm, base, 0.17, 0.016, (-28, s * 34, 0), mat=1, segments=6)
-        add_spike(bm, (s * 0.105, 0.010, 1.905), 0.075, 0.010, (10, s * 62, 0), mat=1, segments=5)
-        add_spike(bm, (s * 0.118, 0.045, 1.950), 0.060, 0.008, (-50, s * 20, 0), mat=1, segments=5)
-    return build_mesh_obj("Mesh_Hood", bm, [mats["hood"], mats["bone"]], smooth_angle=50.0)
+    add_facet(bm, [(*p, 0.041) for p in path], (0.78, 0, 0.61), (0, -1, 0), (UMBER, UMBER, BUFF))
+    add_medallion(bm, (-0.019, -0.205, 1.182), 0.042, (LEATHER, GOLD, MOSS), 6)
+    return build_palette_mesh("Mesh_LeatherTunic", bm, pal, 34)
 
 
-def build_cowl(mats):
+def belt(pal):
     bm = bmesh.new()
-    add_loft(bm, [
-        ellipse_ring(0.0, 0.0, 1.470, 0.160, 0.140, segs=14, front_bulge=0.01),
-        ellipse_ring(0.0, -0.008, 1.560, 0.130, 0.128, segs=14, front_bulge=0.02),
-        ellipse_ring(0.0, -0.012, 1.630, 0.108, 0.118, segs=14, front_bulge=0.02),
-        ellipse_ring(0.0, -0.010, 1.668, 0.098, 0.110, segs=14),
-    ], mat_idx=0)
-    return build_mesh_obj("Mesh_Cowl", bm, [mats["cloak"]], smooth_angle=50.0)
+    add_profile(
+        bm,
+        [
+            (0.748, 0.207, 0.147),
+            (0.863, 0.206, 0.145),
+            (0.915, 0.193, 0.149),
+            (0.929, 0.204, 0.161),
+            (0.991, 0.202, 0.155),
+            (1.002, 0.194, 0.145),
+            (1.034, 0.175, 0.141),
+        ],
+        [PINE, MOSS, BRONZE, UMBER, BUFF, SHADE],
+        16,
+    )
+    for s in [-1, 1]:
+        for i in range(2):
+            x = 0.12 + 0.043 * i
+            add_facet(
+                bm,
+                [
+                    (x * s, -0.133 + 0.043 * i, 0.952, 0.061),
+                    (s * (x + 0.027), -0.159 + 0.052 * i, 0.826, 0.072),
+                    (s * (x + 0.046), -0.124 + 0.06 * i, 0.67, 0.062),
+                    (s * (x + 0.04), -0.105 + 0.054 * i, 0.555 + 0.095 * i, 0.003),
+                ],
+                (1, 0.38 * s, 0),
+                (0, -1, 0.2),
+                (MOSS, PINE, LEAF),
+            )
+    cloth_panel(
+        bm,
+        [
+            (0.946, -0.159, 0.097, 0.004, 0.012),
+            (0.82, -0.179, 0.112, 0.011, 0.015),
+            (0.671, -0.2, 0.091, 0.014, 0.014),
+            (0.541, -0.198, 0.07, 0.011, 0.014),
+            (0.521, -0.198, 0.067, 0.011, 0.014),
+        ],
+        cols=9,
+        fold_waves=1.3,
+        hem_tatters=[0.092, 0.072, 0.056, 0.032, 0, 0.035, 0.04, 0.068, 0.107],
+        tatter_prev_row=0.92,
+        mat_idx=PINE,
+        border_mat=MOSS,
+        hem_mat=LEAF,
+    )
+    add_medallion(bm, (0, -0.177, 0.96), 0.052, (BRONZE, GOLD, LEAF))
+    # Stitched belt case and two arrowhead studs.
+    add_profile(
+        bm,
+        [(0.812, 0.059, 0.032), (0.834, 0.073, 0.055), (0.914, 0.074, 0.054), (0.959, 0.07, 0.045)],
+        [UMBER, LEATHER, BUFF],
+        8,
+        (-0.186, -0.117),
+    )
+    add_facet(
+        bm,
+        [(-0.186, -0.177, 0.94, 0.057), (-0.186, -0.181, 0.897, 0.064), (-0.186, -0.18, 0.86, 0.006)],
+        (1, 0, 0),
+        (0, -1, 0),
+        (BUFF, LEATHER, UMBER),
+    )
+    add_rivet(bm, (-0.186, -0.193, 0.888), 0.012, colors=(BRONZE, GOLD))
+    return build_palette_mesh("Mesh_LeafSkirt", bm, pal)
 
 
-# ---------------------------------------------------------------------------
-# Body: leaf mantle, quiver strap, bracer, belt, skirt flaps, cloak
-# ---------------------------------------------------------------------------
-
-def build_leaf_mantle(mats):
+def cloak(pal):
     bm = bmesh.new()
-    add_loft(bm, [ellipse_ring(0.0, 0.004, 1.480, 0.160, 0.135, segs=16),
-                  ellipse_ring(0.0, 0.008, 1.405, 0.255, 0.180, segs=16, front_bulge=0.02)],
-             cap_bottom=False, cap_top=False, mat_idx=0)
-    for row, (z, rx, ry, n, length, phase) in enumerate(((1.420, 0.250, 0.180, 18, 0.19, 0.0),
-                                                         (1.465, 0.205, 0.152, 15, 0.15, 0.5))):
-        for i in range(n):
-            a = 2 * math.pi * (i + phase) / n
-            ca, sa = math.cos(a), math.sin(a)
-            if sa < -0.80:          # keep the chest (strap, buckle) visible
-                continue
-            base = (ca * rx, sa * ry, z)
-            out = Vector((ca, sa * 0.8, 0.0)).normalized()
-            direction = out * 0.75 + Vector((0.0, 0.0, -0.66))
-            normal = out + Vector((0.0, 0.0, 0.55))
-            add_leaf(bm, base, direction, length * (1.0 + 0.12 * math.sin(i * 2.3)), length * 0.34,
-                     mat=0, droop=0.10, face_normal=normal)
-    return build_mesh_obj("Mesh_LeafMantle", bm, [mats["leaf"]], smooth_angle=45.0)
+    cloth_panel(
+        bm,
+        [
+            (1.452, 0.097, 0.218, 0.006, 0.072),
+            (1.277, 0.171, 0.282, 0.016, 0.066),
+            (1.083, 0.193, 0.294, 0.019, 0.064),
+            (0.747, 0.244, 0.329, 0.03, 0.062),
+            (0.601, 0.278, 0.357, 0.037, 0.053),
+            (0.57, 0.276, 0.355, 0.037, 0.052),
+        ],
+        cols=17,
+        hem_tatters=[
+            0.105,
+            0.052,
+            -0.058,
+            0.033,
+            0.012,
+            -0.099,
+            -0.047,
+            0.013,
+            -0.112,
+            -0.021,
+            0.014,
+            -0.081,
+            -0.031,
+            0.051,
+            -0.009,
+            0.044,
+            0.12,
+        ],
+        mat_idx=PINE,
+        border_mat=MOSS,
+        hem_mat=LEAF,
+        tatter_prev_row=0.94,
+        fold_waves=2.72,
+        x_skew=0.062,
+    )
+    return build_palette_mesh("Mesh_ForestCloak", bm, pal)
 
 
-def build_chest_gear(mats):
-    """Quiver strap from the right shoulder to the left hip + buckle + vest panels."""
+def quiver(pal):
     bm = bmesh.new()
-    add_polyline_trim(bm, [(-0.17, -0.080, 1.43), (-0.08, -0.168, 1.30), (0.04, -0.170, 1.14),
-                           (0.15, -0.140, 1.00), (0.18, -0.06, 0.96)], 0.036, 0.012, 0)
-    bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=0.032, radius2=0.032, depth=0.014,
-                          matrix=Matrix.Translation((-0.025, -0.180, 1.22)) @ Matrix.Rotation(math.radians(90), 4, 'X'))
-    for f in bm.faces[-12:]:
-        f.material_index = 1
-    # Fitted dark jerkin over the tunic, laced up the front, with brass rivets on the sides.
-    jerkin = [(0.985, 0.166, 0.128, 0.012), (1.125, 0.180, 0.134, 0.020), (1.215, 0.207, 0.144, 0.024),
-              (1.310, 0.221, 0.149, 0.026), (1.400, 0.210, 0.139, 0.016)]
-    add_loft(bm, [ellipse_ring(0.0, 0.0, z, rx, ry, segs=16, front_bulge=fb) for z, rx, ry, fb in jerkin],
-             cap_bottom=False, cap_top=False, mat_idx=2)
-    front = [(z, -(ry + fb) - 0.006) for z, rx, ry, fb in jerkin]
+    start = Vector((0.114, 0.27, 0.891))
+    end = Vector((-0.227, 0.236, 1.486))
+    axis = (end - start).normalized()
+    add_tube(
+        bm,
+        [start.lerp(end, t) for t in [0, 0.046, 0.11, 0.66, 0.706, 0.921, 0.96, 1]],
+        [0.052, 0.078, 0.079, 0.086, 0.09, 0.087, 0.094, 0.091],
+        [GOLD, UMBER, LEATHER, BRONZE, LEATHER, GOLD, UMBER],
+        12,
+    )
+    across = Vector((axis.z, 0, -axis.x)).normalized()
+    # An embossed oak leaf, split leather wrapping and two brass ferrules.
+    outward = axis.cross(across).normalized()
+    for t in (0.109, 0.736):
+        add_tube(
+            bm,
+            [start.lerp(end, t + dt) for dt in (-0.023, -0.01, 0.039, 0.052)],
+            [0.094, 0.097, 0.097, 0.094],
+            [GOLD, UMBER, GOLD],
+            12,
+        )
 
-    def front_y(z):
-        for (z0, y0), (z1, y1) in zip(front, front[1:]):
-            if z0 <= z <= z1:
-                return y0 + (y1 - y0) * (z - z0) / (z1 - z0)
-        return front[-1][1]
-    lace = [(0.022 * (1 if k % 2 else -1), front_y(z), z) for k, z in enumerate(
-        [1.37 - 0.045 * i for i in range(8)])]
-    add_polyline_trim(bm, lace, 0.010, 0.008, 3, pad=0.004)
-    for _, s in mirror_sides():
-        for z in (1.06, 1.16, 1.26):
-            bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.011,
-                                       matrix=Matrix.Translation((s * 0.120, front_y(z) + 0.035, z)))
-            for f in bm.faces[-20:]:
-                f.material_index = 1
-    return build_mesh_obj("Mesh_ChestGear", bm, [mats["leather"], mats["brass"], mats["dark_leather"], mats["tunic"]],
-                          smooth_angle=35.0)
+    def ridge(t, x=0):
+        return start.lerp(end, t) + outward * (0.083 + t * 0.01) + across * x
+
+    for s in (-1, 1):
+        for t in (0.228, 0.354, 0.48):
+            add_facet(
+                bm,
+                [(*ridge(t), 0.004), (*ridge(t + 0.063, s * 0.031), 0.016), (*ridge(t + 0.148, s * 0.061), 0.001)],
+                across,
+                outward,
+                (LEAF, MOSS, GOLD),
+                0.008,
+            )
+    add_facet(
+        bm,
+        [(*ridge(0.192), 0.006), (*ridge(0.524), 0.012), (*ridge(0.618), 0.03), (*ridge(0.71), 0.002)],
+        across,
+        outward,
+        (GOLD, BUFF, GOLD),
+        0.014,
+    )
+    for i in range(5):
+        offset = (i - 2) * 0.028
+        base = end + across * offset + Vector((0, 0.027 * (-1) ** i, 0))
+        shaft = axis + across * offset * 1.25
+        tip = base + shaft * (0.261 - 0.018 * (i % 3))
+        add_tube(
+            bm,
+            [base - shaft * 0.046, tip - shaft * 0.11, tip - shaft * 0.009, tip],
+            [0.008, 0.008, 0.007, 0.006],
+            [BUFF, UMBER, GOLD],
+            5,
+        )
+        for s in [-1, 1]:
+            add_facet(
+                bm,
+                [
+                    (*(tip - 0.133 * shaft), 0.002),
+                    (*(tip - 0.071 * shaft + across * s * 0.012), 0.012),
+                    (*(tip - 0.021 * shaft + across * s * 0.016), 0.013),
+                    (*(tip - 0.029 * shaft), 0.002),
+                ],
+                across,
+                (0, -1, 0),
+                (RED, RED, BUFF),
+                0.008,
+            )
+    return build_palette_mesh("Mesh_Quiver", bm, pal, 28)
 
 
-def build_bracer(mats):
-    """Bow-arm bracer on the left forearm with a lime leaf inlay."""
+def bracer(bm, side, s):
+    add_facet(
+        bm,
+        [
+            (s * 0.381, -0.102, 0.86, 0.007),
+            (s * 0.364, -0.1, 0.926, 0.064),
+            (s * 0.345, -0.095, 1.021, 0.072),
+            (s * 0.329, -0.081, 1.082, 0.002),
+        ],
+        (1, 0, 0),
+        (0, -1, 0),
+        (PINE, SHADE, GOLD),
+        0.023,
+    )
+    if side == "L":
+        add_medallion(bm, (0.355, -0.126, 0.968), 0.027, (BRONZE, GOLD, LEAF), 6)
+
+
+def greave(bm, side, s):
+    for z in [0.207, 0.276, 0.396]:
+        width = 0.078 if z < 0.25 else 0.086
+        add_profile(bm, [(z, width, width + 0.008), (z + 0.021, width, width + 0.008)], BUFF, 10, (s * 0.165, 0.012))
+    add_facet(
+        bm,
+        [
+            (s * 0.175, -0.095, 0.172, 0.002),
+            (s * 0.163, -0.093, 0.379, 0.047),
+            (s * 0.156, -0.098, 0.481, 0.068),
+            (s * 0.154, -0.091, 0.545, 0.002),
+        ],
+        (1, 0, 0),
+        (0, -1, 0),
+        (LEATHER, UMBER, BRONZE),
+    )
+    add_rivet(bm, (s * 0.16, -0.114, 0.455), 0.015, colors=(BRONZE, GOLD))
+
+
+def bow(pal):
+    # Cant the bow in the hand so the string passes inside the bracer at full draw.
     bm = bmesh.new()
-    add_loft(bm, [ellipse_ring(0.336, 0.006, 1.050, 0.066, 0.068, segs=12),
-                  ellipse_ring(0.356, -0.010, 0.960, 0.064, 0.066, segs=12),
-                  ellipse_ring(0.374, -0.024, 0.870, 0.052, 0.054, segs=12)], mat_idx=0)
-    for z, x, y, r in ((1.040, 0.337, 0.004, 0.070), (0.880, 0.373, -0.023, 0.057)):
-        add_ring_trim(bm, x, y, z, r, r, width=0.016, thick=0.012, mat=2, segs=12)
-    add_leaf(bm, (0.418, -0.020, 1.010), (0.25, -0.05, -1.0), 0.10, 0.028, mat=1, droop=0.0,
-             face_normal=(1.0, -0.2, 0.0))
-    return build_mesh_obj("Mesh_Bracer", bm, [mats["dark_leather"], mats["glow"], mats["brass"]], smooth_angle=40.0)
+    for sign in (-1, 1):
+        curve = [
+            (0, 0.006, 0.029),
+            (0.076, 0, 0.033),
+            (0.112, -0.01, 0.044),
+            (0.156, -0.035, 0.037),
+            (0.239, -0.057, 0.033),
+            (0.363, -0.023, 0.031),
+            (0.513, 0.082, 0.025),
+            (0.625, 0.163, 0.021),
+            (0.705, 0.169, 0.016),
+            (0.767, 0.102, 0.003),
+        ]
+        path = [(0, sign * y, z) for y, z, _ in curve]
+        add_tube(bm, path, [r for _, _, r in curve], [UMBER, GOLD, BRONZE, LEATHER, BUFF, BUFF, LEATHER, GOLD, BONE], 9)
+        add_tube(bm, [(0.008, sign * y, z - 0.76 * r) for y, z, r in curve[2:9]], 0.008, GOLD, 6)
+        for a in [-1, 1]:
+            add_facet(
+                bm,
+                [
+                    (a * 0.022, sign * 0.081, -0.019, 0.004),
+                    (a * 0.033, sign * 0.165, -0.068, 0.044),
+                    (a * 0.018, sign * 0.25, -0.078, 0.039),
+                    (a * 0.008, sign * 0.379, -0.055, 0.002),
+                ],
+                (0, 0, 1),
+                (a, 0, -0.4),
+                (LEAF, PINE, GOLD),
+                0.015,
+            )
+        add_jewel(bm, (0, sign * 0.694, 0.164), (0.022, 0.022, 0.027), LIME)
+    add_tube(bm, [(0, -0.694, 0.164), (0, 0.694, 0.164)], 0.0045, STRING, 5)
+    return build_palette_mesh("Equip_WardenBow", bm, pal, 32)
 
-
-def build_leg_wraps(mats, side_name, s):
-    """Tan cloth wraps spiralling down the boot shaft."""
-    bm = bmesh.new()
-    for k in range(3):
-        z = 0.46 - 0.11 * k
-        t = (0.535 - z) / 0.385
-        cx = s * (0.158 + 0.012 * t)
-        add_ring_trim(bm, cx, -0.008 + 0.012 * t, z, 0.080 - 0.012 * t, 0.086 - 0.010 * t,
-                      width=0.020, thick=0.008, mat=0, segs=12)
-    return build_mesh_obj(f"Mesh_LegWraps_{side_name}", bm, [mats["leather"]], smooth_angle=40.0)
-
-
-def build_belt(mats):
-    bm = bmesh.new()
-    add_loft(bm, [ellipse_ring(0.0, 0.0, 0.925, 0.178, 0.138, segs=16, front_bulge=0.012),
-                  ellipse_ring(0.0, 0.0, 0.990, 0.174, 0.135, segs=16, front_bulge=0.012)], mat_idx=0)
-    for (x, y, z, sx, sy, sz, rz) in ((0.17, -0.07, 0.87, 0.07, 0.09, 0.10, 20), (0.12, 0.14, 0.88, 0.09, 0.06, 0.10, 0)):
-        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((x, y, z)) @ Matrix.Rotation(math.radians(rz), 4, 'Z')
-                              @ Matrix.Diagonal((sx, sy, sz, 1)))
-        for f in bm.faces[-6:]:
-            f.material_index = 1
-    # Hunting knife on the right hip: sheath + pommel.
-    add_polyline_trim(bm, [(-0.185, -0.050, 0.93), (-0.205, -0.080, 0.70)], 0.045, 0.022, 1, pad=0.0)
-    add_polyline_trim(bm, [(-0.183, -0.047, 0.95), (-0.180, -0.044, 1.04)], 0.026, 0.026, 2, pad=0.0)
-    bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((-0.009, -0.152, 0.958)) @ Matrix.Diagonal((0.05, 0.016, 0.045, 1)))
-    for f in bm.faces[-6:]:
-        f.material_index = 2
-    return build_mesh_obj("Mesh_Belt", bm, [mats["dark_leather"], mats["leather"], mats["brass"]], smooth_angle=35.0)
-
-
-def build_skirt(mats):
-    """Split tunic skirt: front and back flaps with torn hems."""
-    bm = bmesh.new()
-    for base_y, bow in ((-0.150, 0.020), (0.145, 0.025)):
-        sign = -1 if base_y < 0 else 1
-        cloth_panel(bm, rows=[(0.95, base_y, 0.120, 0.004, 0.004), (0.78, base_y + sign * 0.035, 0.135, 0.010, bow),
-                              (0.60, base_y + sign * 0.060, 0.140, 0.014, bow)],
-                    cols=7, thick=0.014, fold_waves=1.5, hem_tatters=[0.0, -0.05, 0.02, -0.07, 0.01, -0.04, 0.0],
-                    mat_idx=0)
-    return build_mesh_obj("Mesh_Skirt", bm, [mats["tunic"]], smooth_angle=45.0)
-
-
-def build_cloak(mats):
-    bm = bmesh.new()
-    cloth_panel(bm, rows=[
-        (1.42, 0.140, 0.170, 0.006, 0.018),
-        (1.15, 0.200, 0.235, 0.018, 0.028),
-        (0.85, 0.255, 0.280, 0.028, 0.036),
-        (0.58, 0.300, 0.300, 0.034, 0.040),
-    ], cols=13, thick=0.016, fold_waves=3.0,
-        hem_tatters=[0.03, -0.12, 0.02, -0.16, 0.04, -0.09, -0.18, 0.02, -0.13, 0.03, -0.10, -0.15, 0.02],
-        tatter_prev_row=0.4)
-    return build_mesh_obj("Mesh_Cloak", bm, [mats["cloak"]], smooth_angle=55.0)
-
-
-def build_quiver(mats):
-    """Back quiver, mouth over the right shoulder, with rust-fletched arrows."""
-    bm = bmesh.new()
-    bot, top = Vector((0.06, 0.235, 0.96)), Vector((-0.17, 0.255, 1.47))
-    axis = (top - bot).normalized()
-    pts = [bot + (top - bot) * t for t in (0.0, 0.08, 0.5, 0.92, 1.0)]
-    _tube(bm, [tuple(p) for p in pts], [0.040, 0.058, 0.060, 0.064, 0.064], 0, segs=10)
-    for t in (0.12, 0.90):
-        c = bot + (top - bot) * t
-        _tube(bm, [tuple(c - axis * 0.016), tuple(c + axis * 0.016)], [0.068, 0.068], 1, segs=10)
-    side = axis.cross(Vector((0.0, 1.0, 0.0))).normalized()
-    for k, (u, v) in enumerate(((-0.025, -0.02), (0.02, -0.015), (0.0, 0.02), (-0.03, 0.022), (0.03, 0.018))):
-        start = top + side * u + Vector((0.0, v, 0.0)) - axis * 0.10
-        tip = start + axis * (0.27 + 0.03 * (k % 2))
-        _tube(bm, [tuple(start), tuple(tip)], [0.007, 0.007], 2, segs=5)
-        for vane in (side, Vector((0.0, 1.0, 0.0))):
-            for sgn in (1, -1):
-                add_leaf(bm, tip - axis * 0.11, axis + vane * sgn * 0.35, 0.10, 0.022, mat=3, droop=0.0,
-                         face_normal=vane.cross(axis))
-    return build_mesh_obj("Mesh_Quiver", bm, [mats["dark_leather"], mats["brass"], mats["wood"], mats["fletch"]],
-                          smooth_angle=40.0)
-
-
-# ---------------------------------------------------------------------------
-# Prop: warden longbow (grip at the origin; limbs along +-Y, string on +Z so it faces the archer
-# once the bow arm is raised at the target)
-# ---------------------------------------------------------------------------
-
-def build_bow(mats):
-    bm = bmesh.new()
-    half = 0.64
-    for sgn in (1.0, -1.0):
-        pts, radii = [], []
-        for k in range(9):
-            t = k / 8
-            y = sgn * half * t
-            z = 0.17 * t ** 1.6 - 0.05 * max(0.0, t - 0.82) / 0.18     # recurve at the tips
-            pts.append((0.0, y, z))
-            radii.append(0.026 * (1.0 - 0.62 * t) + 0.004)
-        _tube(bm, pts, radii, 0, segs=7)
-        # Leaf carvings near the riser and a nock cap at the tip.
-        add_leaf(bm, (0.0, sgn * 0.10, 0.018), (0.0, sgn * 1.0, -0.35), 0.13, 0.04, mat=2, droop=0.0,
-                 face_normal=(1.0, 0.0, 0.0))
-        tip = Vector(pts[-1])
-        bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.014, matrix=Matrix.Translation(tuple(tip)))
-        for f in bm.faces[-20:]:
-            f.material_index = 3
-    # Leather grip wrap.
-    _tube(bm, [(0.0, -0.07, 0.0), (0.0, 0.07, 0.0)], [0.034, 0.034], 1, segs=8)
-    # Glowing string between the nocks.
-    z_tip = 0.17 - 0.05
-    _tube(bm, [(0.0, -half, z_tip), (0.0, half, z_tip)], [0.0045, 0.0045], 2, segs=5)
-    return build_mesh_obj("Equip_WardenBow", bm, [mats["wood"], mats["dark_leather"], mats["glow"], mats["bone"]],
-                          smooth_angle=40.0)
-
-
-# ---------------------------------------------------------------------------
 
 def build(kit, mats):
-    parts = {}
-    parts.update(basic_torso(mats, body_mat="tunic", belt_mat="dark_leather", bulk=0.92, chest=0.95))
-    parts.update(basic_limbs(mats, arm_mat="tunic", forearm_mat="leather", hand_mat="dark_leather",
-                             thigh_mat="trousers", shin_mat="dark_leather", boot_mat="dark_leather", bulk=0.9))
-    parts.update(basic_head(mats, skin_mat="shadow"))
-
-    parts["Eyes"] = (build_eyes(mats), "head")
-    parts["Hood"] = (build_hood(mats), "head")
-    parts["Cowl"] = (build_cowl(mats), "neck")
-    parts["LeafMantle"] = (build_leaf_mantle(mats), "chest")
-    parts["ChestGear"] = (build_chest_gear(mats), "chest")
-    parts["Quiver"] = (build_quiver(mats), "chest")
-    parts["Bracer"] = (build_bracer(mats), "forearm_l")
-    parts["Belt"] = (build_belt(mats), "pelvis")
-    parts["Skirt"] = (build_skirt(mats), "pelvis")
-    parts["Cloak"] = (build_cloak(mats), "cape")
-    for side_name, s in mirror_sides():
-        parts[f"LegWraps_{side_name}"] = (build_leg_wraps(mats, side_name, s), f"shin_{side_name.lower()}")
-
-    return {
-        "parts": parts,
-        "props": [Prop(build_bow(mats), "Socket_Hand_L", (0.392, -0.040, 0.795), (0.0, 0.0, 0.0))],
-    }
+    parts = fitted_limbs(
+        mats,
+        sleeve=PINE,
+        bracer=LEATHER,
+        glove=UMBER,
+        trousers=SHADE,
+        boot=LEATHER,
+        sole=UMBER,
+        trim=BRONZE,
+        bulk=0.94,
+        cuffs=bracer,
+        greaves=greave,
+    )
+    parts.update(
+        Hood=(hood(mats), "head"),
+        Mantle=(mantle(mats), "chest"),
+        Tunic=(tunic(mats), "torso"),
+        Belt=(belt(mats), "pelvis"),
+        Cloak=(cloak(mats), "cape"),
+        Quiver=(quiver(mats), "chest"),
+    )
+    return {"parts": parts, "props": [Prop(bow(mats), "Socket_Hand_L", (0.398, -0.046, 0.758), (0, -49, 0))]}
 
 
 def _aim_up(pose, degrees):
@@ -346,6 +517,9 @@ def _aim_up(pose, degrees):
     for bone in ("UpperArm_L", "UpperArm_R"):
         rx, ry, rz = rots[bone]
         rots[bone] = (rx + degrees, ry, rz)
+    # Pull the string hand away from the rising bow arm after release.
+    rx, ry, rz = rots["UpperArm_R"]
+    rots["UpperArm_R"] = (rx - 14, ry + 21, rz)
     sx, sy, sz = rots["Spine"]
     rots["Spine"] = (sx - degrees * 0.35, sy, sz)
     hx, hy, hz = rots["Head"]
@@ -354,42 +528,65 @@ def _aim_up(pose, degrees):
 
 
 def animate(P):
-    default_animations(P, ANIM_STYLE)
-    rest = ({}, {})
-    # Piercing Arrow: step in, full draw with a forward lean, loose hard.
-    P.keyframes("Piercing_Arrow", [
-        (1, *rest),
-        (8, *archer_draw_pose(1.0, lean=6)),
-        (11, *archer_draw_pose(1.0, release=0.5, lean=8)),
-        (14, *archer_draw_pose(0.95, release=1.0, lean=10)),
-        (24, *archer_draw_pose(0.85, release=1.0, lean=6)),
-        (34, *rest),
-    ])
-    # Hunter's Mark: the string hand points two fingers at the quarry while the bow stays low.
-    point = {"Spine": (4, -10, 0), "Chest": (2, -8, 0), "Head": (-6, 16, 0),
-             "UpperArm_R": (84, 0, -4), "Forearm_R": (4, 0, 0), "Hand_R": (-10, 0, 0),
-             "UpperArm_L": (18, 0, -6), "Forearm_L": (30, 0, -8),
-             "Thigh_L": (10, 0, 5), "Shin_L": (-8, 0, 0), "Thigh_R": (-8, 0, -5), "Shin_R": (-6, 0, 0)}
-    P.keyframes("Hunters_Mark", [(1, *rest), (8, point, {}), (20, point, {}), (30, *rest)])
-    # Snare Volley: draw aimed high and loose the volley into the sky.
-    P.keyframes("Snare_Volley", [
-        (1, *rest),
-        (8, *_aim_up(archer_draw_pose(1.0), 38)),
-        (11, *_aim_up(archer_draw_pose(1.0, release=0.5), 40)),
-        (14, *_aim_up(archer_draw_pose(0.95, release=1.0), 40)),
-        (24, *_aim_up(archer_draw_pose(0.85, release=1.0), 30)),
-        (34, *rest),
-    ])
-    # Heartseeker: a slow, low, fully held draw (1 s cast), then the release.
-    crouch = archer_draw_pose(1.0, lean=10)
-    crouch[1]["Pelvis"] = (0, -0.10, 0)
-    released = archer_draw_pose(0.95, release=1.0, lean=12)
-    released[1]["Pelvis"] = (0, -0.10, 0.02)
-    P.keyframes("Heartseeker", [
-        (1, *rest),
-        (10, *archer_draw_pose(0.7, lean=4)),
-        (26, *crouch),
-        (30, *archer_draw_pose(1.0, release=0.5, lean=12)),
-        (34, *released),
-        (48, *rest),
-    ])
+    def guard(breath):
+        return {
+            "UpperArm_L": (34 - breath, -18, 5),
+            "Forearm_L": (27, -20, -4),
+            "Hand_L": (24, -14, -6),
+            "UpperArm_R": (-9 + breath, 5, -2),
+            "Forearm_R": (21, -4, 4),
+        }
+
+    rest = fitted_animations(P, ANIM_STYLE, guard)
+
+    def draw(amount, release=0, lean=0, elevation=0, stance="lean"):
+        pose = archer_draw_pose(amount, release, lean)
+        if elevation:
+            pose = _aim_up(pose, elevation)
+        return planted_pose(pose[0], stance)
+
+    P.keyframes(
+        "Piercing_Arrow",
+        [
+            (1, *rest),
+            (8, *draw(1, lean=6)),
+            (11, *draw(1, 0.5, 8)),
+            (14, *draw(0.95, 1, 10)),
+            (24, *draw(0.85, 1, 6)),
+            (34, *rest),
+        ],
+    )
+    # Indicate the quarry while keeping the bow out of the way.
+    point = {
+        **guard(0),
+        "Spine": (4, -10, 0),
+        "Chest": (2, -8, 0),
+        "Head": (-6, 16, 0),
+        "UpperArm_R": (84, 0, -4),
+        "Forearm_R": (4, 0, 0),
+        "Hand_R": (-10, 0, 0),
+    }
+    P.keyframes("Hunters_Mark", [(1, *rest), (8, *planted_pose(point)), (20, *planted_pose(point)), (30, *rest)])
+    P.keyframes(
+        "Snare_Volley",
+        [
+            (1, *rest),
+            (8, *draw(1, elevation=38)),
+            (11, *draw(1, 0.5, elevation=40)),
+            (14, *draw(0.95, 1, elevation=40)),
+            (24, *draw(0.85, 1, elevation=30)),
+            (34, *rest),
+        ],
+    )
+    # Heartseeker holds a lower stance for the full one-second wind-up.
+    P.keyframes(
+        "Heartseeker",
+        [
+            (1, *rest),
+            (10, *draw(0.7, lean=4)),
+            (26, *draw(1, lean=10, stance="brace")),
+            (30, *draw(1, 0.5, 12, stance="brace")),
+            (34, *draw(0.95, 1, 12, stance="brace")),
+            (48, *rest),
+        ],
+    )

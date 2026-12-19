@@ -24,6 +24,8 @@ pub const SANDBOX_ROOM_ID: LobbyId = LobbyId(Uuid::nil());
 
 type Clients = HashMap<EntityId, ClientLink>;
 const MAX_ACTIVE_ROOMS: usize = 64;
+/// Practice sessions have their own limit so guests cannot occupy lobby slots.
+const MAX_PLAYGROUNDS: usize = 16;
 const ROOM_CMD_CHANNEL_CAP: usize = 256;
 /// A lobby room nobody has been connected to for this long ends (its loot is flushed first).
 pub const ROOM_IDLE_SECS: f32 = 90.0;
@@ -49,6 +51,9 @@ pub enum RoomError {
 impl RoomError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Sim(SimError::NotPlayground) => "not_playground",
+            Self::Sim(SimError::PlaygroundRestricted) => "playground_restricted",
+            Self::Sim(SimError::InvalidPlayground) => "invalid_playground",
             Self::Sim(SimError::UnknownZone(_)) => "unknown_zone",
             Self::Sim(SimError::UnknownClass(_)) => "unknown_class",
             Self::Sim(SimError::RoomFull { .. }) => "room_full",
@@ -121,6 +126,7 @@ enum RoomCommand {
 #[derive(Debug, Clone)]
 pub struct RoomHandle {
     pub room_id: LobbyId,
+    playground: bool,
     cmd_tx: mpsc::Sender<RoomCommand>,
 }
 
@@ -292,7 +298,7 @@ impl RoomManager {
         }
         {
             let rooms = self.rooms.read().await;
-            if let Some(handle) = rooms.get(&room_id).filter(|h| h.is_running()) {
+            if let Some(handle) = rooms.get(&room_id).filter(|h| h.is_running() && !h.playground) {
                 return Ok(handle.clone());
             }
         }
@@ -305,9 +311,12 @@ impl RoomManager {
         // Rooms end on their own (idle, lobby closed); forget their handles.
         rooms.retain(|_, handle| handle.is_running());
         if let Some(handle) = rooms.get(&room_id) {
+            if handle.playground {
+                return Err(RoomError::RoomClosed);
+            }
             return Ok(handle.clone());
         }
-        if rooms.len() >= MAX_ACTIVE_ROOMS {
+        if rooms.values().filter(|h| !h.playground).count() >= MAX_ACTIVE_ROOMS {
             return Err(RoomError::TooManyRooms {
                 max_rooms: MAX_ACTIVE_ROOMS,
             });
@@ -322,6 +331,23 @@ impl RoomManager {
             self.loot_sink.clone(),
         )?;
         rooms.insert(room_id, handle.clone());
+        Ok(handle)
+    }
+
+    /// A fresh, unaddressable room for exactly one guest socket. It never gets a loot sink.
+    pub async fn open_playground(&self) -> Result<RoomHandle, RoomError> {
+        let mut rooms = self.rooms.write().await;
+        if self.is_stopping() {
+            return Err(RoomError::Stopping);
+        }
+        rooms.retain(|_, handle| handle.is_running());
+        if rooms.values().filter(|h| h.playground).count() >= MAX_PLAYGROUNDS {
+            return Err(RoomError::TooManyRooms { max_rooms: MAX_PLAYGROUNDS });
+        }
+        let id = LobbyId::new_v4();
+        let sim = RoomSim::new_playground(id, Arc::clone(&self.registry), seed_from_lobby_id(id))?;
+        let handle = start_room(sim, self.config.tick_rate_hz, None);
+        rooms.insert(id, handle.clone());
         Ok(handle)
     }
 
@@ -352,11 +378,17 @@ fn spawn_room_actor(
 ) -> Result<RoomHandle, RoomError> {
     let seed = seed_from_lobby_id(room_id);
     let sim = RoomSim::new(room_id, zone_id, lobby_config, registry, seed)?;
+    Ok(start_room(sim, tick_rate_hz, loot_sink))
+}
+
+fn start_room(sim: RoomSim, tick_rate_hz: u16, loot_sink: Option<LootSink>) -> RoomHandle {
+    let room_id = sim.room_id;
+    let playground = sim.is_playground();
     let (cmd_tx, cmd_rx) = mpsc::channel(ROOM_CMD_CHANNEL_CAP);
 
     tokio::spawn(run_room_loop(sim, tick_rate_hz, cmd_rx, loot_sink));
 
-    Ok(RoomHandle { room_id, cmd_tx })
+    RoomHandle { room_id, playground, cmd_tx }
 }
 
 fn seed_from_lobby_id(room_id: LobbyId) -> u64 {
@@ -382,7 +414,8 @@ async fn run_room_loop(
     // The shared sandbox reopens fresh (home zone, camps, dummy) whenever its last player leaves.
     let mut sandbox_visited = false;
     // Lobby rooms report to Layer 1, end when the host closes the lobby or when they sit empty.
-    let is_lobby = sim.room_id != SANDBOX_ROOM_ID;
+    let is_playground = sim.is_playground();
+    let is_lobby = sim.room_id != SANDBOX_ROOM_ID && !is_playground;
     let inbox = Arc::new(RoomInbox::default());
     let mut since_heartbeat = ROOM_HEARTBEAT_SECS;
     let mut idle_secs = 0.0_f32;
@@ -408,9 +441,21 @@ async fn run_room_loop(
                     let _ = done_tx.send(());
                     break;
                 }
+                let ends_if_empty = is_playground && matches!(cmd, RoomCommand::Join { .. } | RoomCommand::Leave { .. });
                 handle_room_command(&mut sim, tick_rate_hz, &mut clients, cmd);
+                if ends_if_empty && clients.is_empty() {
+                    break;
+                }
             }
             _ = ticker.tick() => {
+                if is_playground && clients.is_empty() {
+                    // A cancelled handshake or a dropped writer must release its slot too.
+                    idle_secs += dt_secs;
+                    if sandbox_visited || idle_secs >= 5.0 {
+                        break;
+                    }
+                    continue;
+                }
                 let town_changes = inbox.take_changes();
                 if !town_changes.is_empty() {
                     sim.apply_town_changes(town_changes);
@@ -681,6 +726,23 @@ fn remove_client(
 mod tests {
     use super::*;
     use crate::config::resolve_default_data_dir;
+
+    #[tokio::test]
+    async fn full_playground_pool_leaves_capacity_for_lobbies_and_sandbox() {
+        let registry = Arc::new(GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap());
+        let rooms = RoomManager::new(registry, ServerConfig::default()).unwrap();
+        for _ in 0..MAX_PLAYGROUNDS {
+            rooms.open_playground().await.unwrap();
+        }
+        assert!(matches!(
+            rooms.open_playground().await,
+            Err(RoomError::TooManyRooms { max_rooms: MAX_PLAYGROUNDS })
+        ));
+        rooms.get_or_create_room(LobbyId::new_v4(), None).await.unwrap();
+        rooms.get_or_create_room(SANDBOX_ROOM_ID, None).await.unwrap();
+        rooms.shutdown().await;
+        assert!(matches!(rooms.open_playground().await, Err(RoomError::Stopping)));
+    }
 
     #[tokio::test]
     async fn no_room_opens_once_shutdown_starts() {

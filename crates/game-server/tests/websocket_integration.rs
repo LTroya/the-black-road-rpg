@@ -897,3 +897,154 @@ async fn a_flooding_client_is_told_and_disconnected() {
     assert!(told, "the client learns why it was dropped");
     assert!(closed, "the socket is closed after the notice");
 }
+
+#[tokio::test]
+async fn private_playgrounds_are_isolated_from_each_other_and_sandbox_then_end_on_close() {
+    use rpg_core::protocol::{PlaygroundAction, PracticeEncounter};
+
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        ..ServerConfig::default()
+    };
+    let (listener, router, rooms) = start_server(config).await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let hello = ClientMessage::Hello {
+        display_name: "Guest".into(),
+        class_id: "warlock".into(),
+        level: Some(10),
+        room_id: None,
+        join_token: None,
+    };
+    let (mut a, _) = connect_async(format!("{url}/playground")).await.unwrap();
+    let (mut b, _) = connect_async(format!("{url}/playground")).await.unwrap();
+    send_json(&mut a, &hello).await;
+    send_msgpack(&mut b, &hello).await;
+    let ServerMessage::Welcome {
+        room_id: first,
+        your_entity_id,
+        playground: Some(view),
+        ..
+    } = recv_json(&mut a).await
+    else {
+        panic!("expected a playground")
+    };
+    assert_eq!(view.encounter, PracticeEncounter::Targets);
+    let ServerMessage::Welcome {
+        room_id: second,
+        playground: Some(_),
+        ..
+    } = recv_msgpack(&mut b).await
+    else {
+        panic!("expected a second playground")
+    };
+    assert_ne!(first, second);
+    assert!(rooms.get_or_create_room(first, None).await.is_err());
+
+    let start = ClientMessage::Intent {
+        intent: ClientIntent::Playground {
+            command: PlaygroundAction::Restart {
+                class_id: "magician".into(),
+                level: 6,
+                encounter: PracticeEncounter::Boss,
+                phase: 2,
+            },
+        },
+    };
+    send_json(&mut a, &start).await;
+    let mut restarted = false;
+    for _ in 0..30 {
+        if let ServerMessage::Welcome {
+            your_entity_id: id,
+            playground: Some(view),
+            entities,
+            ..
+        } = recv_json(&mut a).await
+        {
+            assert_eq!(id, your_entity_id);
+            assert_eq!(view.encounter, PracticeEncounter::Boss);
+            assert!(!view.free_cast);
+            assert_eq!(view.start_phase, 2);
+            assert_eq!(entities.len(), 2);
+            restarted = true;
+            break;
+        }
+    }
+    assert!(restarted);
+    let ServerMessage::Snapshot(snapshot) = recv_msgpack(&mut b).await else {
+        panic!()
+    };
+    assert_eq!(snapshot.entities.len(), 4);
+    let (mut sandbox, _) = connect_async(&url).await.unwrap();
+    send_json(&mut sandbox, &hello).await;
+    assert!(matches!(
+        recv_json(&mut sandbox).await,
+        ServerMessage::Welcome {
+            playground: None,
+            ..
+        }
+    ));
+    send_json(&mut sandbox, &start).await;
+    let mut refused = false;
+    for _ in 0..30 {
+        if let ServerMessage::Error { code, .. } = recv_json(&mut sandbox).await {
+            assert_eq!(code, "not_playground");
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused);
+    a.close(None).await.unwrap();
+    b.close(None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while rooms.list_rooms().await.len() != 1 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .expect("closing the two sockets should leave only the shared sandbox");
+}
+
+#[tokio::test]
+async fn playground_rejects_join_tickets_room_ids_and_token_only_servers() {
+    for (room_id, join_token, restricted, expected) in [
+        (
+            Some(LobbyId::new_v4()),
+            None,
+            false,
+            "playground_guest_only",
+        ),
+        (
+            None,
+            Some("ticket".to_owned()),
+            false,
+            "playground_guest_only",
+        ),
+        (None, None, true, "missing_join_token"),
+    ] {
+        let addr = spawn_test_server_with(ServerConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            require_join_token: restricted,
+            ..ServerConfig::default()
+        })
+        .await;
+        let (mut socket, _) = connect_async(format!("ws://{addr}/ws/playground"))
+            .await
+            .unwrap();
+        send_json(
+            &mut socket,
+            &ClientMessage::Hello {
+                display_name: "Visitor".into(),
+                class_id: "cleric".into(),
+                level: None,
+                room_id,
+                join_token,
+            },
+        )
+        .await;
+        let ServerMessage::Error { code, .. } = recv_json(&mut socket).await else {
+            panic!()
+        };
+        assert_eq!(code, expected);
+    }
+}

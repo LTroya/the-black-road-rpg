@@ -338,7 +338,10 @@ impl RoomSim {
             }
             if !member_def.phases.is_empty() {
                 let member_def = member_def.clone();
-                self.enter_phase(member, &member_def, 0);
+                let phase = self.playground.as_ref()
+                    .filter(|_| state.boss_id.is_some())
+                    .map_or(0, |p| usize::from(p.start_phase - 1));
+                self.enter_phase(member, &member_def, phase);
             }
         }
     }
@@ -603,10 +606,17 @@ impl RoomSim {
                 }
                 return;
             }
-            // Home: full reset.
+            // A playground that starts partway through a fight resets to the same breakpoint.
             e.statuses.clear();
             e.refresh_stats(registry);
             e.hp = e.stats.max_hp;
+            if let Some(practice) = &self.playground
+                && let Some(state) = e.enemy()
+                && state.boss_id.is_some()
+                && let Some(def) = registry.monsters.get(&state.monster_id)
+            {
+                e.hp *= super::playground::starting_health(def, practice.start_phase);
+            }
             e.move_target = None;
             if let Some(state) = e.enemy_mut() {
                 state.evading = false;
@@ -842,6 +852,13 @@ impl RoomSim {
         let mut respawn_players = Vec::new();
 
         for e in self.entities.values_mut() {
+            // Practice patients stay wounded or down until the player intervenes. A defeat
+            // in the boss arena waits for a deliberate retry, not a timed respawn.
+            if self.playground.is_some() && e.is_player()
+                && (e.id != super::playground::HERO || !e.is_alive())
+            {
+                continue;
+            }
             if e.is_alive() {
                 e.dead_secs = 0.0;
                 e.since_damaged_secs += dt;
@@ -1006,7 +1023,7 @@ impl RoomSim {
         for summon in orphaned {
             self.dismiss_summon(summon);
         }
-        if let Some(participants) = loot_participants {
+        if let Some(participants) = loot_participants && !self.is_playground() {
             self.award_loot(target, participants);
         }
     }

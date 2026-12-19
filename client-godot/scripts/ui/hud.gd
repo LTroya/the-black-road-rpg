@@ -7,6 +7,7 @@ signal connect_ws_requested(url: String, wire_format: GameTransport.WireFormat, 
 signal start_mock_requested(hello_options: Dictionary)
 signal hero_class_changed(hello_options: Dictionary)
 signal disconnect_requested()
+signal playground_requested()
 ## Potion belt button `index` (0-3) was clicked.
 signal consumable_slot_clicked(index: int)
 signal ability_slot_clicked(slot: String)
@@ -101,6 +102,14 @@ func _ready() -> void:
 func set_default_ws_url(url: String) -> void:
 	if _url_input != null:
 		_url_input.text = url
+
+
+func show_game_controls(shown: bool) -> void:
+	_hud_root.visible = shown
+
+
+func clear_floating_text() -> void:
+	UiKit.clear(_floating_layer)
 
 
 func set_available_classes(classes: Array) -> void:
@@ -890,6 +899,11 @@ func _build_top_bar(root: Control) -> void:
 	mock_btn.text = "Local Mock"
 	mock_btn.pressed.connect(func() -> void: start_mock_requested.emit(get_hello_options()))
 	dev.add_child(mock_btn)
+
+	var practice_btn := UiKit.button("Playground")
+	practice_btn.tooltip_text = "Practice in a private room with a temporary hero"
+	practice_btn.pressed.connect(func() -> void: playground_requested.emit())
+	dev.add_child(practice_btn)
 
 	var dc_btn := Button.new()
 	dc_btn.text = "Disconnect"

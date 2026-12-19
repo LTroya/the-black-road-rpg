@@ -1,0 +1,52 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/playground_props.gd" id="1_props"]
+[ext_resource type="Shader" path="res://assets/shaders/practice_floor.gdshader" id="2_floor"]
+
+[sub_resource type="Environment" id="Environment_arena"]
+background_mode = 1
+background_color = Color(0.07, 0.09, 0.12, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.68, 0.77, 0.94, 1)
+ambient_light_energy = 0.44
+tonemap_mode = 2
+
+[sub_resource type="ShaderMaterial" id="Material_floor"]
+shader = ExtResource("2_floor")
+
+[sub_resource type="PlaneMesh" id="Floor"]
+size = Vector2(100, 100)
+
+[sub_resource type="BoxShape3D" id="Walkable"]
+size = Vector3(100, 0.2, 100)
+
+[node name="PracticeCourt" type="Node3D"]
+script = ExtResource("1_props")
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_arena")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-47, -38, 0)
+light_color = Color(1, 0.87, 0.73, 1)
+light_energy = 0.84
+shadow_enabled = true
+shadow_bias = 0.05
+directional_shadow_max_distance = 36.0
+
+[node name="Rim" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-24, 153, 0)
+light_color = Color(0.62, 0.79, 1, 1)
+light_energy = 0.26
+
+[node name="Ground" type="StaticBody3D" parent="." groups=["walkable_ground"]]
+collision_layer = 1
+collision_mask = 0
+
+[node name="Slate" type="MeshInstance3D" parent="Ground"]
+mesh = SubResource("Floor")
+material_override = SubResource("Material_floor")
+
+[node name="FloorCollision" type="CollisionShape3D" parent="Ground"]
+position = Vector3(0, -0.1, 0)
+shape = SubResource("Walkable")

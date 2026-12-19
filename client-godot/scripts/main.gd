@@ -82,6 +82,8 @@ var control_plane: ControlPlaneApi = null
 var online_panel: OnlinePanel = null
 var character_window: CharacterWindow = null
 var travel_menu: TravelMenu = null
+var playground: PlaygroundHUD = null
+var _return_to_mock := false
 ## `Welcome.waypoint` of the current zone (`{}` = no stone) and its dais.
 var _waypoint: Dictionary = {}
 var _waypoint_stone: WaypointStone = null
@@ -111,7 +113,8 @@ const MAP_REFRESH_SECS := 0.1
 
 
 func _ready() -> void:
-	zone_manager.ensure_zone_loaded(ZoneManager.DEFAULT_ZONE_ID)
+	var practice_launch := OS.has_feature("web") or OS.get_cmdline_user_args().has("--playground")
+	zone_manager.ensure_zone_loaded("playground" if practice_launch else ZoneManager.DEFAULT_ZONE_ID)
 	input_controller.camera = iso_camera.get_camera()
 	hud.set_available_classes(_load_class_choices())
 
@@ -133,7 +136,9 @@ func _ready() -> void:
 	var wire_fmt := GameTransport.WireFormat.MSGPACK if cli_fmt == "msgpack" else GameTransport.WireFormat.JSON
 	hud.set_default_ws_url(initial_url)
 
-	if not force_mock and (is_exported_build or not cli_ws.is_empty() or not env_url.is_empty()):
+	if practice_launch:
+		_start_playground(_get_cli_arg_value("--class="), 10)
+	elif not force_mock and (is_exported_build or not cli_ws.is_empty() or not env_url.is_empty()):
 		_connect_websocket(initial_url, wire_fmt, hud.get_hello_options())
 	else:
 		# Default to Local 30Hz Mock when launched in editor/headless without a game-server URL,
@@ -144,6 +149,25 @@ func _ready() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
+		return
+	if playground != null:
+		if key.ctrl_pressed or key.meta_pressed or key.alt_pressed:
+			return
+		match key.keycode:
+			KEY_C:
+				if playground.ready_to_play:
+					_set_practice_hud(not hud.visible)
+					get_viewport().set_input_as_handled()
+			KEY_ESCAPE:
+				if not hud.visible:
+					_set_practice_hud(true)
+					get_viewport().set_input_as_handled()
+			KEY_F:
+				playground.reset_fight()
+				get_viewport().set_input_as_handled()
+			KEY_H:
+				playground.refill()
+				get_viewport().set_input_as_handled()
 		return
 	if key.is_action_pressed("toggle_map"):
 		hud.toggle_full_map()
@@ -190,6 +214,8 @@ func _start_pending_walk() -> void:
 
 
 func _process(delta: float) -> void:
+	if playground != null:
+		return
 	if (_walking_to_waypoint or not _walking_to_altar.is_empty()) and Time.get_ticks_msec() / 1000.0 > _walk_expires_at:
 		_cancel_pending_walks()
 	_update_waypoint_proximity()
@@ -237,6 +263,8 @@ func _wire_input() -> void:
 func _wire_hud() -> void:
 	hud.connect_ws_requested.connect(_connect_websocket)
 	hud.start_mock_requested.connect(_start_local_mock)
+	hud.playground_requested.connect(func() -> void:
+		_start_playground(str(hud.get_hello_options().class_id), hud.get_sandbox_level()))
 	hud.hero_class_changed.connect(_on_hero_class_changed)
 	hud.disconnect_requested.connect(_disconnect_active)
 	hud.ability_slot_clicked.connect(func(slot: String) -> void: input_controller.trigger_ability_slot(slot))
@@ -292,8 +320,98 @@ func _setup_online() -> void:
 	online_panel.lobby_changed.connect(func(l: Dictionary) -> void: character_window.set_lobby(l))
 	online_panel.enter_world_requested.connect(_enter_online_world)
 	control_plane.session_changed.connect(func(_account: Dictionary) -> void: _refresh_account_label())
-	if not OS.has_feature("headless"):
+	if not OS.has_feature("headless") and not OS.has_feature("web"):
 		control_plane.restore_session()
+
+
+func _start_playground(class_id: String, level: int) -> void:
+	if playground != null:
+		return
+	if not _online_join.is_empty() and _active_transport != null and _active_transport.is_transport_connected():
+		hud.push_combat_log("Leave your match before opening the playground.")
+		return
+	_return_to_mock = _active_transport == mock_transport
+	_disconnect_active()
+	online_panel.hide()
+	character_window.hide()
+	travel_menu.hide()
+	hud.set_full_map_visible(false)
+	hud.show_game_controls(false)
+	iso_camera.set_practice_view(true)
+	zone_manager.ensure_zone_loaded("playground")
+	playground = PlaygroundHUD.new()
+	hud.add_child(playground)
+	playground.setup(_load_class_choices(), class_id, level)
+	playground.leave_requested.connect(_leave_playground)
+	playground.reconnect_requested.connect(_connect_playground)
+	playground.skill_clicked.connect(_practice_skill_clicked)
+	playground.effects_toggled.connect(_set_practice_effects)
+	playground.command_requested.connect(func(command: Dictionary) -> void:
+		if not ws_transport.send_intent(Protocol.intent_playground(command)):
+			playground.disconnected("Connection lost. Open a fresh room to continue."))
+	_connect_playground()
+
+
+func _connect_playground() -> void:
+	var url := hud.get_ws_url().trim_suffix("/").trim_suffix("/playground") + "/playground"
+	var hello := {"display_name": "Practice", "class_id": playground.current_class, "level": playground.level}
+	_connect_websocket(url, hud.get_wire_format(), hello)
+
+
+func _leave_playground() -> void:
+	_set_practice_hud(true)
+	if OS.has_feature("web"):
+		var slug := str(playground.hero_data(playground.current_class).get("slug", ""))
+		_web_message("heroes", slug)
+		return
+	_disconnect_active()
+	playground.queue_free()
+	playground = null
+	hud.show_game_controls(true)
+	iso_camera.set_practice_view(false)
+	if _return_to_mock:
+		_start_local_mock(hud.get_hello_options())
+	else:
+		_connect_websocket(hud.get_ws_url(), hud.get_wire_format(), hud.get_hello_options())
+
+
+func _web_message(action: String, slug: String) -> void:
+	if OS.has_feature("web"):
+		var window := JavaScriptBridge.get_interface("window")
+		window.parent.postMessage("black-road:" + action + ":" + slug, window.location.origin)
+
+
+## A clean shot keeps spell visuals and warning circles. Keyboard aiming stays live.
+func _set_practice_hud(shown: bool) -> void:
+	hud.visible = shown
+	for entity in _entities.values():
+		entity.show_markers(shown)
+
+
+func _set_practice_effects(enabled: bool) -> void:
+	for entity in _entities.values():
+		entity.show_status_effects = enabled
+	for child in vfx_root.get_children():
+		if child is AbilityVfx:
+			child.visible = enabled
+
+
+func _practice_skill_clicked(slot: String) -> void:
+	# The cursor is over the HUD. Aim at the selection instead of the floor beneath the button.
+	var target: WorldEntity = _entities.get(_selected_entity_id)
+	if target == null or target == _entities.get(_local_entity_id):
+		target = _practice_target()
+	if target != null:
+		_on_cast_ability_requested(slot, target.entity_id, target.position)
+	elif _entities.has(_local_entity_id):
+		_on_cast_ability_requested(slot, 0, _entities[_local_entity_id].position)
+
+
+func _practice_target(fallen := false) -> WorldEntity:
+	for entity in _entities.values():
+		if entity.entity_id != _local_entity_id and (entity.hp <= 0) == fallen:
+			return entity
+	return null
 
 
 func _toggle_online_panel() -> void:
@@ -394,6 +512,9 @@ func _on_transport_disconnected(reason: String, transport: GameTransport) -> voi
 	hud.set_connection_state(false, "Disconnected", false)
 	hud.push_combat_log("[color=#e88a68]Disconnected:[/color] %s" % reason)
 	character_window.in_live_room = false
+	if playground != null:
+		_set_practice_hud(true)
+		playground.disconnected("Disconnected. Open a new private room to continue.")
 
 
 func _on_transport_error(message: String, transport: GameTransport) -> void:
@@ -401,10 +522,20 @@ func _on_transport_error(message: String, transport: GameTransport) -> void:
 		return
 	hud.set_connection_state(false, "Connection Error", false)
 	hud.push_combat_log("[color=#ff6464]Connection error:[/color] %s" % message)
+	if playground != null:
+		_set_practice_hud(true)
+		playground.disconnected("Could not connect to the practice server.")
 
 
 func _on_server_error(code: String, message: String, transport: GameTransport) -> void:
 	if transport != _active_transport:
+		return
+	if playground != null:
+		if not playground.ready_to_play or ROOM_GOODBYE_TEXT.has(code):
+			_set_practice_hud(true)
+			playground.disconnected(message)
+		else:
+			playground.show_notice(str(CAST_ERROR_TEXT.get(code, message)), PlaygroundHUD.DANGER)
 		return
 	if ROOM_GOODBYE_TEXT.has(code):
 		_on_room_goodbye(code)
@@ -469,6 +600,17 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 	if local_ent != null:
 		iso_camera.set_follow_target(local_ent)
 		hud.update_player_vitals(local_ent)
+	if playground != null:
+		var setup: Dictionary = welcome.get("playground", {})
+		if setup.is_empty() or local_ent == null:
+			playground.disconnected("This server has no practice room.")
+			return
+		playground.welcome(setup, local_ent, local_desc)
+		var preferred := _practice_target()
+		if preferred != null:
+			_on_select_entity_requested(preferred.entity_id)
+		iso_camera.set_camera_locked(true)
+		_web_message("ready", str(playground.hero_data(playground.current_class).get("slug", "")))
 
 	_set_waypoint(welcome.get("waypoint", {}))
 	_set_altars(welcome.get("altars", []))
@@ -533,13 +675,15 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	if local_ent != null:
 		iso_camera.set_follow_target(local_ent)
 	input_controller.hero = local_ent
-	hud.update_player_vitals(local_ent)
-	hud.update_target_vitals(_entities.get(_selected_entity_id, null))
-	hud.update_party(_party_members())
 	var boss := _zone_boss()
-	hud.update_boss_bar(boss, str(_boss_phases.get(boss.entity_id, "")) if boss != null else "")
-
 	var events: Array = snapshot.get("events", [])
+	if playground != null:
+		playground.update_combat(local_ent, _entities.get(_selected_entity_id), boss, events)
+	else:
+		hud.update_player_vitals(local_ent)
+		hud.update_target_vitals(_entities.get(_selected_entity_id, null))
+		hud.update_party(_party_members())
+		hud.update_boss_bar(boss, str(_boss_phases.get(boss.entity_id, "")) if boss != null else "")
 	# Ability damage arrives before its `ability_resolved`; remember those casters so only true
 	# auto-attacks get the ranged bolt.
 	_ability_casters_this_tick.clear()
@@ -557,7 +701,7 @@ func _zone_boss() -> WorldEntity:
 	if hero == null:
 		return null
 	var best: WorldEntity = null
-	var best_dist := BOSS_BAR_RANGE
+	var best_dist := INF if playground != null else BOSS_BAR_RANGE
 	for ent in _entities.values():
 		if not is_instance_valid(ent) or ent.rank != "boss" or ent.hp <= 0.0:
 			continue
@@ -597,8 +741,12 @@ func _get_or_spawn_entity(eid: int, raw_ent: Dictionary) -> WorldEntity:
 	var desc: Dictionary = _descriptors.get(eid, raw_ent)
 	var role := _resolve_visual_role(eid, desc)
 	var label := str(desc.get("display_name", ""))
+	node.show_nameplate = playground == null or desc.get("rank", "") != "boss"
 	node.configure(eid, role, label, str(desc.get("visual_rig_id", "")), str(desc.get("rank", "")))
+	if playground != null and not hud.visible:
+		node.show_markers(false)
 	node.render_clock = _snapshot_clock
+	node.show_status_effects = playground == null or playground.effects_enabled
 	_entities[eid] = node
 	return node
 
@@ -612,6 +760,7 @@ func _despawn_entity(eid: int) -> void:
 	_descriptors.erase(eid)
 	if _selected_entity_id == eid:
 		_selected_entity_id = 0
+		iso_camera.practice_focus = null
 		hud.update_target_vitals(null)
 	if _hovered_entity_id == eid:
 		_hovered_entity_id = 0
@@ -651,7 +800,7 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			# A damage-over-time tick is the curse eating the target, not a new swing or shot.
 			if src_ent != null and not periodic:
 				src_ent.trigger_attack_feedback()
-				if tgt_ent != null and src_ent.is_ranged_attacker() and not _ability_casters_this_tick.has(src_id):
+				if tgt_ent != null and src_ent.is_ranged_attacker() and not _ability_casters_this_tick.has(src_id) and (playground == null or playground.effects_enabled):
 					AbilityVfx.spawn_bolt(vfx_root, src_ent.get_cast_origin(), tgt_ent.get_head_world_position() - Vector3.UP * 0.5, RANGED_BOLT_COLOR)
 			if tgt_ent != null:
 				tgt_ent.trigger_hit_feedback(is_crit, not periodic)
@@ -688,7 +837,7 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			if caster != null:
 				caster.trigger_cast_feedback(ability_id)
 			var cast_time := float(ev.get("cast_time_secs", 0.0))
-			if cast_time > 0.0 and not info.is_empty():
+			if cast_time > 0.0 and not info.is_empty() and (playground == null or playground.effects_enabled):
 				_clear_cast_vfx(caster_id, false)
 				var at := _cast_target_world_pos(ev.get("target", {}), caster)
 				_cast_vfx[caster_id] = AbilityVfx.spawn_cast(vfx_root, str(info.get("vfx_id", "")), at, float(info.get("radius", 0.0)), cast_time)
@@ -697,6 +846,8 @@ func _handle_combat_event(ev: Dictionary) -> void:
 		"ability_resolved":
 			var caster_id := int(ev.get("caster", 0))
 			_clear_cast_vfx(caster_id, false)
+			if playground != null and not playground.effects_enabled:
+				return
 			var target_positions: Array = []
 			for tid in ev.get("targets", []):
 				var t: WorldEntity = _entities.get(int(tid), null)
@@ -1151,6 +1302,8 @@ func _on_attack_entity_requested(entity_id: int) -> void:
 		return
 	if entity_id == _local_entity_id:
 		return
+	if playground != null and _entities.has(entity_id) and _entities[entity_id].visual_role == WorldEntity.VisualRole.ALLY:
+		return
 	_cancel_pending_walks()
 	_active_transport.send_intent(Protocol.intent_attack_entity(entity_id))
 	var ent: WorldEntity = _entities.get(entity_id, null)
@@ -1175,6 +1328,8 @@ func _on_select_entity_requested(entity_id: int) -> void:
 	var next: WorldEntity = _entities.get(_selected_entity_id, null)
 	if next != null:
 		next.set_selected(true)
+	if playground != null:
+		iso_camera.practice_focus = next
 	hud.update_target_vitals(next)
 
 
@@ -1197,6 +1352,17 @@ func _on_cast_ability_requested(slot: String, hovered_entity_id: int, ground_pos
 	# Area/direction abilities aim at the cursor, single-target ones prefer the selection.
 	var hero: WorldEntity = _entities.get(_local_entity_id, null)
 	var info: Dictionary = hero.ability_for_slot(slot) if hero != null else {}
+	if playground != null and get_viewport().gui_get_hovered_control() != null and hovered_entity_id == 0:
+		hovered_entity_id = _selected_entity_id
+	if playground != null and info.get("target_type") == "single_ally" and playground.encounter == "allies":
+		var dead := bool(playground.spells.get(info.get("ability_id", ""), {}).get("targets_fallen", false))
+		var patient: WorldEntity = _entities.get(hovered_entity_id)
+		if patient == null:
+			patient = _entities.get(_selected_entity_id)
+		if patient == null or (patient.hp <= 0) != dead:
+			patient = _practice_target(dead)
+		if patient != null:
+			hovered_entity_id = patient.entity_id
 	var aims_at_ground := str(info.get("target_type", "")) in ["ground_aoe", "cone", "skillshot_line"]
 	var target: Dictionary
 	if hovered_entity_id > 0 and hovered_entity_id != _local_entity_id:
@@ -1272,6 +1438,10 @@ func _clear_cast_vfx(caster_id: int, animate: bool) -> void:
 
 
 func _clear_world_entities() -> void:
+	input_controller.reset_orders()
+	iso_camera.practice_focus = null
+	hud.clear_floating_text()
+	UiKit.clear(vfx_root)
 	hud.set_quests([])
 	for caster_id in _cast_vfx.keys():
 		_clear_cast_vfx(caster_id, false)

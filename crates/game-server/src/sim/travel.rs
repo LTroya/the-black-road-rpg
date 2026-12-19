@@ -32,6 +32,7 @@ impl RoomSim {
     pub fn welcome_for(&self, entity: EntityId, tick_rate_hz: u16) -> ServerMessage {
         ServerMessage::Welcome {
             your_entity_id: entity,
+            playground: self.playground.clone(),
             tick_rate_hz,
             zone_id: self.zone_id.clone(),
             room_id: self.room_id,

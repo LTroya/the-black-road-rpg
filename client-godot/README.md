@@ -24,6 +24,24 @@ Stylized low-poly 3D Godot 4 thin client for **Black Road RPG** (Milestone 1: *"
    ```
    Or open in the Godot 4 Editor (`godot --path client-godot`), press Play, pick your Hero Name / Class / Format (`JSON` or `MsgPack`) in the top bar, and click **Connect WS**.
 
+### Combat playground
+
+Open the [playground](https://blackroad.brokenbutfine.xyz/playground) in a desktop browser with WebGL 2, or select **Try in playground** on a hero in the [gallery](https://blackroad.brokenbutfine.xyz/heroes). The **Heroes** button takes you back to the current class. The desktop client has a **Playground** button in the sandbox bar. Each session uses a temporary hero and the real game server. Leaving discards the session. Your account, inventory and campaigns stay untouched.
+
+- **Targets** gives you three dummies for single-target, line and area attacks. **Allies** starts two wounded, debuffed allies and one fallen ally for heals, dispels and resurrection. The Cleric starts here.
+- **Boss fight** starts the Mossback Golem at solo strength. Select a phase to repeat its mechanics. Normal costs and cooldowns apply by default. **Death guard** keeps the hero at a minimum of 1 HP. Select **Reset** after defeat or victory.
+- Choose any class and level from 1 through 100. Click a skill to use the selection, or aim with the cursor and cast with **Q W E R**. Right-click to move or attack, left-click to select, **S** to stop and scroll to zoom.
+- **F** restarts the current setup. **H** restores health and resources and clears cooldowns. **Free casts** removes resource costs and cooldowns while keeping cast times, aiming and movement. **VFX** toggles spell effects while preserving boss warning circles. **C** hides or restores the HUD and overhead markers for a clean view. **Escape** also restores them.
+- The gallery shows concept art. In combat the client plays the existing 3D rigs. The visible boss scale and click capsule are increased by 16%. The simulation keeps its usual reach and damage rules.
+
+For a local game server, prepare the baked UI data and start a practice session. Pass a gallery slug or a class ID after `--class=`.
+
+```bash
+python3 scripts/bake-client-data.py
+godot --headless --path client-godot --import
+godot --path client-godot -- --playground --class=mage --ws=ws://127.0.0.1:8100/ws
+```
+
 ### Standalone (Offline Local 30 Hz Mock)
 Launching `godot --path client-godot scenes/main.tscn` without `--ws=` or `BLACK_ROAD_WS_URL` starts in **Local Mock** mode (isolated behind `GameTransport`) so click-to-move, interpolation, target dummies, and floating damage numbers work immediately even without a running server.
 
@@ -40,12 +58,13 @@ After rebuilding a `.glb`, run `godot --headless --path client-godot --import` (
 
 ### Downloadable Builds (served at `https://blackroad.brokenbutfine.xyz/downloads/`)
 ```bash
+scripts/export-playground.sh # -> dist/playground/arena.html and game assets
 scripts/export-windows.sh   # -> dist/BlackRoadRPG-windows-x86_64.zip
 scripts/export-linux.sh     # -> dist/BlackRoadRPG-linux-x86_64.tar.gz
 ```
 - `dist/` is mounted read-only into the `app` container, so a re-export is live immediately (no rebuild). `/downloads` is sent with `Cache-Control: no-cache` so Cloudflare never serves a stale build; still bump `CLIENT_BUILD` in `crates/control-plane/resources/js/pages/Welcome.tsx` when you want to bust old browser/edge copies.
 - Exported builds (`OS.has_feature("template")`) connect to `wss://blackroad.brokenbutfine.xyz/ws` by default; pass `-- --mock` for the offline sandbox or `-- --ws=<url>` for another server.
-- Needs Godot 4.7.2 export templates for Windows and Linux x86_64 in `~/.local/share/godot/export_templates/4.7.2.stable/`.
+- Needs Godot 4.7.2 export templates for the intended platforms (single-threaded Web, Windows x86_64 or Linux x86_64) in `~/.local/share/godot/export_templates/4.7.2.stable/`.
 
 ### Run Headless Verification Suite
 ```bash
@@ -54,6 +73,12 @@ godot --headless --path client-godot --script res://tests/run_tests.gd
 
 # End-to-end live integration test against a running `crates/game-server` (tests BOTH JSON & MsgPack!)
 BLACK_ROAD_LIVE_WS=ws://127.0.0.1:8100/ws godot --headless --path client-godot --script res://tests/run_tests.gd
+```
+
+For a complete exercise of the practice HUD, use the baked assets and a running game server. The test runs each hero’s four skills, switches VFX, tries the boss phase buttons and verifies resets. Append `--format=msgpack` to test binary transport.
+
+```bash
+godot --headless --path client-godot --script res://tests/e2e_playground.gd -- --playground --ws=ws://127.0.0.1:8100/ws
 ```
 
 ## Controls

@@ -6,13 +6,13 @@ extends Node3D
 ##        R = toggle turntable · 1-9 = jump to clip index
 ## Shots: append `-- --shots=/abs/dir` to save one PNG per step (mid-clip) and quit.
 
-const ROSTER: Array[String] = ["spartan_warlord", "assassin", "cleric", "magician", "ranger", "hexweaver"]
 const SPACING := 2.1
 const LOOP_HOLD_SECS := 2.6
 const ONESHOT_PAD_SECS := 0.7
 
 var _rigs: Array[CharacterRig] = []
 var _labels: Array[Label3D] = []
+var _class_names: Array[String] = []
 var _sequences: Array[PackedStringArray] = []
 var _step: int = 0
 var _step_timer: float = 0.0
@@ -28,8 +28,10 @@ func _ready() -> void:
 		if arg.begins_with("--shots="):
 			_shots_dir = arg.trim_prefix("--shots=")
 	_build_stage()
-	var x := -SPACING * (ROSTER.size() - 1) * 0.5
-	for class_id in ROSTER:
+	var roster := MainClient._load_class_choices()
+	var x := -SPACING * (roster.size() - 1) * 0.5
+	for entry in roster:
+		var class_id := str(entry["id"])
 		var rig := CharacterRig.create("rig_" + class_id)
 		if rig == null:
 			push_warning("No rig for %s" % class_id)
@@ -37,6 +39,7 @@ func _ready() -> void:
 		rig.position = Vector3(x, 0.0, 0.0)
 		add_child(rig)
 		_rigs.append(rig)
+		_class_names.append(str(entry["display_name"]))
 		var seq := PackedStringArray()
 		for clip in CharacterRig.BASE_CLIPS:
 			if rig.clips().has(clip):
@@ -110,7 +113,7 @@ func _apply_step() -> void:
 			continue
 		var clip := seq[_step % seq.size()]
 		_rigs[i].preview_clip(clip)
-		_labels[i].text = "%s\n%s" % [ROSTER[i].capitalize(), clip]
+		_labels[i].text = "%s\n%s" % [_class_names[i], clip]
 		if not CharacterRig.LOOPING_CLIPS.has(clip):
 			_step_duration = maxf(_step_duration, _rigs[i].clip_length(clip) + ONESHOT_PAD_SECS)
 	_update_hud()

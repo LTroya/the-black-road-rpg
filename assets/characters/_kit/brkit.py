@@ -18,10 +18,11 @@ import math
 import os
 import random
 import sys
+from itertools import pairwise
 
-import bpy
 import bmesh
-from mathutils import Vector, Matrix, Euler
+import bpy
+from mathutils import Euler, Matrix, Vector
 
 KIT_DIR = os.path.dirname(os.path.abspath(__file__))
 CHARACTERS_DIR = os.path.dirname(KIT_DIR)
@@ -51,6 +52,16 @@ def make_material(name, base_color, metallic=0.0, roughness=0.5, coat=0.0, sheen
     if emission is not None and "Emission Color" in bsdf.inputs:
         bsdf.inputs["Emission Color"].default_value = (*emission, 1.0)
         bsdf.inputs["Emission Strength"].default_value = emission_strength
+    return mat
+
+
+def palette_material(name, **surface):
+    """Read linear base colors from glTF COLOR_0, sharing a material across painted details."""
+    mat = make_material(name, (1.0, 1.0, 1.0), **surface)
+    nt = mat.node_tree
+    tint = nt.nodes.new('ShaderNodeVertexColor')
+    tint.layer_name = 'Tint'
+    nt.links.new(tint.outputs['Color'], nt.nodes['Principled BSDF'].inputs['Base Color'])
     return mat
 
 
@@ -128,6 +139,46 @@ def add_loft(bm, rings, cap_bottom=True, cap_top=True, mat_idx=0):
     return faces
 
 
+def banded_loft(bm, rings, bands):
+    """Closed loft with a palette index per strip. End caps match the adjacent strip."""
+    n = len(rings[0])
+    if len(bands) != len(rings) - 1 or not bands or any(len(r) != n for r in rings):
+        raise ValueError("Expected equal-sized rings and one band between each pair")
+    faces = add_loft(bm, rings)
+    for i, face in enumerate(faces[:-2]):
+        face.material_index = bands[i // n]
+    faces[-2].material_index = bands[0]
+    faces[-1].material_index = bands[-1]
+    return faces
+
+
+def raised_plate(bm, outline, offset, face, rim, inset=0.12, peak=None):
+    """Extrude a convex outline toward offset, bevel its rim and optionally crown it at peak."""
+    outline = [Vector(p) for p in outline]
+    center = sum(outline, Vector()) / len(outline)
+    offset = Vector(offset)
+    top = [p.lerp(center, inset) + offset for p in outline]
+    faces = add_loft(bm, [outline, top], cap_top=peak is None, mat_idx=rim)
+    if peak is None:
+        faces[-1].material_index = face
+    else:
+        tip = bm.verts.new(Vector(peak))
+        for side in faces[:-1]:
+            bm.faces.new((side.verts[3], side.verts[2], tip)).material_index = face
+
+
+def add_rivet(bm, center, radius, normal=(0, -1, 0), colors=(0, 1), sides=8):
+    """Short tapered rivet, with its head facing out of the armor."""
+    origin = Vector(center)
+    axis = Vector(normal).normalized()
+    swivel = axis.to_track_quat("Z", "Y")
+    rings = [
+        [origin + swivel @ Vector(p) for p in ellipse_ring(0, 0, d * radius, r * radius, r * radius, sides)]
+        for d, r in ((-0.4, 0.92), (0.0, 1.0), (0.46, 0.62))
+    ]
+    banded_loft(bm, rings, colors)
+
+
 def ellipse_ring(cx, cy, z, rx, ry, segs=14, front_bulge=0.0, back_bulge=0.0, pec_split=0.0, phase=0.0):
     """Horizontal ellipse ring at height z. front = -Y. pec_split adds twin pectoral swells."""
     pts = []
@@ -178,6 +229,21 @@ def build_mesh_obj(name, bm, materials, smooth_angle=38.0):
     return obj
 
 
+def build_palette_mesh(name, bm, palette, smooth_angle=38.0):
+    """Map face indices to (material, linear RGB) pairs. A color can also be a function of position."""
+    tint = bm.loops.layers.float_color.new('Tint')
+    slots = {}
+    for face in bm.faces:
+        material, color = palette[face.material_index]
+        face.material_index = slots.setdefault(material, len(slots))
+        for loop in face.loops:
+            rgb = color(loop.vert.co) if callable(color) else color
+            loop[tint] = (*rgb, 1.0)
+    obj = build_mesh_obj(name, bm, list(slots), smooth_angle)
+    obj.data.color_attributes.active_color = obj.data.color_attributes['Tint']
+    return obj
+
+
 def mirror_sides():
     """Iterate (side_name, sign): L = +X, R = -X."""
     return (("L", 1.0), ("R", -1.0))
@@ -188,13 +254,16 @@ def mirror_sides():
 # ---------------------------------------------------------------------------
 
 def cloth_panel(bm, rows, cols=15, thick=0.016, hem_tatters=None, fold_waves=3.5,
-                fold_secondary=0.35, mat_idx=0, tatter_prev_row=0.30, x_offset=0.0, x_skew=0.0):
+                fold_secondary=0.35, mat_idx=0, tatter_prev_row=0.30, x_offset=0.0, x_skew=0.0,
+                hem_mat=None, border_mat=None):
     """Thick draped cloth sheet (capes, cloaks, tabards, loincloths).
 
     rows: [(z, base_y, half_w, fold_amp, bow_y), ...] top -> bottom.
       base_y > 0 hangs behind the body (cape), < 0 in front (tabard).
     hem_tatters: per-column Z offsets for the bottom row (len == cols) -> torn hem.
     x_skew: X drift per meter of drop (asymmetric cloaks).
+    hem_mat, border_mat: optional palette indices for the last row and outer columns.
+    Returns the +Y grid of points for details that follow the folds, such as embroidery.
     """
     hem = hem_tatters or [0.0] * cols
     front_grid, back_grid = [], []
@@ -219,13 +288,300 @@ def cloth_panel(bm, rows, cols=15, thick=0.016, hem_tatters=None, fold_waves=3.5
     n = len(rows)
     for r in range(n - 1):
         for c in range(cols - 1):
-            bm.faces.new((back_grid[r][c], back_grid[r][c + 1], back_grid[r + 1][c + 1], back_grid[r + 1][c])).material_index = mat_idx
-            bm.faces.new((front_grid[r][c + 1], front_grid[r][c], front_grid[r + 1][c], front_grid[r + 1][c + 1])).material_index = mat_idx
+            color = mat_idx
+            if border_mat is not None and c in (0, cols - 2):
+                color = border_mat
+            if hem_mat is not None and r == n - 2:
+                color = hem_mat
+            bm.faces.new((back_grid[r][c], back_grid[r][c + 1], back_grid[r + 1][c + 1], back_grid[r + 1][c])).material_index = color
+            bm.faces.new((front_grid[r][c + 1], front_grid[r][c], front_grid[r + 1][c], front_grid[r + 1][c + 1])).material_index = color
         bm.faces.new((front_grid[r][0], back_grid[r][0], back_grid[r + 1][0], front_grid[r + 1][0])).material_index = mat_idx
         bm.faces.new((back_grid[r][-1], front_grid[r][-1], front_grid[r + 1][-1], back_grid[r + 1][-1])).material_index = mat_idx
     for c in range(cols - 1):
         bm.faces.new((back_grid[-1][c], back_grid[-1][c + 1], front_grid[-1][c + 1], front_grid[-1][c])).material_index = mat_idx
         bm.faces.new((front_grid[0][c], front_grid[0][c + 1], back_grid[0][c + 1], back_grid[0][c])).material_index = mat_idx
+    return [[v.co.copy() for v in row] for row in back_grid]
+
+
+def add_embroidery(bm, rows, path, color, *, side=1, lift=0.006):
+    """A draped ribbon on a cape. Points are (column from center, half-width, row)
+    in grid units. Reflect a stroke across the center fold with side=-1.
+    """
+    center = (len(rows[0]) - 1) / 2
+
+    def on_fold(u, row):
+        col = center + u
+        i, j = min(int(row), len(rows) - 2), min(int(col), len(rows[0]) - 2)
+
+        def across(r):
+            return Vector(rows[r][j]).lerp(Vector(rows[r][j + 1]), col - j)
+
+        return across(i).lerp(across(i + 1), row - i) + Vector((0, lift, 0))
+
+    previous = None
+    for a, b in pairwise(path):
+        for step in range(1 if previous else 0, 7):
+            x, width, row = Vector(a).lerp(Vector(b), step / 6)
+            pair = [bm.verts.new(on_fold(side * (x + d * width), row)) for d in (-1, 1)]
+            if previous:
+                bm.faces.new((*previous, *reversed(pair))).material_index = color
+            previous = pair
+
+
+def color_fade(dark, light, low, high):
+    """Linear vertex-color falloff along local Z, retained when the mesh is exported."""
+    def tint(co):
+        t = max(0.0, min(1.0, (co.z - low) / (high - low)))
+        return tuple(a + t * (b - a) for a, b in zip(dark, light))
+    return tint
+
+
+def hero_palette(name, cloth, metal, lights=None):
+    """Two shared finishes, plus optional emissive accents keyed by face palette index."""
+    woven = palette_material(name + "_Cloth", roughness=0.8, sheen=0.055)
+    forged = palette_material(name + "_Metal", metallic=0.47, roughness=0.34, coat=0.09)
+    palette = {i: (woven, rgb) for i, rgb in cloth.items()}
+    palette.update({i: (forged, rgb) for i, rgb in metal.items()})
+    for i, (color, strength) in (lights or {}).items():
+        mat = palette_material(f"{name}_Glow_{i}", emission=color, emission_strength=strength)
+        palette[i] = (mat, color)
+    return palette
+
+
+def add_profile(bm, levels, bands, sides=12, center=(0, 0)):
+    """A stack of elliptical sections, each (z, radius_x, radius_y[, offset_x, offset_y])."""
+    rings = []
+    for z, rx, ry, *offset in levels:
+        dx, dy = offset or (0.0, 0.0)
+        rings.append(ellipse_ring(center[0] + dx, center[1] + dy, z, rx, ry, sides))
+    if isinstance(bands, int):
+        bands = [bands] * (len(levels) - 1)
+    return banded_loft(bm, rings, bands)
+
+
+def add_tube(bm, path, radii, colors, sides=7):
+    """Sweep a tapered tube along a path, transporting the cross-section through bends."""
+    points = [Vector(p) for p in path]
+    if isinstance(radii, (float, int)):
+        radii = [radii] * len(points)
+    if isinstance(colors, int):
+        colors = [colors] * (len(points) - 1)
+    rings = []
+    tangent = None
+    for i, p in enumerate(points):
+        axis = (points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]).normalized()
+        if tangent is None or abs(tangent.dot(axis)) > 0.995:
+            tangent = axis.orthogonal().normalized()
+        tangent = (tangent - axis * tangent.dot(axis)).normalized()
+        across = axis.cross(tangent)
+        rings.append([p + radii[i] * (tangent * math.cos(j * math.tau / sides) +
+                                      across * math.sin(j * math.tau / sides)) for j in range(sides)])
+    return banded_loft(bm, rings, colors)
+
+
+def add_facet(bm, path, across, front, colors, depth=0.014):
+    """Ridge with beveled sides. Path rows are (x, y, z, half_width) from root to tip."""
+    u = Vector(across).normalized()
+    n = Vector(front).normalized()
+    rings = []
+    for x, y, z, w in path:
+        p = Vector((x, y, z))
+        d = min(w * 0.7, depth)
+        rings.append([p + u * (w * a) + n * (d * b) for a, b in
+                      ((-1, 0), (-0.8, 0.5), (0, 1), (0.8, 0.5), (1, 0), (0, -0.45))])
+    face, shade, edge = colors
+    faces = add_loft(bm, rings, mat_idx=shade)
+    for i, f in enumerate(faces[:-2]):
+        f.material_index = (edge, face, shade, edge, shade, shade)[i % 6]
+
+
+def add_jewel(bm, center, radii, color, sides=6):
+    """Faceted gem with a point above and below its girdle."""
+    x, y, z = center
+    w, d, h = radii
+    add_profile(bm, [(z - h, w * 0.06, d * 0.06), (z - h * 0.15, w, d),
+                     (z + h * 0.34, w * 0.89, d * 0.89), (z + h, w * 0.08, d * 0.08)],
+                color, sides, (x, y))
+
+
+def add_hood(bm, outer, rim, lining, shadow, *, width=0.17, peak=0.0, fold=0.0):
+    """Hollow pointed hood with an inset face well and a rolled, projecting edge."""
+    # Front opening in local XZ. Deep cheeks leave the liner visible under the brow.
+    outline = [(0, 1.792), (.049, 1.78), (.096, 1.744), (.111, 1.681),
+               (.107, 1.587), (.092, 1.508), (0, 1.493), (-.092, 1.508),
+               (-.107, 1.587), (-.111, 1.681), (-.096, 1.744), (-.049, 1.78)]
+    def ring(y, sx, sz, lift, bend, skew):
+        pts = []
+        for x, z in outline:
+            top = max(0, (z - 1.68) / .112)
+            point = top ** 4
+            h = 1.666 + (z - 1.666) * sz + lift + peak * point * bend
+            d = y - (0.069 * top + 0.04 * point) * bend + abs(x) * .39 * skew
+            pts.append((x * sx * width / .17 + fold * top * bend, d, h))
+        return pts
+
+    banded_loft(bm, [ring(-.091, .95, .93, 0, .12, .5),
+                     ring(-.142, 1.0, 1, 0, .65, 1),
+                     ring(-.15, 1.11, 1.11, .002, .73, 1),
+                     ring(-.143, 1.21, 1.22, .006, .77, 1),
+                     ring(-.08, 1.44, 1.36, .013, .81, .4),
+                     ring(.036, 1.55, 1.43, .023, .73, .15),
+                     ring(.128, 1.36, 1.27, .032, .4, 0),
+                     ring(.179, .97, .98, .04, .16, 0),
+                     ring(.201, .38, .51, .041, 0, 0)],
+                [shadow, lining, rim, outer, outer, outer, outer, outer])
+
+
+def add_wrap(bm, levels, bands, sides=18):
+    """Layered scarf or mantle. Each ring is (height, width, depth, front drop, tilt)."""
+    rings = []
+    for z, w, d, drop, tilt in levels:
+        rings.append([(x, y, z - drop * max(0, -y / d) ** 2 + tilt * x / w)
+                      for x, y, _ in ellipse_ring(0, 0, z, w, d, sides)])
+    banded_loft(bm, rings, bands)
+
+
+def add_visor_eyes(bm, color, *, y=-.128, z=1.686, size=.037, rise=.011):
+    """A pair of angled insets against a recessed face."""
+    for _, s in mirror_sides():
+        raised_plate(bm, [(s * (.052 + u * size), y + .011 * u, z + rise * u + h)
+                          for u, h in [(-1, 0), (-.63, .011), (.91, .01), (.56, -.009), (-.5, -.012)]],
+                     (0, -.008, 0), color, color, .08)
+
+
+def add_medallion(bm, center, radius, colors, sides=8):
+    """A metal mount, bevel and raised central stone facing -Y."""
+    x, y, z = center
+    rim, bevel, inset = colors
+    rings = []
+    for depth, scale in ((-.34, .83), (0, 1), (.23, .86), (.25, .64), (.53, .47), (.62, .25)):
+        rings.append([(x + scale * radius * math.sin(i * math.tau / sides),
+                       y - depth * radius, z + scale * radius * math.cos(i * math.tau / sides))
+                      for i in range(sides)])
+    banded_loft(bm, rings, [rim, bevel, rim, inset, inset])
+
+
+def add_pleated_skirt(bm, levels, colors, folds=10, pleat=0.017, scallop=0.0, slit=0.0):
+    """Flared cloth from waist to hem. The front slit reveals the contrasting underlayer."""
+    rings = []
+    sides = 4 * folds
+    for z, rx, ry in levels:
+        t = (levels[0][0] - z) / (levels[0][0] - levels[-1][0])
+        ring = []
+        count = sides + 1 if slit else sides
+        for i in range(count):
+            gap = slit * (0.08 + 0.92 * t)
+            a = gap + (math.tau - 2 * gap) * i / sides
+            dr = pleat * t * math.cos(i * math.pi / 2)
+            hem = scallop * (t ** 3) * (.5 + .5 * math.cos(i * math.pi / 2))
+            ring.append(((rx + dr) * math.sin(a), -(ry + dr) * math.cos(a), z - hem))
+        rings.append(ring)
+
+    # Join the lining to the hem with narrow quads. A single cap over the whole
+    # opening would span both legs and can fold through the boots during a stride.
+    outside = [[bm.verts.new(p) for p in ring] for ring in rings]
+    lining = [[bm.verts.new((x * .95, y * .94, z)) for x, y, z in ring] for ring in rings]
+
+    def seam(a, b, color):
+        for i in range(sides):
+            j = (i + 1) % len(a)
+            bm.faces.new((a[i], a[j], b[j], b[i])).material_index = color
+
+    for i, color in enumerate(colors):
+        seam(outside[i], outside[i + 1], color)
+        seam(lining[i + 1], lining[i], color)
+        if slit:
+            for j in (0, -1):
+                bm.faces.new((outside[i][j], lining[i][j], lining[i + 1][j], outside[i + 1][j])).material_index = color
+    seam(lining[0], outside[0], colors[0])
+    seam(outside[-1], lining[-1], colors[-1])
+
+
+def fitted_limbs(palette, *, sleeve, bracer, glove, trousers, boot, sole, trim, bulk=1.0,
+                 arm_width=1.0, leg_width=1.0, cuffs=None, greaves=None, long_skirt=False):
+    """Segmented sleeves, gripping hands and boots on the humanoid bones.
+
+    Optional cuffs and greaves draw additional detail directly into the matching mesh.
+    The width factors move the joint centers for narrower rigs, bulk sets thickness.
+    Under a long skirt, omit the concealed thigh mesh while preserving the rig.
+    """
+    parts = {}
+    for side, s in mirror_sides():
+        def finish(name, bm, side=side):
+            key = name + "_" + side
+            parts[key] = (build_palette_mesh("Mesh_" + key, bm, palette, 33), key.lower())
+
+        def limb(rows, colors, width, sides=12, s=s):
+            bm = bmesh.new()
+            add_profile(bm, [(z, r * bulk, (r + 0.008) * bulk, s * x * width, y)
+                             for z, r, x, y in rows], colors, sides)
+            return bm
+
+        arm = limb([(1.038, .056, .331, .013), (1.084, .065, .328, .009),
+                    (1.121, .079, .315, .006), (1.137, .081, .312, .005),
+                    (1.212, .083, .282, .005), (1.307, .089, .254, .004),
+                    (1.366, .087, .237, .002), (1.416, .045, .223, .001)],
+                   [glove, sleeve, trim, sleeve, sleeve, sleeve, sleeve], arm_width)
+        finish("UpperArm", arm)
+        forearm = limb([(.824, .05, .388, -.034), (.845, .066, .382, -.031),
+                        (.863, .067, .38, -.029), (.873, .059, .374, -.027),
+                        (.966, .078, .352, -.008), (1.018, .083, .341, .002),
+                        (1.036, .083, .337, .004), (1.046, .064, .335, .006),
+                        (1.112, .06, .324, .012)],
+                       [glove, trim, sole, bracer, bracer, trim, sole, sleeve], arm_width)
+        if cuffs:
+            cuffs(forearm, side, s)
+        finish("Forearm", forearm)
+
+        hand = bmesh.new()
+        cx = s * .392 * arm_width
+        add_profile(hand, [(.725, .031, .04), (.748, .05, .059), (.797, .063, .062),
+                           (.835, .051, .047), (.855, .044, .041)], [sole, glove, glove, bracer],
+                    10, (cx, -.043))
+        for i in range(3):
+            z = .742 + i * .026
+            add_tube(hand, [(cx + s * .047, -.051, z), (cx + s * .033, -.093, z),
+                            (cx - s * .023, -.096, z), (cx - s * .037, -.076, z)],
+                     [.017, .018, .016, .013], glove, 6)
+        add_tube(hand, [(cx - s * .04, -.033, .821), (cx - s * .053, -.073, .798),
+                        (cx - s * .021, -.107, .793)], [.028, .023, .016], glove)
+        finish("Hand", hand)
+
+        if not long_skirt:
+            thigh = limb([(.48, .058, .159, -.012), (.53, .074, .158, -.012),
+                          (.586, .085, .153, -.008), (.731, .103, .14, -.003),
+                          (.842, .111, .131, 0), (.908, .103, .127, 0)], trousers, leg_width)
+            finish("Thigh", thigh)
+        if long_skirt:
+            # Taper the boot inside the lining, where a raised knee needs space.
+            shin = limb([(.103, .048, .17, .005), (.133, .056, .17, .006),
+                         (.158, .063, .167, .007), (.176, .054, .166, .01),
+                         (.312, .059, .162, .01), (.396, .051, .156, 0),
+                         (.423, .052, .155, -.002), (.477, .034, .154, -.01)],
+                        [sole, trim, boot, boot, boot, trim, trousers], leg_width, 10)
+        else:
+            shin = limb([(.102, .056, .172, .006), (.137, .068, .172, .006),
+                         (.158, .068, .171, .008), (.176, .059, .17, .01),
+                         (.333, .084, .166, .016), (.413, .08, .163, .006),
+                         (.435, .091, .162, .002), (.471, .089, .161, -.004),
+                         (.486, .085, .16, -.006), (.549, .068, .158, -.012)],
+                        [sole, trim, boot, boot, boot, sole, bracer, trim, trousers], leg_width)
+        if greaves:
+            greaves(shin, side, s)
+        finish("Shin", shin)
+
+        foot = bmesh.new()
+        x = s * .172 * leg_width
+        add_profile(foot, [(0, .072, .139, x, -.057), (.022, .079, .146, x, -.057),
+                           (.037, .08, .144, x, -.056), (.049, .077, .139, x, -.055),
+                           (.086, .072, .128, x, -.052), (.117, .064, .087, x, -.018),
+                           (.164, .06, .061, x, .003)], [sole, sole, trim, boot, boot, boot])
+        raised_plate(foot, [(x + u, y, h) for u, y, h in
+                           ((-.057, -.106, .077), (0, -.171, .086), (.057, -.106, .077),
+                            (.052, -.062, .102), (0, -.043, .134), (-.052, -.062, .102))],
+                     (0, -.005, .006), bracer, trim, .13, (x, -.103, .123))
+        finish("Foot", foot)
+    return parts
 
 
 def basic_limbs(mats, arm_mat="cloth", forearm_mat="cloth", hand_mat="leather", thigh_mat="leather",
@@ -423,7 +779,7 @@ def add_glow_line(bm, pts, normal, width=0.026, depth=0.05, mat=0):
     """Chain of flat boxes through pts lying on a surface with the given outward normal
     (runes, glowing cracks, seams). Unlike add_polyline_trim the strip never twists."""
     n = Vector(normal).normalized()
-    for a, b in zip(pts, pts[1:]):
+    for a, b in pairwise(pts):
         a, b = Vector(a), Vector(b)
         x = b - a
         length = x.length
@@ -466,7 +822,7 @@ def add_ring_trim(bm, cx, cy, z, rx, ry, width=0.035, thick=0.03, mat=0, segs=16
     add_polyline_trim(bm, pts, width, thick, mat)
 
 # ---------------------------------------------------------------------------
-# Shared humanoid rig (~26 bones). Same bone names for every character so Godot
+# Shared humanoid rig (27 bones including sockets). Same bone names for every character so Godot
 # can share/retarget animations and attach equipment to Socket_* bones.
 # ---------------------------------------------------------------------------
 
@@ -539,6 +895,8 @@ DEFAULT_SKIN = {
     "torso": (0.94, 1.04, 1.12, 1.24, 1.47, 0.07),
     # cape bands (z): chest anchor above c0, then 3-bone chain
     "cape": (1.35, 1.00, 0.60),
+    # skirt: pinned waist, knee, hem and half-width of the central blend
+    "skirt": (.875, .526, .14, .222),
 }
 
 _RIGID_ROLES = {
@@ -609,14 +967,46 @@ def _skin_cape(obj, arm_obj, t):
             vg_3.add([v.index], 0.85, 'REPLACE')
 
 
+def _skin_skirt(obj, arm_obj, t):
+    """Anchor the belt, spread the folds over each knee and let the lower hem
+    follow the nearer shin. Keep the center smooth and use at most four bones.
+    """
+    waist, knee, hem, width = t
+    _parent_with_armature(obj, arm_obj)
+    groups = {n: obj.vertex_groups.new(name=n) for n in
+              ("Pelvis", "Thigh_L", "Thigh_R", "Shin_L", "Shin_R")}
+    for v in obj.data.vertices:
+        x, y, z = v.co
+        free = max(0.0, min(1.0, (waist - z) / (waist - knee)))
+        below = max(0.0, min(1.0, (knee - z) / (knee - hem)))
+        # Spread the transition as the skirt flares so a step cannot pull the
+        # two center pleats in opposite directions at the ankle.
+        span = width * (1.0 + .64 * below)
+        left = max(0.0, min(1.0, .5 + .5 * x / span))
+        # The back of the robe trails the shins. A rising knee must only
+        # pull the front forward, leaving room at the rear for the other boot.
+        rear = max(0.0, min(1.0, y / (.72 * width)))
+        support = .75 * free * (1.0 - .17 * below) * (1.0 - rear)
+        shin = support * below * min(1.0, abs(x) / span * .72)
+        upper = support - shin
+        shin += .64 * rear * free * min(1.0, abs(x) / width)
+        support = upper + shin
+        for bone, weight in (("Pelvis", 1.0 - support), ("Thigh_L", left * upper),
+                             ("Thigh_R", (1.0 - left) * upper), ("Shin_L" if x > 0 else "Shin_R", shin)):
+            if weight > 0:
+                groups[bone].add([v.index], weight, 'REPLACE')
+
+
 def bind_parts(arm_obj, parts, skin=None):
-    """parts: {key: (obj, role)}. role: torso | cape | head | pelvis | upperarm_l | ... | bone:<BoneName>."""
+    """parts: {key: (obj, role)}. role: torso | cape | skirt | head | pelvis | upperarm_l | ... | bone:<BoneName>."""
     skin = {**DEFAULT_SKIN, **(skin or {})}
     for key, (obj, role) in parts.items():
         if role == "torso":
             _skin_torso(obj, arm_obj, skin["torso"])
         elif role == "cape":
             _skin_cape(obj, arm_obj, skin["cape"])
+        elif role == "skirt":
+            _skin_skirt(obj, arm_obj, skin["skirt"])
         elif role.startswith("bone:"):
             assign_single_bone(obj, arm_obj, role[5:])
         else:
@@ -730,9 +1120,26 @@ class Poser:
 
 
 def default_animations(P, style="one_hand"):
+    """Record the kit's unmodified clip set."""
+    for name, keys in default_animation_keys(style).items():
+        P.keyframes(name, keys)
+
+
+def leg_pose(left, right):
+    """Two leg poses in degrees, each (hip flexion, hip spread, knee flexion, ankle XYZ)."""
+    pose = {}
+    for side, (hip, spread, knee, ankle) in (('L', left), ('R', right)):
+        pose['Thigh_' + side] = (hip, 0, spread)
+        pose['Shin_' + side] = (knee, 0, 0)
+        pose['Foot_' + side] = ankle
+    return pose
+
+
+def default_animation_keys(style="one_hand"):
     """Generic Idle / Run / Attack_Slash / Hit / Death (+ Attack_Cast for casters) for the shared rig.
     style: one_hand | dual_wield | two_hand | caster | archer (changes arm guard poses).
     Every bone: +X = toward the front (see 'Animation helpers' above)."""
+    clips = {}
     guard_l = {"one_hand": (-10.0, -6.0, -10.0), "dual_wield": (20.0, 8.0, -12.0),
                "two_hand": (30.0, 20.0, -20.0), "caster": (15.0, 0.0, -20.0),
                "archer": (22.0, 0.0, -6.0)}[style]
@@ -747,7 +1154,7 @@ def default_animations(P, style="one_hand"):
                  "Thigh_L": (6, 0, 5), "Shin_L": (-8, 0, 0), "Thigh_R": (-6, 0, -5), "Shin_R": (-6, 0, 0),
                  "Cape_01": (-3 - 2 * breath, 0, 0), "Cape_02": (-2 - 3 * breath, 0, 0), "Cape_03": (-2 - 3 * breath, 0, 0)},
                 {"Pelvis": (0, -0.02 - 0.012 * breath, 0)})
-    P.keyframes("Idle", [(1, *idle(0.0)), (30, *idle(1.0)), (60, *idle(0.0))])
+    clips["Idle"] = [(1, *idle(0.0)), (30, *idle(1.0)), (60, *idle(0.0))]
 
     # Keep a forward-pointing blade level while the arm pumps (staffs stay upright).
     run_wrist = 0.0 if style == "caster" else -28.0
@@ -760,7 +1167,7 @@ def default_animations(P, style="one_hand"):
                  "UpperArm_R": (30 * sw, 0, 10), "Forearm_R": (35, 0, 8), "Hand_R": (run_wrist, 0, 0),
                  "Cape_01": (-12 - 4 * abs(sw), 0, 0), "Cape_02": (-8 + 4 * sw, 0, 0), "Cape_03": (-6 - 5 * sw, 0, 0)},
                 {"Pelvis": (0, -0.06 + abs(sw) * 0.04, 0)})
-    P.keyframes("Run", [(f, *run_pose(sw)) for f, sw in ((1, 1.0), (7, 0.0), (13, -1.0), (19, 0.0), (25, 1.0))])
+    clips["Run"] = [(f, *run_pose(sw)) for f, sw in ((1, 1.0), (7, 0.0), (13, -1.0), (19, 0.0), (25, 1.0))]
 
     # Melee auto-attack: overhead chop that lands EARLY (frame 8 of 24) because the client starts the
     # clip when the server's damage event arrives. Grip convention (see Prop): a weapon attached with
@@ -777,13 +1184,13 @@ def default_animations(P, style="one_hand"):
                  "Thigh_R": (-10 - 10 * step, 0, -5), "Shin_R": (-14, 0, 0),
                  "Cape_01": (-3 - 6 * step, 0, 0), "Cape_02": (-2 - 4 * step, 0, 0), "Cape_03": (-2 - 2 * step, 0, 0)},
                 {"Pelvis": (0, -0.03 - 0.03 * step, 0.08 * step)})
-    P.keyframes("Attack_Slash", [
+    clips["Attack_Slash"] = [
         (1, *rest),
         (5, *chop(-6, -12, (160, 0, -16), 55, 0, 0.2)),
         (8, *chop(16, 10, (90, 0, 2), 6, -50, 1.0)),
         (12, *chop(18, 14, (56, 0, 8), 12, -46, 1.0)),
         (24, *rest),
-    ])
+    ]
 
     # Ranged auto-attack (casters): gather at the chest, then thrust the open off hand at the target
     # and raise the staff in front of the chest; the client adds the bolt. Twisting right brings the
@@ -797,24 +1204,24 @@ def default_animations(P, style="one_hand"):
                  "Cape_01": (-3 - 0.3 * lean, 0, 0), "Cape_02": (-2, 0, 0), "Cape_03": (-2, 0, 0)},
                 {"Pelvis": (0, -0.03, 0.02 * lean / 10.0)})
     if style == "caster":
-        P.keyframes("Attack_Cast", [
+        clips["Attack_Cast"] = [
             (1, *rest),
             (4, *cast(-6, 8, (25, 0, 10), 100, (15, 0, -12), 40, 12)),
             (8, *cast(12, -16, (100, 0, -4), 0, (45, 0, -10), 55, -12)),
             (14, *cast(10, -14, (94, 0, -4), 6, (42, 0, -10), 52, -10)),
             (26, *rest),
-        ])
+        ]
 
     if style == "archer":
-        P.keyframes("Attack_Cast", archer_shot_keys(rest))
+        clips["Attack_Cast"] = archer_shot_keys(rest)
 
-    P.keyframes("Hit", [
+    clips["Hit"] = [
         (1, {}, {}),
         (5, {"Spine": (-12, 6, 0), "Chest": (-10, 4, 0), "Head": (-14, -8, 0), "UpperArm_L": (20, 0, -20),
              "UpperArm_R": (20, 0, 20), "Cape_01": (6, 0, 0)}, {"Pelvis": (0, -0.02, -0.05)}),
         (14, {}, {}),
-    ])
-    P.keyframes("Death", [
+    ]
+    clips["Death"] = [
         (1, {}, {}),
         (10, {"Spine": (-18, 0, 0), "Chest": (-14, 0, 0), "Head": (-20, 0, 0), "Thigh_L": (20, 0, 0), "Shin_L": (-40, 0, 0),
               "Thigh_R": (20, 0, 0), "Shin_R": (-40, 0, 0), "UpperArm_L": (30, 0, -30), "UpperArm_R": (30, 0, 30)},
@@ -823,7 +1230,188 @@ def default_animations(P, style="one_hand"):
               "Thigh_R": (30, 0, -10), "Shin_R": (-50, 0, 0), "UpperArm_L": (60, 0, -50), "UpperArm_R": (60, 0, 50),
               "Cape_01": (-30, 0, 0)},
          {"Pelvis": (0, -0.70, -0.30)}),
-    ])
+    ]
+    return clips
+
+
+def planted_pose(body, stance="ready"):
+    """Pair a hero's gesture with planted boots. Each pose sets hips, knees and
+    ankles together with the corresponding pelvis height and forward travel.
+    """
+    if stance == "ready":
+        move = (0, -.02, 0)
+        legs = leg_pose((17.2, 3.7, -14.5, (3.1, -6.4, -4.3)), (.5, -3.7, -16.2, (-15.3, 6.5, 1.1)))
+    elif stance == "lean":
+        move = (0, -.04, .04)
+        legs = leg_pose((23.1, 4.3, -31.2, (-7.8, -7.5, -2.5)), (2.1, -4.4, -25.5, (-23.1, 6.9, -.4)))
+    elif stance == "recoil":
+        move = (0, -.042, -.05)
+        legs = leg_pose((25.8, 3.9, -23.3, (2.9, -6.8, -4.4)), (12.8, -3.8, -32.8, (-19.8, 6.9, .7)))
+    elif stance == "step":
+        move = (0, -.064, .08)
+        legs = leg_pose((33.3, 4.6, -25.8, (7.9, -7.4, -5)), (3.3, -4.6, -34.6, (-31, 6.7, -1.8)))
+    elif stance == "brace":
+        move = (0, -.086, .015)
+        legs = leg_pose((39.5, 4.7, -49.2, (-9.4, -8.5, -2.2)), (14.1, -4.8, -50.1, (-35.8, 7, -2.5)))
+    else:
+        raise ValueError(f"Unknown footwork: {stance}")
+    return {**body, **legs}, {"Pelvis": move}
+
+
+def fitted_animation_keys(style="one_hand", guard=None):
+    """Apply boot and knee angles for the fitted humanoid proportions to the shared clips.
+
+    Keep the same foot support through the idle breath, swap the supporting foot halfway
+    through Run and lift the leading boot into the slash. A custom grip can supply a
+    function of the breathing phase returning a dictionary of rotations.
+    """
+    clips = default_animation_keys(style)
+    stance, _ = planted_pose({})
+    breath = leg_pose((22, 3.8, -23.4, (-1.1, -6.8, -3.8)), (4.7, -3.8, -24.5, (-19.5, 6.7, 0.6)))
+    stride = leg_pose((49, 1.4, -40.1, (1.1, -4.8, -6.8)), (7.1, -1.9, -74.5, (-26.4, 4, -3.6)))
+    passing = leg_pose((22, 0.7, -44.5, (-22.4, -5.4, -2.9)), (49.7, -1.5, -103.5, (-15.8, 6.5, -2.4)))
+    windup = leg_pose((37, 4.6, -40.2, (-0.9, -8.1, -3.4)), (3.9, -3.8, -25.4, (-21.2, 6.6, 0.3)))
+    lunge = leg_pose((29, 5.2, -16.5, (13, -7.4, -5.6)), (1.4, -4.1, -30.6, (-29, 6.5, -1.1)))
+
+    if style == "caster":
+        # A shorter stride keeps the passing boot inside a floor-length robe.
+        stride = leg_pose((40.6, -.2, -43.3, (-8.5, -4.2, -6.1)), (21.3, .2, -73.7, (-19.4, 5.3, .1)))
+        passing = leg_pose((24.1, -.4, -43.8, (-19.5, -4.7, -4.2)), (42.5, .3, -94, (-25.5, 6.1, -.1)))
+
+    def mirror(angles):
+        return {bone[:-1] + ('R' if bone.endswith('L') else 'L'): (x, -y, -z)
+                for bone, (x, y, z) in angles.items()}
+
+    for name, poses in (("Idle", (stance, breath, stance)),
+                        ("Run", (stride, passing, mirror(stride), mirror(passing), stride)),
+                        ("Attack_Slash", (stance, windup, lunge, lunge, stance))):
+        for (_, body, _), pose in zip(clips[name], poses, strict=True):
+            body.update(pose)
+    if guard:
+        for frame, pose, _ in clips["Idle"]:
+            pose.update(guard(1 if frame == 30 else 0))
+    rest = clips["Idle"][0][1:]
+    for clip in ("Attack_Slash", "Attack_Cast", "Hit", "Death"):
+        if clip in clips:
+            keys = clips[clip]
+            keys[0] = (1, *rest)
+            if clip != "Death":
+                keys[-1] = (keys[-1][0], *rest)
+    # Keep weapons outside the hips on impact. The fall ends on the right knee.
+    arms = guard(0) if guard else {}
+    clips["Hit"][1] = (5, *planted_pose({
+        **arms, "Spine": (-12, 6, 0), "Chest": (-10, 4, 0), "Head": (-14, -8, 0),
+        "Cape_01": (6, 0, 0),
+    }, "recoil"))
+    clips["Death"][1:] = [
+        (10, {
+            **arms,
+            **leg_pose((50.3, 4.7, -50.7, (0, -8.6, -3.9)), (16.3, -4.5, -62.2, (-29.8, 6.3, -3.7))),
+            "Spine": (-1, 1, 0), "Chest": (-4, 2, 0), "Head": (-16, -6, 0),
+            "Cape_01": (-15, 0, 0), "Cape_02": (-9, 0, 0), "Cape_03": (-4, 0, 0),
+        }, {"Pelvis": (0, -.096, .047)}),
+        (24, {
+            **arms,
+            **leg_pose((87.9, 11.3, -81.5, (7.1, -15.7, -2.4)), (12.8, -13.3, -112.6, (-30.9, -6.4, -14.9))),
+            "Spine": (17, 3, 0), "Chest": (13, 5, 0), "Head": (26, 8, 0),
+            "Cape_01": (15, -6, 0), "Cape_02": (-4, 0, 0), "Cape_03": (-30, 0, 0),
+        }, {"Pelvis": (0, -.38, .12)}),
+    ]
+    return clips
+
+
+def staff_prop(obj):
+    """Seat a +Z shaft across the caster's palm, clear of the sleeve."""
+    # Grip the upper end of the leather wrap so the ferrule hovers just above the floor.
+    obj.data.transform(Matrix.Translation((0, 0, -.078)))
+    return Prop(obj, "Socket_Hand_R", (-.398, -.052, .759), (83, -4, -11))
+
+
+def staff_guard(breath):
+    """Bring the shaft forward of flared sleeves and free the off hand for a spell."""
+    return {
+        "UpperArm_R": (5 + breath, 12, -8), "Forearm_R": (58, 12, 7), "Hand_R": (12 - breath, 1, -1),
+        "UpperArm_L": (13 - 2 * breath, -6, 1), "Forearm_L": (44 + 3 * breath, 0, -3),
+        "Hand_L": (5, 0, 0),
+    }
+
+
+def staff_arm(upper, elbow, wrist):
+    """Right-handed staff position for a fitted caster."""
+    return {"UpperArm_R": upper, "Forearm_R": elbow, "Hand_R": wrist}
+
+
+def raised_staff(high=False):
+    """Hold the staff to the right of the head while channelling a spell."""
+    if high:
+        return staff_arm((70, 35, -34), (12, 49, 6), (-12, 1, 0))
+    return staff_arm((69, 37, -13), (12, 15, 11), (-12, 8, 4))
+
+
+def _staff_clips(clips):
+    # The long shaft clears the floor only if the wrist travels with the elbow.
+    advance = staff_arm((41, 3, -7), (63, 6, 9), (0, 5, -4))
+    pass_hip = staff_arm((9, 22, -16), (82, 7, 6), (2, 9, 0))
+    trailing = staff_arm((-20, 15, -26), (88, 18, 7), (10, 17, -2))
+    for (_, body, _), arm in zip(clips["Run"], [advance, pass_hip, trailing, pass_hip, advance], strict=True):
+        body.update(arm)
+        x = body["UpperArm_L"][0]
+        body.update(UpperArm_L=(x, -8, 8), Forearm_L=(45, -9, 0))
+    stagger = staff_arm((-4, -4, -24), (57, 16, 3), (-10, 2, 4))
+    clips["Hit"][1][1].update(stagger)
+    # A robed caster buckles over the staff. Keep the full length of the gown above ground.
+    clips["Death"][1:] = [
+        (10, *planted_pose({**staff_guard(0), **stagger, "Spine": (-9, 0, 0), "Head": (-15, 0, 0)}, "ready")),
+        (24, *planted_pose({
+            **staff_arm((2, 25, -23), (91, 13, 7), (11, 14, -3)),
+            "Spine": (17, 0, 0), "Chest": (11, 0, 0), "Head": (29, 12, -12),
+            "UpperArm_L": (-8, -4, 14), "Forearm_L": (9, 0, 0),
+            "Cape_01": (-21, 0, 0), "Cape_02": (-6, 0, 0),
+        }, "brace")),
+    ]
+    backswing = staff_arm((44, -2, -24), (65, 23, 10), (-2, 5, 1))
+    press = staff_arm((53, 6, -30), (45, 36, 7), (-2, 5, 1))
+    for i, (arm, stance) in enumerate([(stagger, "ready"), (backswing, "lean"), (backswing, "lean")], 1):
+        frame, body, _ = clips["Attack_Cast"][i]
+        if i == 1:
+            body.update(UpperArm_L=(37, -8, 11), Forearm_L=(72, -7, 0))
+        else:
+            body["UpperArm_L"] = (body["UpperArm_L"][0], -6, 5)
+        clips["Attack_Cast"][i] = (frame, *planted_pose({**body, **arm}, stance))
+    for i, arm in enumerate([raised_staff(), press, press], 1):
+        frame, body, _ = clips["Attack_Slash"][i]
+        body.update(arm)
+        body.update(UpperArm_L=(26, -6, 14), Forearm_L=(29, 0, 0))
+
+
+def fitted_animations(P, style="one_hand", guard=None):
+    """Record the fitted clips and return the rest pose for signature animations."""
+    clips = fitted_animation_keys(style, guard)
+    if style == "caster":
+        _staff_clips(clips)
+    elif style == "archer" and guard:
+        # Keep the bow outside the leading knee as the torso changes sides.
+        bow = {"UpperArm_L": (35, -20, 18), "Forearm_L": (30, -22, -2), "Hand_L": (19, -14, -6)}
+        for _, body, _ in clips["Run"] + clips["Attack_Slash"][1:-1]:
+            body.update(bow)
+        clips["Death"][1][1].update(bow)
+        clips["Death"][2][1].update(UpperArm_L=(45, -22, 21), Forearm_L=(23, -32, -1), Hand_L=(4, -13, 4))
+        for i, (frame, pose, _) in enumerate(clips["Attack_Cast"][1:-1], 1):
+            clips["Attack_Cast"][i] = (frame, *planted_pose(pose, "lean"))
+    elif style == "dual_wield" and guard:
+        for _, body, _ in clips["Run"]:
+            body.update(UpperArm_L=(body["UpperArm_L"][0], -5, 11), Forearm_L=(30, 0, 6),
+                        UpperArm_R=(body["UpperArm_R"][0], 5, -11), Forearm_R=(30, 0, -6))
+        for _, body, _ in clips["Attack_Slash"][1:-1]:
+            body.update(UpperArm_L=(14, -5, 17), Forearm_L=(23, 3, 6))
+        clips["Attack_Slash"][1][1].update(UpperArm_R=(106, 24, -28), Forearm_R=(25, 5, 2), Hand_R=(17, 2, 4))
+        clips["Attack_Slash"][3][1].update(UpperArm_R=(59, 6, -19), Forearm_R=(19, 2, -5), Hand_R=(-18, -3, 0))
+        for _, _, location in clips["Attack_Slash"][1:-1]:
+            x, height, z = location["Pelvis"]
+            location["Pelvis"] = (x, height + .004, z)
+    for name, keys in clips.items():
+        P.keyframes(name, keys)
+    return clips["Idle"][0][1:]
 
 
 def archer_draw_pose(draw=1.0, release=0.0, lean=0.0):
@@ -1026,7 +1614,7 @@ def _flatten_gradients_for_gltf():
     return restore
 
 
-def export_glb(studio_col, glb_out):
+def export_glb(studio_col, glb_out, *, export_extras=False):
     restore_gradients = _flatten_gradients_for_gltf()
     bpy.ops.object.select_all(action='DESELECT')
     studio_objs = set(studio_col.objects)
@@ -1036,7 +1624,7 @@ def export_glb(studio_col, glb_out):
     bpy.ops.export_scene.gltf(
         filepath=glb_out, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
         export_materials='EXPORT', export_animations=True, export_animation_mode='NLA_TRACKS',
-        export_def_bones=False,
+        export_def_bones=False, export_extras=export_extras,
     )
     restore_gradients()
 
@@ -1100,6 +1688,14 @@ def build_character(spec, char_dir, quick=False, out_dir=None):
 
     animate = getattr(spec, "animate", None) or (lambda P: default_animations(P, getattr(spec, "ANIM_STYLE", "one_hand")))
     run_animations(arm_obj, animate, scale)
+    # Opt-in visual recovery cues travel with the armature across engine imports.
+    recovery = getattr(spec, "LOCOMOTION_AFTER_SECONDS", {})
+    if recovery:
+        for clip, seconds in recovery.items():
+            action = bpy.data.actions.get(clip)
+            if action is None or not 0 < seconds < action.frame_range[1] / bpy.context.scene.render.fps:
+                raise ValueError(f"Invalid locomotion cue for {clip}: {seconds}")
+        arm_obj["locomotion_after_seconds"] = recovery
     print(f"[{tag}] Total character + gear triangles: {count_tris()}")
 
     studio_col, paths = setup_studio_and_render(arm_obj, studio, renders_dir, prefix, quick=quick)
@@ -1107,7 +1703,7 @@ def build_character(spec, char_dir, quick=False, out_dir=None):
         print(f"[{tag}] QUICK preview: {paths[0]}  ({time.time() - t0:.1f}s)")
         return
     stitch_composite(paths, preview_out)
-    export_glb(studio_col, glb_out)
+    export_glb(studio_col, glb_out, export_extras=bool(recovery))
     bpy.ops.wm.save_as_mainfile(filepath=blend_out)
     print(f"[{tag}] Saved .blend: {blend_out}")
     print(f"[{tag}] Exported .glb: {glb_out}")

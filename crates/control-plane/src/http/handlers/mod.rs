@@ -16,6 +16,7 @@ pub mod character_stats;
 pub mod characters;
 pub mod craft_order_fulfillments;
 pub mod craft_orders;
+pub mod heroes;
 pub mod lobbies;
 pub mod lobby_join_tokens;
 pub mod lobby_members;

@@ -47,7 +47,7 @@ const STYLES := {
 	"vfx_hunters_mark": {"style": "mark", "color": Color(1.0, 0.32, 0.2), "accent": Color(1.0, 0.8, 0.6)},
 	"vfx_snare_volley": {"style": "nova", "color": Color(0.62, 0.78, 0.3), "accent": Color(0.5, 0.36, 0.2)},
 	"vfx_heartseeker": {"style": "arrow", "color": Color(1.0, 0.22, 0.28), "accent": Color(1.0, 0.85, 0.85)},
-	# Hexweaver: violet curses, green rot, shadow mending.
+	# Warlock: violet curses, green rot, shadow mending.
 	"vfx_withering_hex": {"style": "curse", "color": Color(0.58, 0.22, 0.9), "accent": Color(0.4, 0.95, 0.45)},
 	"vfx_blight_bloom": {"style": "nova", "color": Color(0.45, 0.85, 0.2), "accent": Color(0.4, 0.12, 0.5)},
 	"vfx_dark_mending": {"style": "heal", "color": Color(0.62, 0.38, 0.98), "accent": Color(0.75, 1.0, 0.7)},

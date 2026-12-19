@@ -17,6 +17,8 @@ const TELEPORT_SNAP_DISTANCE := 8.0
 const MAX_SNAPSHOT_BUFFER := 16
 const DEFAULT_MODEL_HEIGHT := 2.1
 const DEFAULT_FOOTPRINT := 0.8
+## Presentation only. The server owns melee reach, attack timing and area radii.
+const BOSS_SCALE := 1.16
 const BAR_WIDTH := 1.4
 ## Bar ratio per second when filling (heals, regen) and when the damage trail drains.
 const BAR_FILL_RATE := 1.6
@@ -36,6 +38,7 @@ var visual_role: VisualRole = VisualRole.HOSTILE
 var visual_rig_id: String = ""
 ## Monster rank from the server descriptor ("normal" / "elite" / "boss"; empty for players).
 var rank: String = ""
+var show_status_effects := true
 
 var hp: float = 100.0
 var max_hp: float = 100.0
@@ -59,6 +62,7 @@ var _clock_secs: float = 0.0
 ## Online play: snapshots carry server time and this clock says what server time to draw.
 ## Without it (tests, tools) samples are stamped with `_clock_secs`.
 var render_clock: SnapshotClock = null
+var show_nameplate := true
 var _is_selected: bool = false
 var _is_hovered: bool = false
 var _hit_flash_timer: float = 0.0
@@ -108,7 +112,7 @@ func _ready() -> void:
 
 func configure(id: int, role: VisualRole, label: String, rig_id: String = "", entity_rank: String = "") -> void:
 	entity_id = id
-	var role_changed := (visual_role != role) or (visual_rig_id != rig_id)
+	var role_changed := (visual_role != role) or (visual_rig_id != rig_id) or (rank != entity_rank)
 	visual_role = role
 	visual_rig_id = rig_id
 	rank = entity_rank
@@ -396,8 +400,8 @@ func _ensure_nodes() -> void:
 			_selection_ring = MeshInstance3D.new()
 			_selection_ring.name = "SelectionRing"
 			var torus := TorusMesh.new()
-			torus.inner_radius = 0.72
-			torus.outer_radius = 0.9
+			torus.inner_radius = 0.80
+			torus.outer_radius = 0.89
 			torus.rings = 24
 			torus.ring_segments = 8
 			_selection_ring.mesh = torus
@@ -499,20 +503,7 @@ func _rebuild_low_poly_mesh() -> void:
 			_add_part(BoxMesh.new(), Vector3(0.12, 0.72, 0.56), Vector3(-0.56, 0.96, 0.18), accent)
 			_add_part(BoxMesh.new(), Vector3(0.10, 0.12, 1.15), Vector3(0.50, 0.98, 0.58), steel)
 		VisualRole.DUMMY:
-			var wood := Color(0.44, 0.30, 0.18)
-			var straw := Color(0.78, 0.65, 0.36)
-			var iron := Color(0.36, 0.38, 0.44)
-			var target_red := Color(0.82, 0.24, 0.22)
-			# Wooden post + base
-			_add_part(CylinderMesh.new(), Vector3(0.55, 0.22, 0.55), Vector3(0.0, 0.11, 0.0), iron)
-			_add_part(CylinderMesh.new(), Vector3(0.18, 1.75, 0.18), Vector3(0.0, 0.92, 0.0), wood)
-			# Crossbar arms
-			_add_part(BoxMesh.new(), Vector3(1.55, 0.16, 0.16), Vector3(0.0, 1.32, 0.0), wood)
-			# Stuffed torso + iron bands + bullseye target
-			_add_part(CylinderMesh.new(), Vector3(0.66, 0.85, 0.66), Vector3(0.0, 1.18, 0.0), straw)
-			_add_part(BoxMesh.new(), Vector3(0.42, 0.42, 0.06), Vector3(0.0, 1.20, 0.35), target_red)
-			# Bucket helm head
-			_add_part(CylinderMesh.new(), Vector3(0.42, 0.44, 0.42), Vector3(0.0, 1.78, 0.0), iron)
+			_build_dummy()
 		VisualRole.HOSTILE:
 			var crimson := Color(0.68, 0.18, 0.20)
 			var obsidian := Color(0.16, 0.14, 0.18)
@@ -529,6 +520,10 @@ func _rebuild_low_poly_mesh() -> void:
 ## Places the overhead UI just above the model and sizes the selection ring and click capsule
 ## to its footprint, so a 3 m boss is as easy to read and click as a 1.5 m grovekin.
 func _fit_to_model() -> void:
+	var factor := BOSS_SCALE if rank == "boss" else 1.0
+	_model_root.scale = Vector3.ONE * factor
+	_model_height *= factor
+	_footprint *= factor
 	if _overhead_root != null:
 		_overhead_root.position = Vector3(0.0, _model_height + 0.3, 0.0)
 		var plate := 1.35 if rank == "boss" else 1.0
@@ -545,7 +540,38 @@ func _fit_to_model() -> void:
 		click_shape.position = Vector3(0.0, _model_height * 0.5, 0.0)
 
 
-func _add_part(mesh: PrimitiveMesh, dims: Vector3, pos: Vector3, color: Color) -> void:
+func _build_dummy() -> void:
+	var oak := Color("70412d")
+	var iron := Color("35353b")
+	var brass := Color("b47d42")
+	var red := Color("772122")
+	var linen := Color("a38e66")
+	_add_part(CylinderMesh.new(), Vector3(0.83, 0.16, 0.94), Vector3.UP * 0.08, iron)
+	_add_part(CylinderMesh.new(), Vector3(0.49, 0.16, 0.74), Vector3.UP * 0.24, oak)
+	_add_part(CylinderMesh.new(), Vector3(0.27, 1.54, 0.30), Vector3.UP * 1.05, oak)
+	for y in [0.33, 0.62, 1.70]:
+		_add_part(CylinderMesh.new(), Vector3(0.36, 0.08, 0.36), Vector3.UP * y, brass)
+	_add_part(BoxMesh.new(), Vector3(1.68, 0.18, 0.20), Vector3.UP * 1.32, oak)
+	for side in [-1, 1]:
+		_add_part(BoxMesh.new(), Vector3(0.14, 0.23, 0.24), Vector3(0.76 * side, 1.32, 0), iron)
+		_add_part(BoxMesh.new(), Vector3(0.13, 0.38, 0.06), Vector3(0.63 * side, 1.18, 0.13), red)
+	_add_part(CylinderMesh.new(), Vector3(0.31, 0.25, 0.45), Vector3.UP * 1.89, iron)
+	_add_part(CylinderMesh.new(), Vector3(0.47, 0.05, 0.51), Vector3.UP * 1.83, brass)
+	# Cant the face upward so the target is legible from the isometric camera.
+	var angle := 1.15
+	var normal := Vector3.UP.rotated(Vector3.RIGHT, angle)
+	var center := Vector3(0.0, 1.21, 0.23)
+	for layer in [[1.13, 0.16, oak], [1.11, 0.10, brass], [1.02, 0.05, red],
+			[0.82, 0.04, linen], [0.61, 0.03, red], [0.38, 0.02, linen], [0.21, 0.015, red]]:
+		var disk := CylinderMesh.new()
+		var size := Vector3(layer[0], layer[1], layer[0])
+		var part := _add_part(disk, size, center, layer[2])
+		part.rotation.x = angle
+		disk.radial_segments = 20
+		center += normal * (float(layer[1]) * 0.5 + 0.002)
+
+
+func _add_part(mesh: PrimitiveMesh, dims: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 	if mesh is BoxMesh:
 		(mesh as BoxMesh).size = dims
 	elif mesh is CylinderMesh:
@@ -566,6 +592,7 @@ func _add_part(mesh: PrimitiveMesh, dims: Vector3, pos: Vector3, color: Color) -
 	mi.position = pos
 	_model_root.add_child(mi)
 	_body_meshes.append(mi)
+	return mi
 
 
 func _update_overhead_ui() -> void:
@@ -576,8 +603,9 @@ func _update_overhead_ui() -> void:
 	# Corpses keep their name for a moment but lose the bars.
 	var alive := hp > 0.0
 	for mesh in [_bar_bg_mesh, _hp_trail_mesh, _hp_fill_mesh]:
-		mesh.visible = alive
-	var show_res := alive and friendly and max_resource > 1.0
+		mesh.visible = alive and show_nameplate
+	_name_label.visible = show_nameplate
+	var show_res := show_nameplate and alive and friendly and max_resource > 1.0
 	_res_bg_mesh.visible = show_res
 	_res_fill_mesh.visible = show_res
 	_res_fill_mat.albedo_color = resource_color(resource_type)
@@ -598,7 +626,12 @@ func _update_overhead_ui() -> void:
 				var sid := str(st.get("status_id", ""))
 				var stacks := int(st.get("stacks", 1))
 				var rem := float(st.get("remaining_secs", 0.0))
-				parts.append("%s x%d (%.1fs)" % [sid, stacks, rem])
+				var badge := sid.replace("_", " ").capitalize()
+				if stacks > 1:
+					badge += " ×%d" % stacks
+				if rem < 60.0:
+					badge += " %.1fs" % rem
+				parts.append(badge)
 		_status_label.text = " | ".join(parts)
 
 
@@ -698,6 +731,8 @@ func _update_status_visuals() -> void:
 	var shield := 0.0
 	var present := {}
 	for st in active_statuses:
+		if not show_status_effects:
+			break
 		if typeof(st) != TYPE_DICTIONARY:
 			continue
 		var sid := str(st.get("status_id", ""))
@@ -783,14 +818,21 @@ static func _make_status_marker(style: Dictionary) -> Node3D:
 	return mi
 
 
+func show_markers(shown: bool) -> void:
+	_overhead_root.visible = shown
+	_update_ring_visual()
+
+
 func _update_ring_visual() -> void:
 	if _selection_ring == null or _selection_ring_mat == null:
 		return
 
-	if _is_selected:
+	if not _overhead_root.visible:
+		_selection_ring.hide()
+	elif _is_selected:
 		_selection_ring.visible = true
-		var col := Color(0.24, 0.92, 0.56, 0.9) if visual_role == VisualRole.LOCAL_PLAYER else Color(0.96, 0.30, 0.24, 0.95)
-		_selection_ring_mat.albedo_color = col
+		var friendly := visual_role in [VisualRole.LOCAL_PLAYER, VisualRole.ALLY]
+		_selection_ring_mat.albedo_color = Color(0.24, 0.92, 0.56, 0.85) if friendly else Color(1.0, 0.68, 0.26, 0.85)
 	elif _is_hovered:
 		_selection_ring.visible = true
 		_selection_ring_mat.albedo_color = Color(0.98, 0.82, 0.32, 0.72)

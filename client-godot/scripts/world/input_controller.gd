@@ -48,6 +48,13 @@ var _hero_last_pos: Vector3 = Vector3.ZERO
 var _hero_still_secs: float = 0.0
 
 
+func reset_orders() -> void:
+	set_attack_move_armed(false)
+	_holding_rmb_move = false
+	_hovered_entity_id = 0
+	hero = null
+
+
 func _process(delta: float) -> void:
 	if camera == null or not is_inside_tree():
 		return

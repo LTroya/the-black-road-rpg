@@ -1,0 +1,210 @@
+{
+    "heroes": [
+        {
+            "visual_rig_id": "rig_spartan_warlord",
+            "label": "Spartan Warlord",
+            "note": "The red crest and bright shield rim mark the Warlord in a crowd. The shield’s split spearhead also appears on the cape.",
+            "approved": true,
+            "triangles": 10462,
+            "previous_triangles": 4352,
+            "clip": "Shield_Bash",
+            "frame": 13,
+            "bones": 27,
+            "actions": {
+                "Attack_Slash": 24,
+                "Death": 24,
+                "Hit": 14,
+                "Idle": 60,
+                "Run": 25,
+                "Shield_Bash": 30
+            },
+            "samples": 690
+        },
+        {
+            "visual_rig_id": "rig_assassin",
+            "label": "Assassin",
+            "note": "The short, asymmetric cloak leaves the silhouette of both knives open. The raven emblem repeats the two blades.",
+            "approved": false,
+            "triangles": 7856,
+            "previous_triangles": 3900,
+            "clip": "Attack_DualSlash",
+            "frame": 9,
+            "bones": 27,
+            "actions": {
+                "Attack_DualSlash": 24,
+                "Attack_Slash": 24,
+                "Death": 24,
+                "Hit": 14,
+                "Idle": 60,
+                "Run": 25,
+                "Shadowstep_Eviscerate": 34
+            },
+            "samples": 799
+        },
+        {
+            "visual_rig_id": "rig_ranger",
+            "label": "Ranger",
+            "note": "The antler forks and the curve of the bow separate the Ranger from the other hoods. The leather quiver carries a brass oak leaf.",
+            "approved": false,
+            "triangles": 9476,
+            "previous_triangles": 5248,
+            "clip": "Piercing_Arrow",
+            "frame": 14,
+            "bones": 27,
+            "actions": {
+                "Attack_Cast": 26,
+                "Attack_Slash": 24,
+                "Death": 24,
+                "Heartseeker": 48,
+                "Hit": 14,
+                "Hunters_Mark": 30,
+                "Idle": 60,
+                "Piercing_Arrow": 34,
+                "Run": 25,
+                "Snare_Volley": 34
+            },
+            "samples": 1246
+        },
+        {
+            "visual_rig_id": "rig_cleric",
+            "label": "Cleric",
+            "note": "Ivory wings and the sun on the staff frame the face. The blue coat falls in two panels behind a long braid.",
+            "approved": false,
+            "triangles": 13010,
+            "previous_triangles": 5404,
+            "clip": "Cast_Heal",
+            "frame": 24,
+            "bones": 27,
+            "actions": {
+                "Attack_Cast": 26,
+                "Attack_Slash": 24,
+                "Cast_Heal": 36,
+                "Death": 24,
+                "Hit": 14,
+                "Idle": 60,
+                "Run": 25
+            },
+            "samples": 815
+        },
+        {
+            "visual_rig_id": "rig_magician",
+            "label": "Magician",
+            "note": "The brim is a star chart seen from above. The north star repeats on the cloak, opposite the amber lantern.",
+            "approved": false,
+            "triangles": 11852,
+            "previous_triangles": 4232,
+            "clip": "Cast_FrostBolt",
+            "frame": 14,
+            "bones": 27,
+            "actions": {
+                "Attack_Cast": 26,
+                "Attack_Slash": 24,
+                "Cast_FrostBolt": 26,
+                "Cast_FrostNova": 40,
+                "Death": 24,
+                "Hit": 14,
+                "Idle": 60,
+                "Run": 25
+            },
+            "samples": 932
+        },
+        {
+            "visual_rig_id": "rig_warlock",
+            "aliases": ["rig_hexweaver"],
+            "label": "Warlock",
+            "note": "A pale three-eyed mask sits inside a crown of thorns. The crooked staff and luminous sigil leave the face clear.",
+            "approved": false,
+            "triangles": 14290,
+            "previous_triangles": 4586,
+            "clip": "Withering_Hex",
+            "frame": 10,
+            "bones": 27,
+            "actions": {
+                "Attack_Cast": 26,
+                "Attack_Slash": 24,
+                "Blight_Bloom": 38,
+                "Dark_Mending": 40,
+                "Death": 24,
+                "Hit": 14,
+                "Idle": 60,
+                "Reap": 40,
+                "Run": 25,
+                "Withering_Hex": 28
+            },
+            "samples": 1246
+        }
+    ],
+    "directions": ["south", "southeast", "east", "northeast", "north", "northwest", "west", "southwest"],
+    "pitch": 52,
+    "columns": 8,
+    "motion": {
+        "rig": "rig_spartan_warlord",
+        "fps": 30,
+        "clips": {
+            "Attack_Slash": {
+                "frames": 24,
+                "keys": [1, 5, 8, 12, 24],
+                "selected": [1, 3, 5, 6, 7, 8, 10, 12, 15, 18, 20, 22, 24],
+                "alternate": [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 24]
+            },
+            "Death": {
+                "frames": 24,
+                "keys": [1, 10, 24],
+                "selected": [1, 3, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24],
+                "alternate": [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 24]
+            },
+            "Hit": {
+                "frames": 14,
+                "keys": [1, 5, 14],
+                "selected": [1, 3, 4, 5, 8, 10, 12, 14],
+                "alternate": [1, 3, 5, 7, 9, 11, 13, 14]
+            },
+            "Idle": {
+                "frames": 60,
+                "keys": [1, 30, 60],
+                "selected": [
+                    1, 4, 6, 8, 10, 12, 14, 16, 17, 18, 20, 22, 24, 26, 28, 30, 33, 35, 37, 39, 41, 43, 45, 46, 48, 50,
+                    52, 54, 56, 58, 60
+                ],
+                "alternate": [
+                    1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 49, 51,
+                    53, 55, 57, 59, 60
+                ]
+            },
+            "Run": {
+                "frames": 25,
+                "keys": [1, 7, 13, 19, 25],
+                "selected": [1, 4, 5, 7, 9, 11, 13, 16, 18, 19, 21, 23, 25],
+                "alternate": [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25]
+            },
+            "Shield_Bash": {
+                "frames": 30,
+                "keys": [1, 8, 13, 18, 30],
+                "selected": [1, 4, 6, 8, 10, 11, 12, 13, 16, 18, 20, 22, 24, 26, 28, 30],
+                "alternate": [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 30]
+            }
+        }
+    },
+    "draws": {
+        "4-earlier-clear": 896,
+        "4-earlier-hud": 924,
+        "4-lit-clear": 1433,
+        "4-lit-hud": 1461,
+        "4-match-clear": 896,
+        "4-match-hud": 924,
+        "4-revised-clear": 896,
+        "4-revised-hud": 924,
+        "4-rig-clear": 1433,
+        "4-rig-hud": 1461,
+        "8-earlier-clear": 932,
+        "8-earlier-hud": 988,
+        "8-lit-clear": 1980,
+        "8-lit-hud": 2036,
+        "8-match-clear": 932,
+        "8-match-hud": 988,
+        "8-revised-clear": 932,
+        "8-revised-hud": 988,
+        "8-rig-clear": 1980,
+        "8-rig-hud": 2036
+    }
+}

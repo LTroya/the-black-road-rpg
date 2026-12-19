@@ -1,7 +1,8 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
+import { art, chapters, chapterUrl, formKeys } from '../codex/catalog';
 
 // Bump after re-exporting the clients (scripts/export-*.sh) so no cached copy of a fixed filename is served.
-const CLIENT_BUILD = '2026-12-28-live-town';
+const CLIENT_BUILD = '2026-12-19-playground';
 const WINDOWS_CLIENT = `/downloads/BlackRoadRPG-windows-x86_64.zip?v=${CLIENT_BUILD}`;
 const LINUX_CLIENT = `/downloads/BlackRoadRPG-linux-x86_64.tar.gz?v=${CLIENT_BUILD}`;
 
@@ -17,6 +18,7 @@ interface CatalogCounts {
 
 interface WelcomeClass {
     id: string;
+    visualRigId: string;
     displayName: string;
     description: string;
     role: string;
@@ -101,21 +103,35 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                             </p>
                         </div>
 
-                        <div className="flex flex-wrap gap-3 text-sm">
-                            <a
-                                href={WINDOWS_CLIENT}
-                                download
-                                className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-4 py-2 font-semibold text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.18)] transition hover:bg-emerald-500/30 hover:text-white"
+                        <div className="flex flex-wrap gap-3 text-sm lg:max-w-xs">
+                            <Link
+                                href="/playground"
+                                className="flex w-full items-center justify-between gap-3 rounded-lg bg-amber-300 px-4 py-3 font-semibold text-zinc-950 transition hover:bg-amber-200"
                             >
-                                Download Windows Client (.zip)
-                            </a>
-                            <a
-                                href={LINUX_CLIENT}
-                                download
-                                className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-4 py-2 font-semibold text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.18)] transition hover:bg-emerald-500/30 hover:text-white"
+                                Open playground
+                                <span className="text-xs font-medium">Play in browser →</span>
+                            </Link>
+                            <Link
+                                href="/heroes"
+                                className="group flex w-full items-center justify-between gap-3 rounded-lg border border-amber-400/50 bg-[#060a10] px-4 py-3 font-semibold text-amber-200 transition hover:border-amber-300 hover:text-white"
                             >
-                                Download Linux Client (.tar.gz)
-                            </a>
+                                <span className="flex -space-x-2">
+                                    {chapters.slice(0, 3).map((chapter) => (
+                                        <img
+                                            key={chapter.rig}
+                                            width="48"
+                                            height="48"
+                                            src={art(`${chapter.rig}/hero-portrait`)}
+                                            alt=""
+                                            className="size-11 rounded-full border border-amber-300/40 bg-zinc-800 sm:size-12"
+                                        />
+                                    ))}
+                                </span>
+                                Character gallery
+                                <span aria-hidden="true" className="transition-transform group-hover:translate-x-1">
+                                    →
+                                </span>
+                            </Link>
                             <a
                                 href="/api/catalog"
                                 className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-4 py-2 font-medium text-amber-200 transition hover:bg-amber-500/25"
@@ -136,18 +152,32 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                         aria-label="Playable Milestone 1 Client"
                         className="flex flex-col justify-between gap-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-5 sm:flex-row sm:items-center"
                     >
-                        <div className="space-y-1">
+                        <div className="min-w-0 space-y-1 wrap-anywhere">
                             <div className="flex items-center gap-2 text-xs font-semibold tracking-widest text-emerald-300 uppercase">
                                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
                                 Milestone 1 Playable Build · Windows x64 · Linux x64
                             </div>
                             <p className="text-sm text-zinc-300">
-                                Unzip and run <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-amber-300">BlackRoadRPG.exe</code> (Windows) or extract and run{' '}
-                                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-amber-300">./BlackRoadRPG.x86_64</code> (Linux) — it connects automatically to the live 30 Hz Rust server at{' '}
-                                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-emerald-300">wss://blackroad.brokenbutfine.xyz/ws</code>.
+                                Unzip and run{' '}
+                                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-amber-300">
+                                    BlackRoadRPG.exe
+                                </code>{' '}
+                                (Windows) or extract and run{' '}
+                                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-amber-300">
+                                    ./BlackRoadRPG.x86_64
+                                </code>{' '}
+                                (Linux) — it connects automatically to the live 30 Hz Rust server at{' '}
+                                <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-emerald-300">
+                                    wss://blackroad.brokenbutfine.xyz/ws
+                                </code>
+                                .
                             </p>
                             <p className="text-xs text-zinc-400">
-                                Pick your hero ({classes.map((c) => c.displayName).join(', ')}) in the top bar. Controls: Right-click ground to move · Right-click dummy to auto-attack · <span className="text-zinc-200">S</span> stop · Left-click select · <span className="text-zinc-200">Space</span> center camera · <span className="text-zinc-200">Y</span> toggle lock
+                                Pick your hero ({classes.map((c) => c.displayName).join(', ')}) in the top bar.
+                                Controls: Right-click ground to move · Right-click dummy to auto-attack ·{' '}
+                                <span className="text-zinc-200">S</span> stop · Left-click select ·{' '}
+                                <span className="text-zinc-200">Space</span> center camera ·{' '}
+                                <span className="text-zinc-200">Y</span> toggle lock
                             </p>
                         </div>
                         <div className="flex shrink-0 flex-col gap-2">
@@ -174,7 +204,9 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                             <h2 className="text-xs font-semibold tracking-widest text-zinc-400 uppercase">
                                 Live GameRegistry Snapshot (data/*.toml)
                             </h2>
-                            <span className="text-xs text-zinc-500">Locked 1–8 player sessions · Max 2 professions</span>
+                            <span className="text-xs text-zinc-500">
+                                Locked 1–8 player sessions · Max 2 professions
+                            </span>
                         </div>
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
                             {stats.map((stat) => (
@@ -189,17 +221,53 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                         </div>
                     </section>
 
-                    {/* 4-Class Holy Trinity Roster */}
-                    <section>
-                        <div className="mb-4 flex items-center justify-between">
-                            <h2 className="text-lg font-semibold text-zinc-100">Core 4-Class Holy Trinity Roster</h2>
-                            <span className="text-xs text-zinc-500">Q W E R + D combo synergies · Level 1–100</span>
+                    <section aria-label="Character gallery">
+                        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                            <h2 className="text-lg font-semibold text-zinc-100">Character gallery</h2>
+                            <Link href="/heroes/deprecated" className="text-sm text-zinc-400 hover:text-amber-100">
+                                Deprecated designs <span aria-hidden="true">→</span>
+                            </Link>
                         </div>
-                        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                        <div className="flex flex-wrap gap-4">
+                            {chapters.map((chapter) => (
+                                <Link
+                                    key={chapter.rig}
+                                    href={chapterUrl(chapter)}
+                                    className="group flex min-w-0 flex-[1_1_18rem] items-center justify-between overflow-hidden rounded-xl border border-amber-300/25 bg-linear-to-r from-zinc-900 to-amber-950/40 pl-5 transition hover:border-amber-300/70"
+                                >
+                                    <div className="shrink-0 py-5">
+                                        <h3 className="font-serif text-3xl text-amber-50">{chapter.label}</h3>
+                                        <span className="mt-2 block text-xs text-amber-200 group-hover:text-white">
+                                            View designs <span aria-hidden="true">→</span>
+                                        </span>
+                                    </div>
+                                    <div className="flex min-w-0 justify-end -space-x-6 self-end overflow-hidden pl-2">
+                                        {formKeys.map((key) => (
+                                            <img
+                                                key={key}
+                                                width="116"
+                                                height="116"
+                                                src={art(`${chapter.rig}/${key}-portrait`)}
+                                                alt=""
+                                                loading="lazy"
+                                                className="w-2/5 max-w-29 mask-l-from-80% object-contain object-bottom transition-transform motion-safe:group-hover:scale-105"
+                                            />
+                                        ))}
+                                    </div>
+                                </Link>
+                            ))}
+                        </div>
+                    </section>
+
+                    <section aria-label="Hero roster">
+                        <h2 className="mb-4 text-lg font-semibold text-zinc-100">
+                            Hero roster · {counts.classes} classes
+                        </h2>
+                        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                             {classes.map((hero) => (
                                 <article
                                     key={hero.id}
-                                    className="flex flex-col justify-between rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-5"
+                                    className="flex flex-col justify-between overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-5"
                                 >
                                     <div>
                                         <div className="flex items-center justify-between gap-2">

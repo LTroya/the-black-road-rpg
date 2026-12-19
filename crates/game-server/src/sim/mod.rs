@@ -3,6 +3,7 @@ mod ai;
 mod consumables;
 pub mod entity;
 mod loot;
+mod playground;
 pub mod prng;
 mod quests;
 pub mod sandbox_bag;
@@ -23,7 +24,7 @@ use rpg_core::consumables::{ConsumableError, consumable_belt};
 use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
 use rpg_core::navigation::{ARENA_HALF_EXTENT, NavMap};
 use rpg_core::protocol::{
-    ClientIntent, CombatEvent, EntityDescriptor, ItemCount, ServerSnapshot, Vec2,
+    ClientIntent, CombatEvent, EntityDescriptor, ItemCount, PlaygroundView, ServerSnapshot, Vec2,
 };
 use rpg_core::quests::QuestProgress;
 use rpg_core::registry::GameRegistry;
@@ -48,6 +49,12 @@ pub const ATTACK_MOVE_ACQUIRE_RADIUS: f32 = 9.0;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SimError {
+    #[error("this command is only available in the private playground")]
+    NotPlayground,
+    #[error("this activity is unavailable in the playground")]
+    PlaygroundRestricted,
+    #[error("invalid playground configuration")]
+    InvalidPlayground,
     #[error("unknown zone '{0}'")]
     UnknownZone(ZoneId),
     #[error("unknown class '{0}'")]
@@ -132,6 +139,7 @@ pub struct RoomSim {
     pub zone_id: ZoneId,
     pub config: LobbyConfig,
     pub tick: u64,
+    playground: Option<PlaygroundView>,
     registry: Arc<GameRegistry>,
     /// Walkable space of the current zone (arena bounds + scenery), rebuilt on travel.
     nav: NavMap,
@@ -175,10 +183,26 @@ impl RoomSim {
         };
         let nav = NavMap::for_zone(zone);
 
-        let mut sim = Self {
+        let mut sim = Self::empty(room_id, zone_id, config, registry, rng_seed, nav);
+        sim.spawn_training_dummy("Training Dummy".into(), DUMMY_DEFAULT_POS);
+        sim.populate_zone_spawns();
+        sim.pending_spawned.clear();
+        Ok(sim)
+    }
+
+    fn empty(
+        room_id: LobbyId,
+        zone_id: ZoneId,
+        config: LobbyConfig,
+        registry: Arc<GameRegistry>,
+        rng_seed: u64,
+        nav: NavMap,
+    ) -> Self {
+        Self {
             room_id,
             zone_id,
             config,
+            playground: None,
             tick: 0,
             registry,
             nav,
@@ -198,15 +222,7 @@ impl RoomSim {
             sandbox_bags: BTreeMap::new(),
             elapsed_secs: 0.0,
             zone_changed: false,
-        };
-
-        // Spawn a training dummy for Milestone 1 ("Walking & Hitting a Dummy").
-        sim.spawn_training_dummy("Training Dummy".into(), DUMMY_DEFAULT_POS);
-        // Zone monsters + bosses (initial ones reach clients through `Welcome`).
-        sim.populate_zone_spawns();
-        sim.pending_spawned.clear();
-
-        Ok(sim)
+        }
     }
 
     pub fn registry(&self) -> &GameRegistry {
@@ -214,6 +230,9 @@ impl RoomSim {
     }
 
     pub fn player_count(&self) -> usize {
+        if self.is_playground() {
+            return usize::from(self.entities.contains_key(&playground::HERO));
+        }
         self.entities.values().filter(|e| e.is_player()).count()
     }
 
@@ -244,6 +263,9 @@ impl RoomSim {
     }
 
     pub fn spawn_character(&mut self, join: PlayerJoin) -> Result<EntityDescriptor, SimError> {
+        if self.is_playground() {
+            return self.join_playground(join);
+        }
         let PlayerJoin {
             display_name,
             class_id,
@@ -258,7 +280,6 @@ impl RoomSim {
             consumables,
             sync_head,
         } = join;
-        let class_id = &class_id;
         if let Some(character_id) = character_id
             && self.characters.values().any(|c| *c == character_id)
         {
@@ -273,10 +294,10 @@ impl RoomSim {
 
         let class_def = self
             .registry
-            .classes
-            .get(class_id)
-            .ok_or_else(|| SimError::UnknownClass(class_id.clone()))?
+            .resolve_class(&class_id)
+            .ok_or(SimError::UnknownClass(class_id))?
             .clone();
+        let class_id = &class_def.id;
 
         if !self.config.allow_duplicate_classes
             && self
@@ -378,6 +399,14 @@ impl RoomSim {
         }
 
         match intent {
+            ClientIntent::Playground { command } => self.practice(actor_id, command),
+            ClientIntent::TravelWaypoint { .. }
+            | ClientIntent::AwakenTitan { .. }
+            | ClientIntent::AllocateStats { .. }
+            | ClientIntent::EquipSandboxItem { .. }
+            | ClientIntent::UnequipSandboxItem { .. }
+            | ClientIntent::UseConsumable { .. }
+                if self.is_playground() => Err(SimError::PlaygroundRestricted),
             ClientIntent::MoveTo { pos } => {
                 if !pos.is_finite() {
                     return Err(SimError::InvalidPosition);
@@ -895,6 +924,29 @@ mod tests {
         }
         let dummy = sim.entity(dummy_id).unwrap();
         assert_eq!(dummy.hp, dummy.stats.max_hp);
+    }
+
+    #[test]
+    fn legacy_join_uses_the_warlock_rig_hotbar_and_duplicate_class_limit() {
+        let mut sim = new_test_room(
+            LobbyConfig {
+                allow_duplicate_classes: false,
+                ..Default::default()
+            },
+            11,
+        );
+        let player = sim.spawn_player("Keeper".into(), &"hexweaver".into(), 15).unwrap();
+        let rpg_core::protocol::EntityKind::Player { class_id, visual_rig_id, .. } = player.kind else {
+            panic!("expected a player");
+        };
+        assert_eq!(class_id.as_str(), "warlock");
+        assert_eq!(visual_rig_id, "rig_warlock");
+        assert_eq!(player.abilities.len(), 4);
+        assert!(player.abilities.iter().all(|a| a.ability_id.as_str().starts_with("warlock_")));
+        assert_eq!(
+            sim.spawn_player("Briar".into(), &"warlock".into(), 1),
+            Err(SimError::DuplicateClassDisallowed("warlock".into()))
+        );
     }
 
     #[test]

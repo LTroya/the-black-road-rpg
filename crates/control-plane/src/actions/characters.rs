@@ -43,14 +43,14 @@ pub async fn create(
     class_id: &str,
     registry: &GameRegistry,
 ) -> laravel::Result<Character> {
-    if !registry.classes.contains_key(&ClassId::new(class_id)) {
+    let Some(class) = registry.resolve_class(&ClassId::new(class_id)) else {
         invalid!(class_id => "The selected class does not exist.");
-    }
+    };
 
     match create!(Character {
         account,
         name,
-        class_id,
+        class_id: class.id.as_str(),
     })
     .await
     {

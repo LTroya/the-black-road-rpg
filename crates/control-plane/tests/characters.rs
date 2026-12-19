@@ -74,6 +74,26 @@ async fn accounts_can_create_list_view_and_delete_characters_with_derived_stats(
 }
 
 #[laravel::test]
+async fn old_and_new_class_ids_both_save_a_warlock(app: Application) -> laravel::Result<()> {
+    let account = Account::factory().create().await?;
+
+    for (name, class_id) in [("Keeper", "warlock"), ("Briar", "hexweaver")] {
+        app.post("/api/characters")
+            .acting_as(&account)
+            .json(json!({ "name": name, "class_id": class_id }))
+            .await
+            .assert_created()
+            .assert_json_path("class_id", "warlock")
+            .assert_json_path("derived_stats.primary.intelligence", 25);
+
+        app.assert_database_has("characters", json!({ "name": name, "class_id": "warlock" }))
+            .await;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn character_creation_rejects_unknown_class_id_and_duplicate_names(
     app: Application,
 ) -> laravel::Result<()> {

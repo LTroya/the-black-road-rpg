@@ -1,5 +1,9 @@
 # Classes (data-driven: abilities in abilities.toml, rigs in client-godot/assets/models/characters)
 
+# Older clients and previously issued join tickets can still submit these class IDs.
+[class_aliases]
+hexweaver = "warlock"
+
 [[classes]]
 id = "spartan_warlord"
 display_name = "Spartan Warlord"
@@ -186,18 +190,18 @@ rank = 1
 # -----------------------------------------------------------------------------
 
 [[classes]]
-id = "hexweaver"
-display_name = "Hexweaver"
+id = "warlock"
+display_name = "Warlock"
 description = "Curse-caster who stacks withering hexes and rot that eat enemies over time, mends allies with shadow, and Reaps fully hexed foes."
 role = "magic_dps"
 resource_type = "mana"
 attack_range = 9.5
-visual_rig_id = "rig_hexweaver"
+visual_rig_id = "rig_warlock"
 active_abilities = [
-  "hexweaver_withering_hex",
-  "hexweaver_blight_bloom",
-  "hexweaver_dark_mending",
-  "hexweaver_reap",
+  "warlock_withering_hex",
+  "warlock_blight_bloom",
+  "warlock_dark_mending",
+  "warlock_reap",
 ]
 
 [classes.base_stats]
@@ -216,5 +220,5 @@ per_level = 0.45
 
 [[classes.milestone_passives]]
 unlock_level = 15
-ability_id = "hexweaver_deepening_dark"
+ability_id = "warlock_deepening_dark"
 rank = 1

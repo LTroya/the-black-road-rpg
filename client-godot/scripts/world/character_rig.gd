@@ -26,6 +26,7 @@ var bounds: AABB = AABB(Vector3(-0.5, 0.0, -0.5), Vector3(1.0, 2.0, 1.0))
 
 var _player: AnimationPlayer = null
 var _oneshot: String = ""
+var _locomotion_after: Dictionary = {}
 var _dead: bool = false
 var _signature_cursor: int = 0
 
@@ -71,6 +72,12 @@ func _bind(model: Node) -> void:
 	if players.is_empty():
 		return
 	_player = players[0] as AnimationPlayer
+	# The Blender kit writes recovery times on the glTF armature node.
+	for child in model.get_children():
+		var extras: Variant = child.get_meta(&"extras", {})
+		if extras is Dictionary and extras.get("locomotion_after_seconds") is Dictionary:
+			_locomotion_after = extras["locomotion_after_seconds"]
+			break
 	for clip in _player.get_animation_list():
 		var anim := _player.get_animation(clip)
 		anim.loop_mode = Animation.LOOP_LINEAR if LOOPING_CLIPS.has(clip) else Animation.LOOP_NONE
@@ -121,11 +128,18 @@ func clip_length(clip: String) -> float:
 	return _player.get_animation(clip).length
 
 
-## Idle/Run from the entity's interpolated horizontal speed. One-shots and Death take priority.
+## One-shots finish unless their authored recovery can blend into a new run.
 func update_locomotion(speed: float) -> void:
-	if _player == null or _dead or not _oneshot.is_empty():
+	if _player == null or _dead:
 		return
-	if speed > RUN_SPEED_THRESHOLD and _player.has_animation("Run"):
+	var running := speed > RUN_SPEED_THRESHOLD and _player.has_animation("Run")
+	if not _oneshot.is_empty():
+		if not running or not _locomotion_after.has(_oneshot):
+			return
+		if _player.current_animation_position < float(_locomotion_after[_oneshot]):
+			return
+		_oneshot = ""
+	if running:
 		if _player.current_animation != "Run":
 			_player.play("Run", BLEND_SECS)
 		_player.speed_scale = clampf(speed / RUN_REFERENCE_SPEED, 0.6, 1.6)

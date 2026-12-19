@@ -21,6 +21,7 @@ func _process(_delta: float) -> bool:
 	_test_entity_snapshot_interpolation()
 	_test_snapshot_clock_and_smooth_follow()
 	_test_character_rigs()
+	_test_spartan_motion()
 	_test_monsters_and_ashen_road()
 	_test_ability_protocol_and_hotbar()
 	_test_ability_vfx_and_status_visuals()
@@ -110,6 +111,13 @@ func _test_protocol_client_messages_and_intents() -> void:
 
 	var stop_i := Protocol.intent_stop()
 	_assert(stop_i["type"] == "stop", "Stop intent matches rpg-core schema")
+
+	var setup := {"action": "restart", "class_id": "warlock", "level": 10, "encounter": "boss", "phase": 2}
+	var practice := Protocol.intent_playground(setup)
+	_assert(practice == {"type": "playground", "command": setup}, "Restart sends the server a class, level and encounter")
+	var view := {"encounter": "boss", "phases": ["Stirring", "Rootbound"], "start_phase": 2}
+	_assert(Protocol.normalize_welcome({"playground": view}).playground == view, "Welcome preserves playground phase choices")
+	_assert(Protocol.normalize_welcome({}).playground.is_empty(), "Normal rooms have no playground controls")
 
 	var cast := Protocol.intent_cast_ability("Q", Protocol.cast_target_entity(2))
 	_assert(cast["type"] == "cast_ability" and cast["slot"] == "q", "CastAbility lowercases HotkeySlot")
@@ -304,11 +312,75 @@ func _test_snapshot_clock_and_smooth_follow() -> void:
 	hero.free()
 
 
+func _test_spartan_motion() -> void:
+	# Sample the imported tracks, including any leading hold introduced by the exporter.
+	var rig := CharacterRig.create("rig_spartan_warlord")
+	if rig == null:
+		_assert(false, "Spartan motion test requires a rig")
+		return
+	root.add_child(rig)
+	var skeletons := rig.find_children("*", "Skeleton3D", true, false)
+	if skeletons.size() != 1 or rig._player == null:
+		_assert(false, "Spartan has one animated skeleton")
+		rig.free()
+		return
+	var skeleton := skeletons[0] as Skeleton3D
+	for bone in ["Foot_R", "Foot_L", "Socket_Hand_R"]:
+		if skeleton.find_bone(bone) < 0:
+			_assert(false, "Spartan motion requires %s" % bone)
+			rig.free()
+			return
+	var player := rig._player
+	var run := rig.clip_length("Run")
+	_assert(is_equal_approx(run, 0.6), "Spartan runs a complete stride in 0.6 s at reference speed")
+	player.play("Run", 0.0)
+	var frame := 1.0 / 30.0
+	# During heel contact, backward boot travel should cancel the entity's forward travel.
+	for side in ["R", "L"]:
+		var foot := skeleton.find_bone("Foot_" + str(side))
+		var start := 0.0 if side == "R" else run * 0.5
+		player.seek(start, true)
+		var plant := skeleton.get_bone_global_pose(foot).origin
+		player.seek(start + frame, true)
+		var next := skeleton.get_bone_global_pose(foot).origin
+		var slide := next.z - plant.z + CharacterRig.RUN_REFERENCE_SPEED * frame
+		_assert(maxf(plant.y, next.y) < 0.16 and absf(slide) < 0.025, "Spartan %s boot holds on contact" % side)
+
+	var hand := skeleton.find_bone("Socket_Hand_R")
+	_assert(is_equal_approx(rig.clip_length("Attack_Slash"), 0.8), "Spartan keeps the 0.8 s melee clip")
+	player.play("Attack_Slash", 0.0)
+	player.seek(5 * frame, true)
+	var raised := skeleton.get_bone_global_pose(hand).origin
+	player.seek(8 * frame, true)
+	var strike := skeleton.get_bone_global_pose(hand).origin
+	player.seek(11 * frame, true)
+	var finish := skeleton.get_bone_global_pose(hand).origin
+	_assert(raised.y > 1.6 and strike.z > 1.0 and finish.y < 0.95 and finish.x > 0.0,
+		"Spartan raises the sword, reaches forward and follows through across his body")
+
+	rig.play_attack()
+	player.seek(8 * frame, true)
+	rig.update_locomotion(CharacterRig.RUN_REFERENCE_SPEED)
+	_assert(rig.current_clip() == "Attack_Slash", "Movement preserves the downward cut")
+	player.seek(12 * frame, true)
+	rig.update_locomotion(0.0)
+	_assert(rig.current_clip() == "Attack_Slash", "A stationary swing returns to guard")
+	rig.update_locomotion(CharacterRig.RUN_REFERENCE_SPEED)
+	_assert(rig.current_clip() == "Run", "Changing targets can blend the recovery into a run")
+	rig.play_oneshot("Shield_Bash")
+	player.seek(rig.clip_length("Shield_Bash") * 0.75, true)
+	rig.update_locomotion(CharacterRig.RUN_REFERENCE_SPEED)
+	_assert(rig.current_clip() == "Shield_Bash", "Clips without a recovery cue retain priority")
+	rig.free()
+
+
 func _test_character_rigs() -> void:
 	var class_ids: Array = []
 	for c in MainClient._load_class_choices():
 		class_ids.append(str(c["id"]))
-	_assert(class_ids.has("ranger") and class_ids.has("hexweaver") and class_ids.size() >= 6, "The class list comes from data/classes.toml (%s)" % [class_ids])
+		if c["id"] == "warlock":
+			_assert(c["display_name"] == "Warlock", "Warlock appears under its new name in the class picker")
+	_assert(class_ids.has("ranger") and class_ids.has("warlock") and class_ids.size() >= 6, "The class list comes from data/classes.toml (%s)" % [class_ids])
 	for class_id in class_ids:
 		var rig_id := "rig_%s" % class_id
 		var rig := CharacterRig.create(rig_id)
@@ -321,26 +393,26 @@ func _test_character_rigs() -> void:
 			has_base = has_base and clips.has(clip)
 		_assert(has_base, "%s ships Idle/Run/Attack_Slash/Hit/Death" % rig_id)
 		_assert(not rig.signature_clips().is_empty(), "%s ships at least one signature clip" % rig_id)
-		var ranged: bool = class_id in ["cleric", "magician", "ranger", "hexweaver"]
+		var ranged: bool = class_id in ["cleric", "magician", "ranger", "warlock"]
 		_assert(rig.attack_clip(true) == ("Attack_Cast" if ranged else "Attack_Slash"), "%s ranged auto-attack clip is %s" % [rig_id, rig.attack_clip(true)])
 		_assert(rig.attack_clip(false) == "Attack_Slash", "%s melee auto-attack clip is Attack_Slash" % rig_id)
 		_assert(not rig.meshes.is_empty(), "%s has skinned meshes" % rig_id)
 		rig.free()
 
 	var ranger := CharacterRig.create("rig_ranger")
-	var hexweaver := CharacterRig.create("rig_hexweaver")
-	if ranger != null and hexweaver != null:
+	var warlock := CharacterRig.create("rig_warlock")
+	if ranger != null and warlock != null:
 		var ranger_map := {"ranger_piercing_arrow": "Piercing_Arrow", "ranger_hunters_mark": "Hunters_Mark",
 			"ranger_snare_volley": "Snare_Volley", "ranger_heartseeker": "Heartseeker"}
-		var hex_map := {"hexweaver_withering_hex": "Withering_Hex", "hexweaver_blight_bloom": "Blight_Bloom",
-			"hexweaver_dark_mending": "Dark_Mending", "hexweaver_reap": "Reap"}
+		var warlock_map := {"warlock_withering_hex": "Withering_Hex", "warlock_blight_bloom": "Blight_Bloom",
+			"warlock_dark_mending": "Dark_Mending", "warlock_reap": "Reap"}
 		var mapped := true
 		for ability_id in ranger_map:
 			mapped = mapped and ranger.cast_clip_for(ability_id) == ranger_map[ability_id]
-		for ability_id in hex_map:
-			mapped = mapped and hexweaver.cast_clip_for(ability_id) == hex_map[ability_id]
-		_assert(mapped, "Ranger and Hexweaver abilities map to their signature clips")
-	for rig in [ranger, hexweaver]:
+		for ability_id in warlock_map:
+			mapped = mapped and warlock.cast_clip_for(ability_id) == warlock_map[ability_id]
+		_assert(mapped, "Ranger and Warlock abilities map to their signature clips")
+	for rig in [ranger, warlock]:
 		if rig != null:
 			rig.free()
 	var baked := MainClient._classes_from_json('[{"id": "ranger", "display_name": "Ranger", "resource_type": "energy"}, {"bad": 1}]')
@@ -459,6 +531,12 @@ func _test_monsters_and_ashen_road() -> void:
 	root.add_child(boss)
 	boss.configure(40, WorldEntity.VisualRole.HOSTILE, "Mossback Golem", "rig_mossback_golem", "boss")
 	_assert(boss.has_rig() and boss.get_model_height() > 2.5, "Boss entity sizes itself from the golem rig")
+	_assert(is_equal_approx(boss.get_model_height(), heights.rig_mossback_golem * 1.16), "Boss rank increases visual height by 16 percent")
+	boss.show_markers(false)
+	boss.set_selected(true)
+	_assert(not boss._selection_ring.visible and not boss._overhead_root.visible, "Clean view hides selection and overhead markers")
+	boss.show_markers(true)
+	_assert(boss._selection_ring.visible and boss._overhead_root.visible, "Clean view preserves the selected target")
 	_assert(boss.get_head_world_position().y > boss.get_model_height(), "Floating combat text spawns above the boss head")
 	var overhead := boss.get_node("OverheadUI") as Node3D
 	_assert(overhead.position.y > boss.get_model_height(), "Boss nameplate and HP bar sit above the model")

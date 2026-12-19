@@ -85,6 +85,7 @@ mod tests {
 
         let welcome = ServerMessage::Welcome {
             your_entity_id: EntityId(2),
+            playground: None,
             tick_rate_hz: 30,
             zone_id: ZoneId::from("sanctuary_town"),
             room_id: LobbyId::new_v4(),

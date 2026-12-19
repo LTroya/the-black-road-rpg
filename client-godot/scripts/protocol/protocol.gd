@@ -102,6 +102,10 @@ static func intent_stop() -> Dictionary:
 	}
 
 
+static func intent_playground(command: Dictionary) -> Dictionary:
+	return {"type": "playground", "command": command}
+
+
 static func cast_target_self() -> Dictionary:
 	return {"kind": "self_target"}
 
@@ -236,6 +240,7 @@ static func normalize_welcome(dict: Dictionary) -> Dictionary:
 
 	return {
 		"your_entity_id": local_id,
+		"playground": dict.get("playground", {}) if dict.get("playground") is Dictionary else {},
 		"tick_rate_hz": int(dict.get("tick_rate_hz", 30)),
 		"zone_id": str(dict.get("zone_id", "sanctuary_town")),
 		"room_id": str(dict.get("room_id", "")),

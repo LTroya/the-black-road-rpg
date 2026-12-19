@@ -16,6 +16,10 @@ signal lock_changed(locked: bool)
 @export var follow_smoothness: float = 10.0
 
 var camera_locked: bool = true
+## In the playground, keep the duel in frame without letting a distant target pull
+## the camera away from the player.
+var practice_focus: Node3D = null
+var _practice_view := false
 var _follow_target: Node3D = null
 var _target_zoom: float = 17.0
 var _panning: bool = false
@@ -39,6 +43,22 @@ func get_camera() -> Camera3D:
 	return _camera
 
 
+func set_practice_view(enabled: bool) -> void:
+	practice_focus = null
+	_practice_view = enabled
+	pitch_degrees = 44.0 if enabled else 52.0
+	min_zoom = 6.0 if enabled else 10.5
+	_target_zoom = 14.7 if enabled else 17.0
+	set_camera_locked(true)
+
+
+func _frame_position() -> Vector3:
+	var center := _follow_target.global_position
+	if is_instance_valid(practice_focus):
+		center += ((practice_focus.global_position - center) * 0.5).limit_length(3.25)
+	return Vector3(center.x, 0.0, center.z - (0.65 if _practice_view else 0.0))
+
+
 ## Called with every snapshot: only a *new* target snaps the camera. Snapping on each call
 ## yanked the camera onto the hero 30 times a second while `_process` eased it behind, so
 ## the whole world shook by a few pixels every frame while walking.
@@ -47,12 +67,12 @@ func set_follow_target(node: Node3D) -> void:
 		return
 	_follow_target = node
 	if _follow_target != null and camera_locked:
-		global_position = Vector3(_follow_target.global_position.x, 0.0, _follow_target.global_position.z)
+		global_position = _frame_position()
 
 
 func snap_to_target() -> void:
 	if is_instance_valid(_follow_target):
-		global_position = Vector3(_follow_target.global_position.x, 0.0, _follow_target.global_position.z)
+		global_position = _frame_position()
 
 
 func set_camera_locked(locked: bool) -> void:
@@ -88,7 +108,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	if camera_locked and is_instance_valid(_follow_target):
-		var goal := Vector3(_follow_target.global_position.x, 0.0, _follow_target.global_position.z)
+		var goal := _frame_position()
 		global_position = global_position.lerp(goal, clampf(delta * follow_smoothness, 0.0, 1.0))
 
 	zoom_distance = lerpf(zoom_distance, _target_zoom, clampf(delta * 12.0, 0.0, 1.0))

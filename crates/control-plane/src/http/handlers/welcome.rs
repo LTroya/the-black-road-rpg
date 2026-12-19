@@ -4,6 +4,8 @@ use rpg_core::classes::ClassRole;
 use rpg_core::registry::GameRegistry;
 use serde::Serialize;
 
+use super::heroes::role_label;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CatalogCounts {
@@ -20,6 +22,7 @@ struct CatalogCounts {
 #[serde(rename_all = "camelCase")]
 struct WelcomeClass {
     id: String,
+    visual_rig_id: String,
     display_name: String,
     description: String,
     role: String,
@@ -62,15 +65,6 @@ fn role_order(role: ClassRole) -> u8 {
     }
 }
 
-fn role_label(role: ClassRole) -> &'static str {
-    match role {
-        ClassRole::Tank => "Tank",
-        ClassRole::Healer => "Healer",
-        ClassRole::PhysicalDps => "Physical DPS",
-        ClassRole::MagicDps => "Magic DPS",
-    }
-}
-
 pub async fn show(registry: Inject<GameRegistry>) -> Page {
     let counts = CatalogCounts {
         classes: registry.classes.len(),
@@ -88,6 +82,7 @@ pub async fn show(registry: Inject<GameRegistry>) -> Page {
         .into_iter()
         .map(|c| WelcomeClass {
             id: c.id.to_string(),
+            visual_rig_id: c.visual_rig_id.clone(),
             display_name: c.display_name.clone(),
             description: c.description.clone(),
             role: role_label(c.role).to_owned(),

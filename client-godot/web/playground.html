@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Black Road · Combat playground</title>
+    <style>
+        html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; overflow: hidden; background: #0d1014; }
+        canvas:focus { outline: none; }
+    </style>
+</head>
+<body>
+    <canvas id="canvas" tabindex="0" aria-label="Combat playground" oncontextmenu="event.preventDefault()"></canvas>
+    <script src="$GODOT_URL"></script>
+    <script>
+        const hero = new URLSearchParams(location.search).get('class') || '';
+        const notify = (action, value = '') => parent.postMessage('black-road:' + action + ':' + value, location.origin);
+        async function play() {
+            if (parent === window) {
+                location.replace('/playground?class=' + encodeURIComponent(hero));
+                return;
+            }
+            if (Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED }).length) {
+                notify('error', 'unsupported');
+                return;
+            }
+            const config = $GODOT_CONFIG;
+            const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            config.args = ['--', '--playground', '--ws=' + scheme + '//' + location.host + '/ws'];
+            if (/^[a-z0-9_-]+$/.test(hero)) config.args.push('--class=' + hero);
+            const engine = new Engine(config);
+            await engine.startGame({
+                onProgress(current, total) {
+                    if (total > 0) notify('progress', Math.floor(100 * current / total));
+                },
+            });
+            document.getElementById('canvas').focus();
+            notify('started');
+        }
+        play().catch(error => {
+            console.error(error);
+            notify('error', 'download');
+        });
+    </script>
+</body>
+</html>

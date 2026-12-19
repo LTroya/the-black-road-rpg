@@ -1,667 +1,1090 @@
-"""
-Spartan Warlord — obsidian hoplite with crimson cape, round shield and sword (rig_spartan_warlord).
-
-Ported from the original standalone build_spartan_warlord.py: the modeling functions below are
-copied verbatim (same vertices), while rig, skinning, animations, renders and .glb export now
-come from the shared kit. Signature move: Shield_Bash.
-"""
+"""Black Road's Spartan Warlord. All dimensions are in metres in the shared rig's bind pose."""
 
 import math
 
 import bmesh
-from mathutils import Euler, Matrix, Vector
-
-from brkit import (Prop, add_loft, add_strap_segment, build_mesh_obj, default_animations, ellipse_ring,
-                   link_object, make_gradient_cloth_material, make_material, mirror_sides)
+from brkit import (
+    Prop,
+    add_embroidery,
+    add_loft,
+    add_polyline_trim,
+    add_rivet,
+    banded_loft,
+    build_palette_mesh,
+    cloth_panel,
+    ellipse_ring,
+    fitted_animation_keys,
+    leg_pose,
+    make_material,
+    mirror_sides,
+    palette_material,
+    raised_plate,
+)
 
 NAME = "spartan_warlord"
 ANIM_STYLE = "one_hand"
 RENDER_PREFIX = "spartan"
 LOG_TAG = "SpartanWarlord"
 RIG_NAME = "Rig_SpartanWarlord"
-
-# Shield socket sits on the outer left forearm (shield strapped on, not held by the hand).
 RIG = {"Socket_Hand_L": ((0.428, -0.025, 0.905), (0.560, -0.025, 0.905), "Forearm_L", False, False)}
+# Once the blade has crossed the body, moving can replace the return to guard.
+LOCOMOTION_AFTER_SECONDS = {"Attack_Slash": 11 / 30}
+
+# Split the palette by surface, so a polished bevel can share a draw call with the plate it borders.
+IRON, STEEL, EDGE, SILVER, BRONZE, GOLD, LIGHT, VOID, HIDE, TAN, WINE, RED, SCARLET, EMBER = range(14)
 
 
 def materials(kit):
-    return create_materials()
-
-
-def create_materials():
+    metal = palette_material("Mat_Burnished", metallic=0.51, roughness=0.37, coat=0.08)
+    matte = palette_material("Mat_Woven", roughness=0.78, sheen=0.08)
+    eyes = make_material("Mat_Ember", (1.0, 0.46, 0.07), emission=(1.0, 0.23, 0.035), emission_strength=2.2)
     return {
-        "obsidian": make_material("Mat_ObsidianSteel", (0.062, 0.070, 0.092), metallic=0.88, roughness=0.28, coat=0.15),
-        "obsidian_dark": make_material("Mat_ObsidianDark", (0.032, 0.036, 0.048), metallic=0.82, roughness=0.38),
-        "steel_trim": make_material("Mat_SteelTrim", (0.34, 0.38, 0.45), metallic=0.94, roughness=0.20),
-        "steel_blade": make_material("Mat_SteelBlade", (0.62, 0.67, 0.74), metallic=0.96, roughness=0.16),
-        "visor": make_material("Mat_VisorVoid", (0.008, 0.009, 0.012), metallic=0.0, roughness=0.96),
-        # Deep blood crimson (stays rich ruby/crimson under AgX rather than washing out to coral!)
-        "crimson_cape": make_gradient_cloth_material(
-            "Mat_CrimsonCape",
-            top_color=(0.24, 0.012, 0.016),
-            bottom_color=(0.075, 0.005, 0.008),
-            roughness=0.80,
-        ),
-        "crimson_plume": make_material("Mat_CrimsonPlume", (0.32, 0.014, 0.018), metallic=0.0, roughness=0.68, sheen=0.3),
-        "shield_red": make_material("Mat_ShieldCrimson", (0.20, 0.014, 0.018), metallic=0.16, roughness=0.36, coat=0.15),
-        "leather": make_material("Mat_DarkLeather", (0.11, 0.058, 0.036), metallic=0.04, roughness=0.78),
-        "cloth": make_material("Mat_UnderCloth", (0.042, 0.044, 0.054), metallic=0.0, roughness=0.90),
+        IRON: (metal, (0.038, 0.051, 0.077)),
+        STEEL: (metal, (0.135, 0.181, 0.235)),
+        EDGE: (metal, (0.312, 0.396, 0.475)),
+        SILVER: (metal, (0.726, 0.823, 0.905)),
+        BRONZE: (metal, (0.273, 0.117, 0.036)),
+        GOLD: (metal, (0.635, 0.337, 0.096)),
+        LIGHT: (metal, (0.945, 0.639, 0.243)),
+        VOID: (matte, (0.005, 0.006, 0.012)),
+        HIDE: (matte, (0.052, 0.026, 0.021)),
+        TAN: (matte, (0.169, 0.068, 0.035)),
+        WINE: (matte, (0.088, 0.003, 0.012)),
+        RED: (matte, (0.312, 0.007, 0.019)),
+        SCARLET: (matte, (0.51, 0.018, 0.024)),
+        EMBER: (eyes, (1.0, 1.0, 1.0)),
     }
 
 
-# ---------------------------------------------------------------------------
-# Unique geometry (verbatim from build_spartan_warlord.py)
-# ---------------------------------------------------------------------------
+def pin(bm, center, radius, normal=(0, -1, 0), colors=(BRONZE, LIGHT), sides=8):
+    add_rivet(bm, center, radius, normal, colors, sides)
 
-def build_body_and_armor(mats):
-    parts = {}
 
-    # ------------------------------------------------------------------
-    # 1. SCULPTED ANATOMICAL CUIRASS + WAIST PLATES + DRAPED NECK SCARF
-    # ------------------------------------------------------------------
+def helmet(palette):
     bm = bmesh.new()
-    # Heroic V-taper obsidian breastplate with sculpted pec & ab definition
-    torso_profile = [
-        # (z,     rx,    ry,    cy,    front_b, back_b, pec_split)
-        (0.955, 0.165, 0.122,  0.004,  0.012,  0.008,  0.000),  # waist under belt
-        (1.035, 0.158, 0.118,  0.002,  0.018,  0.010,  0.004),  # cinched athletic waist
-        (1.125, 0.188, 0.132, -0.002,  0.026,  0.014,  0.010),  # ribcage
-        (1.215, 0.232, 0.148, -0.006,  0.028,  0.020,  0.028),  # lower pec shelf
-        (1.310, 0.252, 0.154, -0.004,  0.032,  0.026,  0.032),  # broad heroic chest
-        (1.395, 0.238, 0.142,  0.000,  0.020,  0.024,  0.014),  # upper chest
-        (1.455, 0.185, 0.120,  0.004,  0.010,  0.016,  0.000),  # collarbone gorget
-        (1.495, 0.108, 0.098,  0.005,  0.004,  0.006,  0.000),  # neck ring
-    ]
-    rings = [ellipse_ring(0.0, cy, z, rx, ry, segs=16, front_bulge=fb, back_bulge=bb, pec_split=ps)
-             for (z, rx, ry, cy, fb, bb, ps) in torso_profile]
-    add_loft(bm, rings, cap_bottom=True, cap_top=True, mat_idx=0)  # obsidian
-
-    # Sculpted curved V-plate chest armor trim (under-pec chevron + side ribs)
-    for z_band, r_scale, front_y in ((1.195, 1.03, -0.188), (1.095, 1.04, -0.160)):
-        band_pts = [
-            (-0.185 * r_scale, -0.055, z_band + 0.025),
-            (-0.110 * r_scale, front_y + 0.025, z_band + 0.005),
-            ( 0.000,           front_y - 0.010, z_band - 0.022),
-            ( 0.110 * r_scale, front_y + 0.025, z_band + 0.005),
-            ( 0.185 * r_scale, -0.055, z_band + 0.025),
-        ]
-        for i in range(len(band_pts) - 1):
-            p0, p1 = Vector(band_pts[i]), Vector(band_pts[i + 1])
-            mid = (p0 + p1) * 0.5
-            vec = p1 - p0
-            rot = vec.to_track_quat('X', 'Z').to_matrix().to_4x4()
-            bmesh.ops.create_cube(
-                bm, size=1.0,
-                matrix=Matrix.Translation(mid) @ rot @ Matrix.Diagonal((vec.length + 0.010, 0.018, 0.018, 1.0))
+    # The recessed black liner remains visible through the eye slit and the gap between cheek guards.
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(0, y, z, x, depth, 16)
+            for z, x, depth, y in (
+                (1.516, 0.074, 0.079, 0.001),
+                (1.587, 0.111, 0.132, -0.002),
+                (1.69, 0.128, 0.149, -0.006),
+                (1.76, 0.118, 0.137, -0.004),
             )
-            for f in bm.faces[-6:]:
-                f.material_index = 1  # steel_trim
-
-    # Armored Neck Collar / Dark Under-neck
-    neck_rings = [
-        ellipse_ring(0.0, 0.005, 1.46, 0.082, 0.082, segs=10),
-        ellipse_ring(0.0, 0.002, 1.59, 0.074, 0.076, segs=10),
-    ]
-    add_loft(bm, neck_rings, cap_bottom=True, cap_top=True, mat_idx=3)  # cloth
-
-    # Draped Pleated Crimson Collar Scarf (organic asymmetric sweep over right clasp!)
-    scarf_segs = 18
-    scarf_rows = [
-        (1.405, 0.228, 0.160, 0.045),
-        (1.448, 0.212, 0.152, 0.036),
-        (1.485, 0.168, 0.132, 0.022),
-        (1.512, 0.118, 0.112, 0.010),
-    ]
-    s_rings = []
-    for ri, (z, rx, ry, fb) in enumerate(scarf_rows):
-        ring = []
-        for i in range(scarf_segs):
-            a = (2.0 * math.pi * i) / scarf_segs
-            ca, sa = math.cos(a), math.sin(a)
-            # Asymmetric dip across front chest (lower on right clasp side)
-            dip = -0.042 * max(0.0, -sa) * (1.0 - 0.35 * ca) if ri == 0 else (-0.020 * max(0.0, -sa) if ri == 1 else 0.0)
-            wrinkle = math.sin(a * 5.0 + ri * 1.1) * 0.007
-            x = ca * (rx + wrinkle)
-            y = sa * (ry + wrinkle) - (max(0.0, -sa) ** 1.6) * fb
-            ring.append((x, y, z + dip))
-        s_rings.append(ring)
-    add_loft(bm, s_rings, cap_bottom=True, cap_top=True, mat_idx=2)  # crimson_cape
-
-    # Circular Steel Cape Clasp on right upper chest (-X, -Y)
-    bmesh.ops.create_cone(
-        bm, cap_ends=True, cap_tris=False, segments=14,
-        radius1=0.042, radius2=0.036, depth=0.026,
-        matrix=Matrix.Translation((-0.145, -0.158, 1.405)) @ Matrix.Rotation(math.radians(75), 4, 'X') @ Matrix.Rotation(math.radians(-26), 4, 'Z')
+        ],
+        [VOID] * 3,
     )
-    for f in bm.faces[-16:]:
-        f.material_index = 1
-
-    # Leather Double War-Belt + Diagonal Strap + Steel Buckle
-    belt_rings = [
-        ellipse_ring(0.0, 0.002, 0.935, 0.184, 0.142, segs=16, front_bulge=0.018),
-        ellipse_ring(0.0, 0.002, 1.025, 0.180, 0.138, segs=16, front_bulge=0.018),
-    ]
-    add_loft(bm, belt_rings, cap_bottom=True, cap_top=True, mat_idx=4)  # leather
-
-    # Belt buckle frame
-    bmesh.ops.create_cube(
-        bm, size=1.0,
-        matrix=Matrix.Translation((0.0, -0.158, 0.985)) @ Matrix.Diagonal((0.082, 0.032, 0.072, 1.0))
-    )
-    for f in bm.faces[-6:]:
-        f.material_index = 1
-
-    parts["Torso"] = (
-        build_mesh_obj("Mesh_Torso", bm,
-                       [mats["obsidian"], mats["steel_trim"], mats["crimson_cape"], mats["cloth"], mats["leather"]],
-                       smooth_angle=36.0),
-        "torso"
-    )
-
-    # ------------------------------------------------------------------
-    # 2. CORINTHIAN SPARTAN HELMET + NOTCHED BLOOD-CRIMSON PLUME
-    # ------------------------------------------------------------------
-    bm = bmesh.new()
-    # Dark shadowed inner visor void
-    bmesh.ops.create_uvsphere(
-        bm, u_segments=12, v_segments=8, radius=0.098,
-        matrix=Matrix.Translation((0.0, -0.005, 1.655)) @ Matrix.Diagonal((0.88, 1.05, 1.18, 1.0))
-    )
-    for f in bm.faces:
-        f.material_index = 2  # visor
-
-    # Sculpted Corinthian Dome
-    dome_profile = [
-        (1.685, 0.114, 0.136,  0.002, 0.012, 0.016),
-        (1.738, 0.120, 0.140,  0.004, 0.008, 0.014),
-        (1.790, 0.106, 0.124,  0.006, 0.004, 0.008),
-        (1.830, 0.064, 0.076,  0.006, 0.000, 0.002),
-        (1.848, 0.018, 0.022,  0.006, 0.000, 0.000),
-    ]
-    rings = [ellipse_ring(0.0, cy, z, rx, ry, segs=16, front_bulge=fb, back_bulge=bb)
-             for (z, rx, ry, cy, fb, bb) in dome_profile]
-    add_loft(bm, rings, cap_bottom=True, cap_top=True, mat_idx=0)
-
-    # Sharp V-brow ridge
-    brow_pts = [
-        (-0.110, -0.045, 1.698), (-0.068, -0.128, 1.702), (0.0, -0.154, 1.680),
-        (0.068, -0.128, 1.702), (0.110, -0.045, 1.698),
-    ]
-    for i in range(len(brow_pts) - 1):
-        p0, p1 = Vector(brow_pts[i]), Vector(brow_pts[i + 1])
-        mid = (p0 + p1) * 0.5
-        vec = p1 - p0
-        rot = vec.to_track_quat('X', 'Z').to_matrix().to_4x4()
-        bmesh.ops.create_cube(
-            bm, size=1.0,
-            matrix=Matrix.Translation(mid) @ rot @ Matrix.Diagonal((vec.length + 0.012, 0.024, 0.022, 1.0))
-        )
-        for f in bm.faces[-6:]:
-            f.material_index = 1
-
-    # Nose guard
-    nose_rings = [
-        [(-0.017, -0.144, 1.692), (0.017, -0.144, 1.692), (0.013, -0.120, 1.692), (-0.013, -0.120, 1.692)],
-        [(-0.013, -0.148, 1.635), (0.013, -0.148, 1.635), (0.009, -0.122, 1.635), (-0.009, -0.122, 1.635)],
-        [(-0.005, -0.138, 1.588), (0.005, -0.138, 1.588), (0.004, -0.120, 1.588), (-0.004, -0.120, 1.588)],
-    ]
-    add_loft(bm, nose_rings, cap_bottom=True, cap_top=True, mat_idx=1)
-
-    # Corinthian Cheek Plates
-    for side in (-1.0, 1.0):
-        cheek_rings = [
-            [(side * 0.114,  0.035, 1.694), (side * 0.118, -0.058, 1.690),
-             (side * 0.100, -0.118, 1.674), (side * 0.088, -0.092, 1.674),
-             (side * 0.096,  0.025, 1.694)],
-            [(side * 0.106,  0.028, 1.615), (side * 0.108, -0.070, 1.610),
-             (side * 0.044, -0.136, 1.600), (side * 0.034, -0.110, 1.600),
-             (side * 0.086,  0.018, 1.615)],
-            [(side * 0.094,  0.020, 1.545), (side * 0.084, -0.066, 1.540),
-             (side * 0.028, -0.124, 1.532), (side * 0.022, -0.102, 1.535),
-             (side * 0.076,  0.012, 1.545)],
-        ]
-        if side < 0:
-            cheek_rings = [list(reversed(r)) for r in cheek_rings]
-        add_loft(bm, cheek_rings, cap_bottom=True, cap_top=True, mat_idx=0)
-
-    # Back neck guard flare
-    neck_guard_rings = [
-        [(-0.108, 0.025, 1.694), (-0.084, 0.128, 1.694), (0.0, 0.148, 1.694), (0.084, 0.128, 1.694), (0.108, 0.025, 1.694),
-         (0.088, 0.025, 1.694), (0.068, 0.108, 1.694), (0.0, 0.125, 1.694), (-0.068, 0.108, 1.694), (-0.088, 0.025, 1.694)],
-        [(-0.106, 0.025, 1.610), (-0.088, 0.135, 1.608), (0.0, 0.158, 1.605), (0.088, 0.135, 1.608), (0.106, 0.025, 1.610),
-         (0.086, 0.025, 1.610), (0.070, 0.115, 1.608), (0.0, 0.135, 1.605), (-0.070, 0.115, 1.608), (-0.086, 0.025, 1.610)],
-        [(-0.112, 0.032, 1.550), (-0.098, 0.152, 1.546), (0.0, 0.178, 1.542), (0.098, 0.152, 1.546), (0.112, 0.032, 1.550),
-         (0.090, 0.032, 1.550), (0.078, 0.130, 1.546), (0.0, 0.154, 1.542), (-0.078, 0.130, 1.546), (-0.090, 0.032, 1.550)],
-    ]
-    add_loft(bm, neck_guard_rings, cap_bottom=True, cap_top=True, mat_idx=0)
-
-    # Metallic Crest Holder Spine
-    holder_pts = [
-        (-0.098, 1.778), (-0.055, 1.838), (0.008, 1.862), (0.075, 1.842),
-        (0.128, 1.785), (0.155, 1.705), (0.168, 1.612),
-    ]
-    holder_rings = [[(-0.020, hy, hz - 0.022), (0.020, hy, hz - 0.022),
-                     (0.015, hy, hz + 0.024), (-0.015, hy, hz + 0.024)]
-                    for (hy, hz) in holder_pts]
-    add_loft(bm, holder_rings, cap_bottom=True, cap_top=True, mat_idx=1)
-
-    # Iconic Swept Blood-Crimson Plume with sculpted jagged bristle crest tufts!
-    plume_spine = [
-        # (inner_y, inner_z, outer_y, outer_z, wi, wo)
-        (-0.118, 1.788, -0.168, 1.945, 0.012, 0.020),
-        (-0.085, 1.828, -0.115, 2.025, 0.014, 0.028),
-        (-0.045, 1.855, -0.060, 2.010, 0.015, 0.024),  # bristle notch
-        ( 0.005, 1.872,  0.005, 2.095, 0.016, 0.034),  # high apex tuft
-        ( 0.055, 1.862,  0.085, 2.035, 0.015, 0.026),  # notch
-        ( 0.105, 1.832,  0.165, 2.015, 0.014, 0.030),  # back sweep
-        ( 0.148, 1.775,  0.235, 1.905, 0.013, 0.026),
-        ( 0.172, 1.690,  0.268, 1.775, 0.011, 0.022),
-        ( 0.182, 1.598,  0.258, 1.625, 0.008, 0.016),
-        ( 0.186, 1.535,  0.220, 1.495, 0.004, 0.006),
-    ]
-    plume_rings = [[(-wi, iy, iz), (wi, iy, iz), (wo, oy, oz), (-wo, oy, oz)]
-                   for (iy, iz, oy, oz, wi, wo) in plume_spine]
-    add_loft(bm, plume_rings, cap_bottom=True, cap_top=True, mat_idx=3)
-
-    parts["Head"] = (
-        build_mesh_obj("Mesh_Helmet", bm,
-                       [mats["obsidian"], mats["steel_trim"], mats["visor"], mats["crimson_plume"]],
-                       smooth_angle=34.0),
-        "head"
-    )
-
-    # ------------------------------------------------------------------
-    # 3. LAYERED SPARTAN PAULDRONS (Left +X, Right -X)
-    # ------------------------------------------------------------------
-    for side_name, s in (("L", 1.0), ("R", -1.0)):
-        bm = bmesh.new()
-        tiers = [
-            (s * 0.252, 1.472, 1.355, 0.125, 0.144, 0),
-            (s * 0.282, 1.385, 1.292, 0.112, 0.130, 0),
-            (s * 0.298, 1.312, 1.235, 0.100, 0.114, 1),
-        ]
-        for (cx, zt, zb, rx, ry, m_idx) in tiers:
-            r_top = ellipse_ring(cx - s * 0.022, 0.0, zt, rx * 0.72, ry * 0.78, segs=12)
-            r_mid = ellipse_ring(cx + s * 0.008, 0.0, (zt + zb) * 0.52, rx * 1.06, ry * 1.04, segs=12)
-            r_bot = ellipse_ring(cx + s * 0.016, 0.0, zb, rx * 0.96, ry * 0.92, segs=12)
-            add_loft(bm, [r_bot, r_mid, r_top], cap_bottom=True, cap_top=True, mat_idx=m_idx)
-
-        # Steel top crest ridge on pauldron
-        bmesh.ops.create_cube(
-            bm, size=1.0,
-            matrix=Matrix.Translation((s * 0.252, 0.0, 1.478)) @ Matrix.Rotation(math.radians(s * -16), 4, 'Y') @ Matrix.Diagonal((0.145, 0.032, 0.022, 1.0))
-        )
-        for f in bm.faces[-6:]:
-            f.material_index = 1
-
-        parts[f"Pauldron_{side_name}"] = (
-            build_mesh_obj(f"Mesh_Pauldron_{side_name}", bm, [mats["obsidian"], mats["steel_trim"]], smooth_angle=36.0),
-            f"upperarm_{side_name.lower()}"
-        )
-
-    # ------------------------------------------------------------------
-    # 4. ARMS (Natural relaxed A-pose ~15 deg outward, beefy proportions)
-    # ------------------------------------------------------------------
-    for side_name, s in (("L", 1.0), ("R", -1.0)):
-        # Upper Arm
-        bm = bmesh.new()
-        ua_rings = [
-            ellipse_ring(s * 0.240, 0.004, 1.370, 0.072, 0.076, segs=10),
-            ellipse_ring(s * 0.285, 0.006, 1.225, 0.068, 0.072, segs=10),
-            ellipse_ring(s * 0.325, 0.012, 1.085, 0.060, 0.062, segs=10),
-        ]
-        add_loft(bm, ua_rings, cap_bottom=True, cap_top=True, mat_idx=0)  # cloth
-        # Steel elbow cop
-        bmesh.ops.create_uvsphere(
-            bm, u_segments=10, v_segments=6, radius=0.068,
-            matrix=Matrix.Translation((s * 0.332, 0.024, 1.082)) @ Matrix.Diagonal((0.95, 1.05, 1.15, 1.0))
-        )
-        for f in bm.faces[-60:]:
-            f.material_index = 1  # obsidian
-        parts[f"UpperArm_{side_name}"] = (
-            build_mesh_obj(f"Mesh_UpperArm_{side_name}", bm, [mats["cloth"], mats["obsidian"]], smooth_angle=38.0),
-            f"upperarm_{side_name.lower()}"
-        )
-
-        # Forearm Vambrace Gauntlet
-        bm = bmesh.new()
-        fa_rings = [
-            ellipse_ring(s * 0.328,  0.008, 1.070, 0.070, 0.074, segs=10),
-            ellipse_ring(s * 0.355, -0.012, 0.955, 0.062, 0.066, segs=10),
-            ellipse_ring(s * 0.378, -0.028, 0.845, 0.048, 0.050, segs=10),
-        ]
-        add_loft(bm, fa_rings, cap_bottom=True, cap_top=True, mat_idx=0)  # obsidian
-        cuff_rings = [
-            ellipse_ring(s * 0.324, 0.010, 1.084, 0.076, 0.078, segs=10),
-            ellipse_ring(s * 0.330, 0.006, 1.054, 0.074, 0.076, segs=10),
-        ]
-        add_loft(bm, cuff_rings, cap_bottom=True, cap_top=True, mat_idx=1)  # steel_trim
-        parts[f"Forearm_{side_name}"] = (
-            build_mesh_obj(f"Mesh_Forearm_{side_name}", bm, [mats["obsidian"], mats["steel_trim"]], smooth_angle=36.0),
-            f"forearm_{side_name.lower()}"
-        )
-
-        # Armored Fist
-        bm = bmesh.new()
-        bmesh.ops.create_cube(
-            bm, size=1.0,
-            matrix=Matrix.Translation((s * 0.392, -0.038, 0.795)) @ Matrix.Rotation(math.radians(s * 10), 4, 'Y') @ Matrix.Diagonal((0.092, 0.098, 0.114, 1.0))
-        )
-        bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.016, segments=2, affect='EDGES')
-        for f in bm.faces:
-            f.material_index = 0
-        parts[f"Hand_{side_name}"] = (
-            build_mesh_obj(f"Mesh_Hand_{side_name}", bm, [mats["obsidian"], mats["steel_trim"]], smooth_angle=40.0),
-            f"hand_{side_name.lower()}"
-        )
-
-    # ------------------------------------------------------------------
-    # 5. PELVIS, 3-TIER SEGMENTED HIP TASSETS & TATTERED CRIMSON TABARD
-    # ------------------------------------------------------------------
-    bm = bmesh.new()
-    pelvis_rings = [
-        ellipse_ring(0.0, 0.004, 0.820, 0.174, 0.134, segs=14),
-        ellipse_ring(0.0, 0.004, 0.955, 0.178, 0.136, segs=14),
-    ]
-    add_loft(bm, pelvis_rings, cap_bottom=True, cap_top=True, mat_idx=2)
-
-    # Segmented steel hip tassets (all 3 tiers obsidian steel with subtle rim bevel)
-    for s in (-1.0, 1.0):
-        for tier in range(3):
-            zt = 0.945 - tier * 0.092
-            zb = zt - 0.086
-            flare = tier * 0.018
-            t_rings = [
-                [(s * (0.095 + flare * 0.4), -0.148 - flare * 0.3, zt),
-                 (s * (0.194 + flare),       -0.082 - flare * 0.2, zt),
-                 (s * (0.212 + flare),        0.045,               zt),
-                 (s * (0.160 + flare * 0.7),  0.128 + flare * 0.2, zt),
-                 (s * (0.138 + flare * 0.7),  0.106 + flare * 0.2, zt),
-                 (s * (0.186 + flare),        0.038,               zt),
-                 (s * (0.170 + flare),       -0.068 - flare * 0.2, zt),
-                 (s * (0.088 + flare * 0.4), -0.124 - flare * 0.3, zt)],
-                [(s * (0.104 + flare * 0.5), -0.156 - flare * 0.3, zb),
-                 (s * (0.206 + flare),       -0.088 - flare * 0.2, zb),
-                 (s * (0.226 + flare),        0.052,               zb),
-                 (s * (0.172 + flare * 0.7),  0.136 + flare * 0.2, zb),
-                 (s * (0.150 + flare * 0.7),  0.114 + flare * 0.2, zb),
-                 (s * (0.198 + flare),        0.044,               zb),
-                 (s * (0.182 + flare),       -0.076 - flare * 0.2, zb),
-                 (s * (0.096 + flare * 0.5), -0.132 - flare * 0.3, zb)],
-            ]
-            if s < 0:
-                t_rings = [list(reversed(r)) for r in t_rings]
-            add_loft(bm, t_rings, cap_bottom=True, cap_top=True, mat_idx=0)
-
-    # Tattered Blood-Crimson Front Tabard
-    tabard_cols = 7
-    tabard_rows = [
-        (0.955, -0.152, 0.088, 0.0),
-        (0.830, -0.165, 0.098, 0.0),
-        (0.695, -0.175, 0.108, 0.0),
-        (0.540, -0.180, 0.116, 1.0),
-    ]
-    tatter_offsets = [0.02, -0.055, 0.015, -0.075, 0.020, -0.050, 0.01]
-    grid_front, grid_back = [], []
-    for (z, y, half_w, is_bot) in tabard_rows:
-        rf, rb = [], []
-        for ci in range(tabard_cols):
-            u = (ci / (tabard_cols - 1)) * 2.0 - 1.0
-            x = u * half_w
-            dz = tatter_offsets[ci] if is_bot > 0.5 else 0.0
-            fold_y = math.sin(u * math.pi * 2.0) * 0.008
-            curve_y = y + (u * u) * 0.018 + fold_y
-            rf.append(bm.verts.new(Vector((x, curve_y, z + dz))))
-            rb.append(bm.verts.new(Vector((x, curve_y + 0.016, z + dz))))
-        grid_front.append(rf)
-        grid_back.append(rb)
-    for r in range(len(grid_front) - 1):
-        for c in range(tabard_cols - 1):
-            bm.faces.new((grid_front[r][c], grid_front[r][c + 1], grid_front[r + 1][c + 1], grid_front[r + 1][c])).material_index = 3
-            bm.faces.new((grid_back[r][c + 1], grid_back[r][c], grid_back[r + 1][c], grid_back[r + 1][c + 1])).material_index = 3
-    for r in range(len(grid_front) - 1):
-        bm.faces.new((grid_back[r][0], grid_front[r][0], grid_front[r + 1][0], grid_back[r + 1][0])).material_index = 3
-        bm.faces.new((grid_front[r][-1], grid_back[r][-1], grid_back[r + 1][-1], grid_front[r + 1][-1])).material_index = 3
-    for c in range(tabard_cols - 1):
-        bm.faces.new((grid_front[-1][c], grid_front[-1][c + 1], grid_back[-1][c + 1], grid_back[-1][c])).material_index = 3
-
-    parts["Pelvis"] = (
-        build_mesh_obj("Mesh_Pelvis", bm,
-                       [mats["obsidian"], mats["steel_trim"], mats["cloth"], mats["crimson_cape"]],
-                       smooth_angle=36.0),
-        "pelvis"
-    )
-
-    # ------------------------------------------------------------------
-    # 6. LEGS: Muscular Thighs, Diamond Knee Cops, Sculpted Greaves, Boots
-    # ------------------------------------------------------------------
-    for side_name, s in (("L", 1.0), ("R", -1.0)):
-        bm = bmesh.new()
-        th_rings = [
-            ellipse_ring(s * 0.128,  0.002, 0.875, 0.106, 0.114, segs=12),
-            ellipse_ring(s * 0.145, -0.005, 0.695, 0.098, 0.105, segs=12),
-            ellipse_ring(s * 0.158, -0.012, 0.540, 0.078, 0.084, segs=12),
-        ]
-        add_loft(bm, th_rings, cap_bottom=True, cap_top=True, mat_idx=0)
-        parts[f"Thigh_{side_name}"] = (
-            build_mesh_obj(f"Mesh_Thigh_{side_name}", bm, [mats["leather"]], smooth_angle=42.0),
-            f"thigh_{side_name.lower()}"
-        )
-
-        bm = bmesh.new()
-        shin_rings = [
-            ellipse_ring(s * 0.158, -0.010, 0.535, 0.086, 0.092, segs=12, front_bulge=0.024),
-            ellipse_ring(s * 0.164,  0.002, 0.360, 0.092, 0.104, segs=12, front_bulge=0.032, back_bulge=0.022),
-            ellipse_ring(s * 0.170,  0.008, 0.175, 0.070, 0.080, segs=12, front_bulge=0.020),
-            ellipse_ring(s * 0.172,  0.006, 0.118, 0.062, 0.072, segs=12),
-        ]
-        add_loft(bm, shin_rings, cap_bottom=True, cap_top=True, mat_idx=0)
-
-        # Sharp sculpted diamond knee guard with raised steel crest
-        knee_rings = [
-            [(s * 0.158 - 0.058, -0.080, 0.562), (s * 0.158, -0.128, 0.595), (s * 0.158 + 0.058, -0.080, 0.562), (s * 0.158, -0.058, 0.572)],
-            [(s * 0.158 - 0.068, -0.084, 0.505), (s * 0.158, -0.142, 0.505), (s * 0.158 + 0.068, -0.084, 0.505), (s * 0.158, -0.062, 0.505)],
-            [(s * 0.158 - 0.044, -0.076, 0.440), (s * 0.158, -0.118, 0.430), (s * 0.158 + 0.044, -0.076, 0.440), (s * 0.158, -0.058, 0.440)],
-        ]
-        add_loft(bm, knee_rings, cap_bottom=True, cap_top=True, mat_idx=1)
-
-        parts[f"Shin_{side_name}"] = (
-            build_mesh_obj(f"Mesh_Shin_{side_name}", bm, [mats["obsidian"], mats["steel_trim"]], smooth_angle=34.0),
-            f"shin_{side_name.lower()}"
-        )
-
-        # Grounded heavy armored sabaton boot
-        bm = bmesh.new()
-        boot_rings = [
-            [(s * 0.172 - 0.064,  0.082, 0.000), (s * 0.172 + 0.064,  0.082, 0.000),
-             (s * 0.172 + 0.070, -0.115, 0.000), (s * 0.172 + 0.040, -0.205, 0.000),
-             (s * 0.172 - 0.040, -0.205, 0.000), (s * 0.172 - 0.070, -0.115, 0.000)],
-            [(s * 0.172 - 0.062,  0.078, 0.070), (s * 0.172 + 0.062,  0.078, 0.070),
-             (s * 0.172 + 0.064, -0.100, 0.068), (s * 0.172 + 0.032, -0.180, 0.048),
-             (s * 0.172 - 0.032, -0.180, 0.048), (s * 0.172 - 0.064, -0.100, 0.068)],
-            [(s * 0.172 - 0.058,  0.068, 0.130), (s * 0.172 + 0.058,  0.068, 0.130),
-             (s * 0.172 + 0.054, -0.062, 0.124), (s * 0.172 + 0.028, -0.095, 0.112),
-             (s * 0.172 - 0.028, -0.095, 0.112), (s * 0.172 - 0.054, -0.062, 0.124)],
-        ]
-        add_loft(bm, boot_rings, cap_bottom=True, cap_top=True, mat_idx=0)
-        parts[f"Foot_{side_name}"] = (
-            build_mesh_obj(f"Mesh_Foot_{side_name}", bm, [mats["obsidian"], mats["steel_trim"]], smooth_angle=34.0),
-            f"foot_{side_name.lower()}"
-        )
-
-    # ------------------------------------------------------------------
-    # 7. DRAMATIC PLEATED & TATTERED BLOOD-CRIMSON WAR-CAPE
-    # ------------------------------------------------------------------
-    bm = bmesh.new()
-    cols = 15
-    cape_rows = [
-        # (z,     base_y, half_w, fold_amp, bow_y)
-        (1.455, 0.142, 0.220, 0.010, 0.028),
-        (1.255, 0.196, 0.295, 0.026, 0.036),
-        (0.990, 0.242, 0.365, 0.038, 0.044),
-        (0.700, 0.288, 0.430, 0.048, 0.052),
-        (0.430, 0.340, 0.490, 0.056, 0.060),
-        (0.215, 0.395, 0.535, 0.062, 0.068),
-    ]
-    hem_tatters = [0.03, -0.06, 0.05, -0.07, 0.02, -0.04, 0.07, -0.09, 0.04, -0.06, 0.06, -0.08, 0.02, -0.05, 0.03]
-    thick = 0.016
-    front_grid, back_grid = [], []
-    for ri, (z, base_y, hw, amp, bow) in enumerate(cape_rows):
-        rf, rb = [], []
-        for ci in range(cols):
-            u = (ci / (cols - 1)) * 2.0 - 1.0
-            x = u * hw
-            # Rich sculptural vertical drapery pleats
-            fold = math.sin(u * math.pi * 3.5) * amp + math.cos(u * math.pi * 2.0) * amp * 0.35
-            arch = (1.0 - u * u) * bow
-            y = base_y + arch + fold
-            dz = hem_tatters[ci] if ri == len(cape_rows) - 1 else (hem_tatters[ci] * 0.30 if ri == len(cape_rows) - 2 else 0.0)
-            rf.append(bm.verts.new(Vector((x, y - thick * 0.5, z + dz))))
-            rb.append(bm.verts.new(Vector((x, y + thick * 0.5, z + dz))))
-        front_grid.append(rf)
-        back_grid.append(rb)
-
-    for r in range(len(cape_rows) - 1):
-        for c in range(cols - 1):
-            bm.faces.new((back_grid[r][c], back_grid[r][c + 1], back_grid[r + 1][c + 1], back_grid[r + 1][c])).material_index = 0
-            bm.faces.new((front_grid[r][c + 1], front_grid[r][c], front_grid[r + 1][c], front_grid[r + 1][c + 1])).material_index = 0
-    for r in range(len(cape_rows) - 1):
-        bm.faces.new((front_grid[r][0], back_grid[r][0], back_grid[r + 1][0], front_grid[r + 1][0])).material_index = 0
-        bm.faces.new((back_grid[r][-1], front_grid[r][-1], front_grid[r + 1][-1], back_grid[r + 1][-1])).material_index = 0
-    for c in range(cols - 1):
-        bm.faces.new((back_grid[-1][c], back_grid[-1][c + 1], front_grid[-1][c + 1], front_grid[-1][c])).material_index = 0
-        bm.faces.new((front_grid[0][c], front_grid[0][c + 1], back_grid[0][c + 1], back_grid[0][c])).material_index = 0
-
-    parts["Cape"] = (
-        build_mesh_obj("Mesh_Cape", bm, [mats["crimson_cape"]], smooth_angle=58.0),
-        "cape"
-    )
-
-    return parts
-
-
-def build_shield(mats):
-    """Large round riveted crimson & obsidian-steel hoplite shield (diameter ~0.78m), outer face +X."""
-    bm = bmesh.new()
-    segs = 24
-    profile = [
-        (0.098, 0.001, 1),
-        (0.090, 0.062, 1),
-        (0.062, 0.110, 1),
-        (0.056, 0.130, 2),
-        (0.042, 0.250, 2),
-        (0.014, 0.340, 2),
-        (0.022, 0.356, 0),
-        (0.020, 0.396, 0),
-        (-0.024, 0.396, 0),
-        (-0.026, 0.345, 0),
-        (0.004, 0.250, 3),
-        (0.022, 0.001, 3),
-    ]
+    # Crown and brow. Shape the bottom edge to shade the eyes without a horizontal bucket rim.
     rings = []
-    for (xo, r, _m) in profile:
-        rings.append([bm.verts.new(Vector((xo, math.cos(2 * math.pi * i / segs) * r, math.sin(2 * math.pi * i / segs) * r)))
-                      for i in range(segs)])
-    for ri in range(len(rings) - 1):
-        r0, r1 = rings[ri], rings[ri + 1]
-        m_idx = profile[ri][2]
-        for i in range(segs):
-            j = (i + 1) % segs
-            bm.faces.new((r0[i], r0[j], r1[j], r1[i])).material_index = m_idx
-
-    # Steel rivets around rim & inner boss flange
-    for i in range(12):
-        a = (2.0 * math.pi * i) / 12
-        bmesh.ops.create_icosphere(
-            bm, subdivisions=1, radius=0.015,
-            matrix=Matrix.Translation((0.026, math.cos(a) * 0.372, math.sin(a) * 0.372))
+    for z, rx, ry, brow in (
+        (1.683, 0.139, 0.168, 1),
+        (1.704, 0.151, 0.181, 1),
+        (1.72, 0.148, 0.176, 1),
+        (1.754, 0.142, 0.166, 0.75),
+        (1.802, 0.121, 0.142, 0.45),
+        (1.844, 0.077, 0.092, 0.2),
+        (1.861, 0.027, 0.046, 0),
+    ):
+        ring = []
+        for x, y, h in ellipse_ring(0, 0.002, z, rx, ry, 20):
+            lift = 0.051 * (abs(x) / rx) ** 0.8 - 0.015 if y <= 0 else -0.07 * (y / ry)
+            ring.append((x, y, h + brow * lift))
+        rings.append(ring)
+    banded_loft(bm, rings, [BRONZE, GOLD, STEEL, STEEL, STEEL, EDGE])
+    for _, s in mirror_sides():
+        # Cheeks wrap from the nose to the ear. The bevel along the jaw catches the rim light.
+        cheek = [
+            (0.024, -0.152, 1.648),
+            (0.104, -0.123, 1.676),
+            (0.146, -0.054, 1.697),
+            (0.139, 0.049, 1.571),
+            (0.063, -0.090, 1.505),
+            (0.030, -0.136, 1.536),
+        ]
+        raised_plate(
+            bm,
+            [(s * x, y, z) for x, y, z in cheek],
+            (s * 0.006, -0.008, 0),
+            STEEL,
+            GOLD,
+            0.105,
+            (s * 0.108, -0.144, 1.612),
         )
-        for f in bm.faces[-20:]:
-            f.material_index = 1
+        brow = [
+            (0.009, -0.185, 1.676),
+            (0.102, -0.139, 1.716),
+            (0.135, -0.082, 1.722),
+            (0.105, -0.131, 1.697),
+            (0.013, -0.178, 1.659),
+        ]
+        raised_plate(bm, [(s * x, y, z) for x, y, z in brow], (0, -0.006, 0), GOLD, LIGHT, 0.14)
+        eye = [(0.024, -0.162, 1.658), (0.084, -0.144, 1.68), (0.062, -0.151, 1.66), (0.03, -0.166, 1.649)]
+        raised_plate(bm, [(s * x, y, z) for x, y, z in eye], (0, -0.002, 0), EMBER, EMBER)
+        pin(bm, (s * 0.146, -0.025, 1.698), 0.03, (s, -0.24, 0), (IRON, GOLD), 12)
+    nasal = [
+        (0, -0.132, 1.817),
+        (0.024, -0.173, 1.708),
+        (0.014, -0.176, 1.614),
+        (0, -0.169, 1.585),
+        (-0.014, -0.176, 1.614),
+        (-0.024, -0.173, 1.708),
+    ]
+    raised_plate(bm, nasal, (0, -0.009, 0), EDGE, GOLD, 0.11, (0, -0.204, 1.696))
 
-    # Inner grip strap
-    bmesh.ops.create_cube(
-        bm, size=1.0,
-        matrix=Matrix.Translation((-0.035, 0.0, 0.0)) @ Matrix.Diagonal((0.032, 0.16, 0.050, 1.0))
+    # Hair bundles fan around a curved bronze comb. Alternate their tips so the crest reads in profile.
+    def tuft(i, radius, half_width):
+        a = math.radians(-31 + 151 * i / 15)
+        return (half_width, 0.012 + radius * math.sin(a), 1.705 + radius * math.cos(a))
+
+    banded_loft(
+        bm,
+        [
+            [tuft(i, r, x) for r, x in ((0.134, -0.034), (0.134, 0.034), (0.188, 0.047), (0.188, -0.047))]
+            for i in range(16)
+        ],
+        [GOLD] * 15,
     )
-    for f in bm.faces[-6:]:
-        f.material_index = 3
+    for i in range(22):
+        t = i / 21
+        length = 0.389 - 0.009 * (i % 3) - 0.065 * t**2
+        width = 0.055 + 0.017 * math.sin(4 * t) - 0.021 * t
+        start = 0.675 * i
+        rings = []
+        for drift, span, r, w in (
+            (0, 0.69, 0.17, 0.035),
+            (0.14, 0.77, 0.243, width * 0.82),
+            (0.48, 0.78, length - 0.033, width),
+            (0.78, 0.66, length, width * 0.87),
+        ):
+            a = start + drift
+            rings.append([tuft(a, r, -w), tuft(a, r, w), tuft(a + span, r, w * 0.86), tuft(a + span, r, -w * 0.86)])
+        faces = banded_loft(bm, rings, [WINE, RED, SCARLET if i % 3 else RED])
+        faces[-1].material_index = SCARLET
+    return build_palette_mesh("Mesh_Helmet", bm, palette, 32)
 
-    return build_mesh_obj(
-        "Equip_HopliteShield", bm,
-        [mats["obsidian"], mats["steel_trim"], mats["shield_red"], mats["leather"]],
-        smooth_angle=36.0
-    )
 
-
-def build_sword(mats):
-    """Sleek Spartan leaf-blade short-greatsword (~1.02m total), blade pointing along -Y."""
+def cuirass(palette):
     bm = bmesh.new()
-    bmesh.ops.create_icosphere(
-        bm, subdivisions=1, radius=0.030,
-        matrix=Matrix.Translation((0.0, 0.135, 0.0)) @ Matrix.Diagonal((0.9, 1.35, 0.9, 1.0))
-    )
-    for f in bm.faces:
-        f.material_index = 1
-
-    hilt_rings = [[(math.cos(2 * math.pi * i / 8) * r, y, math.sin(2 * math.pi * i / 8) * r * 1.2) for i in range(8)]
-                  for (y, r) in ((0.112, 0.019), (0.04, 0.021), (-0.03, 0.021), (-0.090, 0.024))]
-    add_loft(bm, hilt_rings, cap_bottom=True, cap_top=True, mat_idx=3)
-
-    guard_rings = [
-        [(-0.024, -0.090, -0.125), (0.024, -0.090, -0.125), (0.018, -0.132, -0.145), (-0.018, -0.132, -0.145)],
-        [(-0.030, -0.085, -0.042), (0.030, -0.085, -0.042), (0.030, -0.138, -0.048), (-0.030, -0.138, -0.048)],
-        [(-0.030, -0.085,  0.042), (0.030, -0.085,  0.042), (0.030, -0.138,  0.048), (-0.030, -0.138,  0.048)],
-        [(-0.024, -0.090,  0.125), (0.024, -0.090,  0.125), (0.018, -0.132,  0.145), (-0.018, -0.132,  0.145)],
+    rings = [
+        ellipse_ring(0, y, z, x, depth, 16)
+        for z, x, depth, y in (
+            (0.93, 0.159, 0.12, 0.0),
+            (1.08, 0.18, 0.126, 0.0),
+            (1.22, 0.233, 0.143, 0.0),
+            (1.357, 0.263, 0.162, 0.002),
+            (1.432, 0.226, 0.134, 0.0),
+            (1.51, 0.103, 0.093, 0.0),
+            (1.582, 0.086, 0.075, 0.0),
+        )
     ]
-    add_loft(bm, guard_rings, cap_bottom=True, cap_top=True, mat_idx=0)
+    banded_loft(bm, rings, [HIDE, IRON, IRON, IRON, IRON, VOID])
+    # Overlapping lames. Each front edge terminates in a central keel.
+    for j in range(3):
+        rx, ry, z = 0.19 + 0.021 * j, 0.147 + 0.013 * j, 1.007 + 0.071 * j
+        rings = []
+        for dz, dr in ((0, 0), (0.013, 0.004), (0.024, 0.005), (0.088, 0.008)):
+            ring = ellipse_ring(0, 0, z + dz, rx + dr, ry + dr, 16)
+            rings.append([(x, y, h - 0.034 * max(0, 1 - abs(x / rx)) if y < 0 else h) for x, y, h in ring])
+        banded_loft(bm, rings, [BRONZE if j == 0 else IRON, GOLD if j == 0 else EDGE, STEEL])
+    for _, s in mirror_sides():
+        outline = [
+            (0.004, -0.18, 1.326),
+            (0.129, -0.151, 1.417),
+            (0.236, -0.088, 1.386),
+            (0.247, -0.081, 1.256),
+            (0.136, -0.157, 1.174),
+            (0.007, -0.182, 1.218),
+        ]
+        raised_plate(
+            bm,
+            [(s * x, y, z) for x, y, z in outline],
+            (0, -0.012, 0),
+            STEEL,
+            EDGE,
+            0.085,
+            (s * 0.105, -0.223, 1.296),
+        )
+    # Folded mantle with an offset clasp and a deep red shadow between successive folds.
+    for j in range(3):
+        rings = []
+        for dz, dr in ((0, 0), (0.014, 0.011), (0.032, 0.014), (0.066, -0.012)):
+            rx, ry = 0.238 - 0.039 * j + dr, 0.198 - 0.019 * j + dr
+            ring = ellipse_ring(0, -0.009, 1.405 + 0.042 * j + dz, rx, ry, 24)
+            fold = []
+            for x, y, z in ring:
+                front = max(0, -y / ry)
+                wave = 0.011 * math.sin(16 * x + 1.5 * j + 14 * dz) * front
+                dip = (0.102 - 0.03 * j) * front**2 - (0.036 - 0.029 * j) * x / rx
+                fold.append((x, y + wave * 0.52, z - dip + wave))
+            rings.append(fold)
+        banded_loft(bm, rings, [WINE, RED, SCARLET if j == 1 else RED])
+    pin(bm, (-0.159, -0.187, 1.385), 0.055, colors=(BRONZE, GOLD), sides=12)
+    pin(bm, (-0.159, -0.218, 1.385), 0.036, colors=(IRON, STEEL), sides=10)
+    pin(bm, (-0.159, -0.234, 1.385), 0.021, colors=(BRONZE, LIGHT), sides=6)
+    return build_palette_mesh("Mesh_Torso", bm, palette, 36)
 
-    blade_sections = [
-        (-0.132, 0.018, 0.040),
-        (-0.260, 0.015, 0.034),
-        (-0.500, 0.016, 0.054),
-        (-0.720, 0.013, 0.046),
-        (-0.850, 0.008, 0.020),
-        (-0.920, 0.002, 0.002),
-    ]
-    b_rings = [[(0.0, y, -wz), (tx, y, 0.0), (0.0, y, wz), (-tx, y, 0.0)] for (y, tx, wz) in blade_sections]
-    add_loft(bm, b_rings, cap_bottom=True, cap_top=True, mat_idx=2)
 
-    return build_mesh_obj(
-        "Equip_SpartanSword", bm,
-        [mats["obsidian"], mats["steel_trim"], mats["steel_blade"], mats["leather"]],
-        smooth_angle=28.0
+def arm(parts, palette, side, s):
+    def section(name, role, bm):
+        part = f"{name}_{side}"
+        parts[part] = (build_palette_mesh("Mesh_" + part, bm, palette, 33), f"{role}_{side.lower()}")
+
+    bm = bmesh.new()
+    add_loft(
+        bm,
+        [
+            ellipse_ring(s * x, 0, z, r, r, 10)
+            for x, z, r in ((0.329, 1.04, 0.064), (0.31, 1.19, 0.085), (0.25, 1.384, 0.105))
+        ],
+        mat_idx=HIDE,
     )
+    for i in range(3):
+        z, x, r = 1.117 + i * 0.073, 0.323 - i * 0.019, 0.087 + i * 0.01
+        banded_loft(
+            bm,
+            [
+                ellipse_ring(s * (x - 0.19 * h), 0, z + h, r + dr, r + dr + 0.012, 12)
+                for h, dr in ((0, 0), (0.014, 0.007), (0.024, 0.007), (0.095, 0))
+            ],
+            [IRON, GOLD if i == 0 else EDGE, STEEL],
+        )
+    section("UpperArm", "upperarm", bm)
+
+    bm = bmesh.new()
+    # Low lip, high swept outer wing. Fasten the shell to the chest to clear raised arms.
+    rings = []
+    for z, rx, ry, out in (
+        (1.288, 0.155, 0.175, 0.014),
+        (1.30, 0.168, 0.183, 0.014),
+        (1.325, 0.169, 0.185, 0.012),
+        (1.335, 0.156, 0.175, 0.01),
+        (1.423, 0.124, 0.139, 0),
+        (1.487, 0.074, 0.085, -0.012),
+        (1.495, 0.056, 0.062, -0.015),
+    ):
+        cx = (0.279 + out) * s
+        ring = ellipse_ring(cx, 0.0, z, rx, ry, 14)
+        rings.append([(x, y, h + 0.035 * (x - cx) * s / rx + 0.012 * abs(y) / ry) for x, y, h in ring])
+    banded_loft(bm, rings, [BRONZE, GOLD, LIGHT, IRON, STEEL, EDGE])
+    for i in (-1, 0, 1):
+        pin(
+            bm,
+            (s * (0.288 + 0.07 * i), -0.171 + 0.023 * abs(i), 1.351 + 0.014 * i),
+            0.013,
+            (s * 0.4 * i, -1, 0.2),
+            (BRONZE, LIGHT),
+            6,
+        )
+    # Bronze ridge running over the shoulder.
+    raised_plate(
+        bm,
+        [
+            (s * x, y, z)
+            for x, y, z in [
+                (0.222, -0.145, 1.381),
+                (0.242, -0.097, 1.463),
+                (0.26, 0.016, 1.499),
+                (0.24, 0.132, 1.445),
+                (0.199, 0.115, 1.372),
+                (0.193, -0.071, 1.41),
+            ]
+        ],
+        (s * 0.018, 0, 0.008),
+        GOLD,
+        LIGHT,
+        0.105,
+        (s * 0.26, -0.032, 1.495),
+    )
+    parts[f"Pauldron_{side}"] = (build_palette_mesh(f"Mesh_Pauldron_{side}", bm, palette, 38), "chest")
+
+    bm = bmesh.new()
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(s * (0.384 - 0.225 * (z - 0.84)), -0.031 + 0.16 * (z - 0.84), z, r, r + 0.008, 12)
+            for z, r in (
+                (0.818, 0.055),
+                (0.832, 0.075),
+                (0.854, 0.077),
+                (0.864, 0.071),
+                (0.968, 0.091),
+                (1.024, 0.096),
+                (1.04, 0.095),
+                (1.052, 0.075),
+                (1.101, 0.069),
+            )
+        ],
+        [HIDE, GOLD, BRONZE, IRON, STEEL, GOLD, BRONZE, HIDE],
+    )
+    raised_plate(
+        bm,
+        [
+            (s * x, y, z)
+            for x, y, z in [
+                (0.34, -0.118, 0.874),
+                (0.423, -0.109, 0.87),
+                (0.42, -0.096, 1.032),
+                (0.349, -0.092, 1.092),
+                (0.273, -0.082, 1.024),
+            ]
+        ],
+        (0, -0.008, 0),
+        STEEL,
+        EDGE,
+        0.115,
+        (s * 0.365, -0.154, 0.992),
+    )
+    section("Forearm", "forearm", bm)
+    bm = bmesh.new()
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(s * 0.396, -0.046, z, r, r + 0.012, 10)
+            for z, r in ((0.719, 0.045), (0.741, 0.066), (0.805, 0.074), (0.837, 0.054))
+        ],
+        [VOID, HIDE, IRON],
+    )
+    for i in range(3):
+        z = 0.746 + 0.029 * i
+        banded_loft(
+            bm,
+            [
+                ellipse_ring(s * 0.396, -0.052, z + h, r, r + 0.011, 8)
+                for r, h in ((0.068, 0), (0.075, 0.008), (0.073, 0.027))
+            ],
+            [IRON, STEEL],
+        )
+    section("Hand", "hand", bm)
+
+
+def skirt(palette):
+    bm = bmesh.new()
+    # Each half of the skirt overlaps a thigh. Narrow central cloth hangs in front of the leather.
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(0, 0.008, z, rx, ry, 16)
+            for z, rx, ry in (
+                (0.76, 0.231, 0.141),
+                (0.871, 0.222, 0.161),
+                (0.967, 0.189, 0.139),
+                (1.016, 0.182, 0.141),
+            )
+        ],
+        [IRON, HIDE, HIDE],
+    )
+    for _, s in mirror_sides():
+        for j in range(3):
+            x = 0.114 + 0.043 * j
+            z = 0.635 + 0.034 * j
+            y = -0.146 + 0.036 * j
+            raised_plate(
+                bm,
+                [
+                    (s * u, v, h)
+                    for u, v, h in (
+                        (x - 0.048, y - 0.04, z + 0.02),
+                        (x + 0.041, y - 0.027, z),
+                        (x + 0.045, y - 0.024, z + 0.087),
+                        (0.141 + 0.035 * j, y, 0.951),
+                        (0.075 + 0.038 * j, y - 0.022, 0.943),
+                    )
+                ],
+                (s * 0.007, -0.008, 0),
+                HIDE,
+                TAN,
+                0.12,
+            )
+            for i in range(3):
+                h = z + 0.041 + 0.081 * i
+                mid = x - 0.015 * i
+                raised_plate(
+                    bm,
+                    [
+                        (s * u, y - 0.051 + 0.008 * i, v)
+                        for u, v in (
+                            (mid - 0.041, h + 0.017),
+                            (mid + 0.039, h),
+                            (mid + 0.033, h + 0.082),
+                            (mid - 0.037, h + 0.094),
+                        )
+                    ],
+                    (s * 0.005, -0.006, 0),
+                    STEEL,
+                    IRON,
+                    0.15,
+                )
+            pin(bm, (s * x, y - 0.062, z + 0.073), 0.011, sides=6)
+    cloth_panel(
+        bm,
+        [
+            (0.994, -0.166, 0.094, 0.006, 0.008),
+            (0.863, -0.191, 0.092, 0.011, 0.011),
+            (0.684, -0.202, 0.099, 0.014, 0.015),
+            (0.492, -0.217, 0.089, 0.018, 0.018),
+        ],
+        cols=11,
+        fold_waves=1.65,
+        hem_tatters=[0.093, 0.078, 0.071, 0.054, 0.015, 0, 0.024, 0.037, 0.065, 0.073, 0.095],
+        mat_idx=RED,
+        x_skew=-0.048,
+    )
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(0, -0.006, z, r, r - 0.037, 18)
+            for z, r in (
+                (0.917, 0.198),
+                (0.929, 0.205),
+                (0.944, 0.209),
+                (0.989, 0.21),
+                (1.003, 0.208),
+                (1.016, 0.197),
+            )
+        ],
+        [BRONZE, TAN, HIDE, TAN, BRONZE],
+    )
+    for i in (-1, 1):
+        pin(bm, (i * 0.116, -0.155, 0.964), 0.016)
+    raised_plate(
+        bm,
+        [
+            (-0.078, -0.186, 0.964),
+            (-0.046, -0.189, 1.016),
+            (0.046, -0.189, 1.016),
+            (0.078, -0.186, 0.964),
+            (0.04, -0.191, 0.911),
+            (-0.04, -0.191, 0.911),
+        ],
+        (0, -0.016, 0),
+        BRONZE,
+        LIGHT,
+        0.18,
+    )
+    pin(bm, (0, -0.213, 0.965), 0.033, colors=(GOLD, RED), sides=4)
+    return build_palette_mesh("Mesh_Pelvis", bm, palette, 33)
+
+
+def leg(parts, palette, side, s):
+    bm = bmesh.new()
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(s * x, 0, z, r, r + 0.01, 12)
+            for z, x, r in (
+                (0.491, 0.157, 0.079),
+                (0.56, 0.156, 0.086),
+                (0.583, 0.154, 0.096),
+                (0.62, 0.152, 0.1),
+                (0.65, 0.15, 0.094),
+                (0.793, 0.133, 0.113),
+                (0.904, 0.122, 0.119),
+            )
+        ],
+        [VOID, HIDE, TAN, IRON, HIDE, IRON],
+    )
+    parts["Thigh_" + side] = (build_palette_mesh("Mesh_Thigh_" + side, bm, palette), "thigh_" + side.lower())
+    bm = bmesh.new()
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(s * (0.175 - 0.035 * z), y, z, rx, ry, 12)
+            for z, rx, ry, y in (
+                (0.085, 0.073, 0.076, 0.002),
+                (0.143, 0.079, 0.081, 0),
+                (0.161, 0.079, 0.082, 0),
+                (0.176, 0.071, 0.073, 0),
+                (0.294, 0.093, 0.088, 0.012),
+                (0.39, 0.10, 0.102, 0.005),
+                (0.445, 0.092, 0.10, 0),
+                (0.462, 0.094, 0.095, 0),
+                (0.48, 0.084, 0.09, 0),
+                (0.544, 0.078, 0.085, 0),
+            )
+        ],
+        [HIDE, GOLD, BRONZE, IRON, STEEL, STEEL, GOLD, BRONZE, VOID],
+    )
+
+    def greave(poly, peak, face, rim):
+        raised_plate(
+            bm,
+            [(s * (0.161 + x), y, z) for x, y, z in poly],
+            (0, -0.009, 0),
+            face,
+            rim,
+            0.105,
+            (s * 0.161, peak[0], peak[1]),
+        )
+
+    greave(
+        [
+            (-0.047, -0.062, 0.17),
+            (0.013, -0.086, 0.123),
+            (0.066, -0.054, 0.173),
+            (0.087, -0.056, 0.423),
+            (0, -0.111, 0.467),
+            (-0.079, -0.05, 0.422),
+        ],
+        (-0.133, 0.334),
+        STEEL,
+        EDGE,
+    )
+    greave(
+        [
+            (0, -0.11, 0.408),
+            (0.095, -0.068, 0.49),
+            (0.076, -0.083, 0.574),
+            (0, -0.094, 0.616),
+            (-0.077, -0.082, 0.574),
+            (-0.092, -0.066, 0.49),
+        ],
+        (-0.165, 0.521),
+        IRON,
+        GOLD,
+    )
+    greave(
+        [(0, -0.151, 0.451), (0.061, -0.115, 0.518), (0, -0.124, 0.584), (-0.061, -0.117, 0.518)],
+        (-0.181, 0.518),
+        STEEL,
+        EDGE,
+    )
+    parts["Shin_" + side] = (build_palette_mesh("Mesh_Shin_" + side, bm, palette, 31), "shin_" + side.lower())
+    bm = bmesh.new()
+    banded_loft(
+        bm,
+        [
+            ellipse_ring(s * 0.174, y, z, x, d, 12)
+            for z, x, d, y in (
+                (0.0, 0.084, 0.149, -0.062),
+                (0.018, 0.094, 0.155, -0.062),
+                (0.039, 0.095, 0.157, -0.062),
+                (0.054, 0.097, 0.157, -0.062),
+                (0.089, 0.09, 0.144, -0.057),
+                (0.124, 0.079, 0.105, -0.022),
+                (0.158, 0.07, 0.078, -0.004),
+            )
+        ],
+        [VOID, HIDE, BRONZE, STEEL, IRON, HIDE],
+    )
+    for j in range(2):
+        y, z = -0.147 + 0.049 * j, 0.089 + 0.02 * j
+        raised_plate(
+            bm,
+            [
+                (s * (0.174 + x), y + dy, z + h)
+                for x, dy, h in (
+                    (-0.087, -0.02, -0.021),
+                    (0, -0.042, 0.003),
+                    (0.087, -0.02, -0.021),
+                    (0.077, 0.034, 0.002),
+                    (0, 0.031, 0.032),
+                    (-0.077, 0.034, 0.002),
+                )
+            ],
+            (0, -0.006, 0.006),
+            STEEL,
+            EDGE,
+            0.13,
+        )
+    parts["Foot_" + side] = (build_palette_mesh("Mesh_Foot_" + side, bm, palette, 33), "foot_" + side.lower())
+
+
+def mantle(palette):
+    bm = bmesh.new()
+    # Silk folds open out below the shoulders. The central fold is long, with two notches at the hem.
+    widths = [
+        (0.243, 0.068),
+        (0.291, 0.146),
+        (0.307, 0.191),
+        (0.349, 0.221),
+        (0.416, 0.262),
+        (0.465, 0.308),
+        (0.482, 0.321),
+        (0.494, 0.337),
+    ]
+    hem = (
+        0.002,
+        0.051,
+        -0.007,
+        0.067,
+        0.032,
+        -0.036,
+        -0.071,
+        0.028,
+        -0.059,
+        -0.066,
+        -0.089,
+        -0.061,
+        -0.035,
+        -0.083,
+        -0.049,
+        -0.041,
+        0.037,
+        -0.06,
+        -0.02,
+        0.013,
+        0.031,
+    )
+    rows = []
+    for row, (z, (w, y)) in enumerate(zip([1.474, 1.382, 1.195, 0.928, 0.65, 0.405, 0.376, 0.326], widths)):
+        t = 1.474 - z
+        strip = []
+        for i, drop in enumerate(hem):
+            u = (i - 10) / 10
+            fold = (0.012 + 0.023 * t) * (math.sin(3.2 * u * math.pi) + 0.38 * math.cos(5 * u * math.pi))
+            strip.append(
+                (
+                    w * u - 0.074 * t,
+                    y + (0.101 + 0.024 * t) * (1 - u * u) + fold,
+                    z + (0.047 * u - 0.048) * (t / 1.15) + drop * max(0, (row - 4) / 3),
+                )
+            )
+        rows.append(strip)
+    front = [[(x, y - 0.015, z) for x, y, z in row] for row in rows]
+    # Wrap the inside back along the same cross sections. This keeps the cloth closed on both sides.
+    rings = [a + list(reversed(b)) for a, b in zip(rows, front)]
+    faces = banded_loft(bm, rings, [RED, RED, RED, RED, RED, GOLD, WINE])
+    for i, face in enumerate(faces[:-2]):
+        row, col = divmod(i, 2 * len(hem))
+        if row == 5 or col in (0, 19):
+            face.material_index = GOLD if row == 5 else WINE
+        elif col >= 20 or row == 6:
+            face.material_index = WINE
+        elif col in (3, 9, 15):
+            face.material_index = SCARLET
+
+    # Embroider the shield device in the upper folds. Sample the cloth so the stitching
+    # follows the drape and inherits the cape's skin weights during a turn.
+    for side in (-1, 1):
+        add_embroidery(
+            bm, rows, [(0.23, 0.025, 1.21), (1.56, 0.73, 1.97), (2.69, 0.72, 2.30), (4.84, 0.02, 2.74)], GOLD, side=side
+        )
+        add_embroidery(bm, rows, [(0.97, 0.01, 2.29), (1.37, 0.55, 2.57), (0.17, 0.015, 3.43)], GOLD, side=side)
+    add_embroidery(bm, rows, [(0, 0.015, 1.96), (0, 0.55, 2.27), (0, 0.012, 2.73)], GOLD)
+
+    # Bake the falloff into the cloth, including the dark underside. The colors travel in COLOR_0.
+    cloth = palette.copy()
+    cloth[GOLD] = (palette[RED][0], (0.56, 0.282, 0.072))
+    for dye in (WINE, RED, SCARLET):
+        surface, color = palette[dye]
+        cloth[dye] = (surface, lambda p, rgb=color: tuple(c * min(1, 0.2 + 0.48 * p.z) for c in rgb))
+    return build_palette_mesh("Mesh_Cape", bm, cloth, 52)
+
+
+def shield(palette):
+    bm = bmesh.new()
+    # The shield is a shallow bowl facing local +X. A stepped bronze rim breaks up the silhouette.
+    # Each entry gives the depth, radius and the finish of the strip to the next ring.
+    profile = [
+        (-0.053, 0.045, HIDE),
+        (-0.049, 0.19, HIDE),
+        (-0.044, 0.32, IRON),
+        (-0.033, 0.395, BRONZE),
+        (-0.019, 0.419, GOLD),
+        (0.01, 0.423, LIGHT),
+        (0.023, 0.409, GOLD),
+        (0.023, 0.39, BRONZE),
+        (0.018, 0.379, IRON),
+        (0.02, 0.36, LIGHT),
+        (0.033, 0.35, GOLD),
+        (0.024, 0.34, RED),
+        (0.064, 0.236, RED),
+        (0.087, 0.13, BRONZE),
+        (0.098, 0.111, GOLD),
+        (0.12, 0.1, STEEL),
+        (0.149, 0.056, EDGE),
+        (0.15, 0.027, None),
+    ]
+    rings = [
+        [(x, r * math.cos(i * math.tau / 32), r * math.sin(i * math.tau / 32)) for i in range(32)]
+        for x, r, _ in profile
+    ]
+    banded_loft(bm, rings, [finish for _, _, finish in profile[:-1]])
+    for i in range(16):
+        a = math.tau * (i + 0.5) / 16
+        pin(bm, (0.026, 0.374 * math.cos(a), 0.374 * math.sin(a)), 0.012, (1, 0, 0), (BRONZE, LIGHT), 6)
+
+    # A split spearhead around the raised boss. The silhouette also reads as a lambda at a distance.
+    for s in (-1, 1):
+        for poly in (
+            ((0.018, 0.304), (0.119, 0.115), (0.061, 0.066), (0.013, 0.109)),
+            ((0.119, 0.115), (0.301, -0.171), (0.196, -0.118), (0.069, 0.047)),
+            ((0.05, -0.113), (0.123, -0.098), (0.055, -0.255), (0.014, -0.299)),
+        ):
+            raised_plate(
+                bm,
+                [(0.124 - 0.257 * math.hypot(y, z), s * y, z) for y, z in poly],
+                (0.013, 0, 0),
+                GOLD,
+                LIGHT,
+                0.09,
+            )
+    pin(bm, (0.151, 0, 0), 0.044, (1, 0, 0), (GOLD, LIGHT), 8)
+    # A leather grip and an upper bracer bridge the bowl to the fist and forearm.
+    add_polyline_trim(
+        bm,
+        [(-0.045, -0.18, -0.032), (-0.21, -0.18, -0.032), (-0.21, 0.01, -0.085), (-0.045, 0.01, -0.085)],
+        0.035,
+        0.032,
+        TAN,
+        pad=0.026,
+    )
+    add_polyline_trim(
+        bm,
+        [
+            (-0.04, -0.14, 0.119),
+            (-0.236, -0.134, 0.113),
+            (-0.3, -0.084, 0.1),
+            (-0.3, 0.012, 0.074),
+            (-0.241, 0.056, 0.061),
+            (-0.04, 0.065, 0.058),
+        ],
+        0.06,
+        0.018,
+        HIDE,
+        pad=0.015,
+    )
+    enamel = palette.copy()
+    enamel[RED] = (palette[STEEL][0], lambda p: (0.27 + 0.48 * p.z, 0.008 + 0.015 * p.z, 0.023 + 0.026 * p.z))
+    return build_palette_mesh("Equip_HopliteShield", bm, enamel, 26)
+
+
+def sword(palette):
+    bm = bmesh.new()
+
+    # Leaf blade with a steel fuller and contrasting cutting planes. Grip is at the socket origin.
+    def round_grip(y, r):
+        return [(r * math.cos(i * math.pi / 4), y, r * math.sin(i * math.pi / 4)) for i in range(8)]
+
+    banded_loft(
+        bm,
+        [
+            round_grip(y, r)
+            for y, r in (
+                (0.163, 0.019),
+                (0.135, 0.039),
+                (0.118, 0.036),
+                (0.097, 0.023),
+                (-0.091, 0.023),
+                (-0.111, 0.038),
+                (-0.149, 0.042),
+            )
+        ],
+        [GOLD, LIGHT, BRONZE, HIDE, GOLD, BRONZE],
+    )
+    for s in (-1, 1):
+        guard = [(-0.147, 0.0), (-0.165, 0.079), (-0.203, 0.129), (-0.142, 0.113), (-0.091, 0.05), (-0.091, 0.0)]
+        raised_plate(bm, [(-0.03, y, s * z) for y, z in guard], (0.06, 0, 0), LIGHT, GOLD, 0.12)
+    pin(bm, (-0.031, -0.129, 0), 0.031, (-1, 0, 0), (GOLD, RED))
+    pin(bm, (0.031, -0.129, 0), 0.031, (1, 0, 0), (GOLD, RED))
+    rings = []
+    for y, w, d in (
+        (-0.146, 0.046, 0.019),
+        (-0.211, 0.063, 0.021),
+        (-0.322, 0.049, 0.017),
+        (-0.57, 0.068, 0.021),
+        (-0.697, 0.061, 0.018),
+        (-0.826, 0.035, 0.012),
+        (-0.956, 0.001, 0.001),
+    ):
+        rings.append(
+            [
+                (d * x, y, w * z)
+                for x, z in (
+                    (0, -1),
+                    (0.74, -0.67),
+                    (1, -0.16),
+                    (0.8, 0),
+                    (1, 0.16),
+                    (0.74, 0.67),
+                    (0, 1),
+                    (-0.74, 0.67),
+                    (-1, 0.16),
+                    (-0.8, 0),
+                    (-1, -0.16),
+                    (-0.74, -0.67),
+                )
+            ]
+        )
+    faces = add_loft(bm, rings, mat_idx=SILVER)
+    for i, f in enumerate(faces[:-2]):
+        f.material_index = (SILVER, EDGE, STEEL, STEEL, EDGE, SILVER, SILVER, EDGE, STEEL, STEEL, EDGE, SILVER)[i % 12]
+    return build_palette_mesh("Equip_SpartanSword", bm, palette, 21)
 
 
 def build(kit, mats):
-    # Prop rotations solved so shield + sword sit exactly where the approved preview had them
-    # under the kit Idle (arms now bend the right way, so the old socket angles no longer apply).
+    parts = {
+        "Torso": (cuirass(mats), "torso"),
+        "Helmet": (helmet(mats), "head"),
+        "Pelvis": (skirt(mats), "pelvis"),
+        "Cape": (mantle(mats), "cape"),
+    }
+    for side, s in mirror_sides():
+        arm(parts, mats, side, s)
+        leg(parts, mats, side, s)
     return {
-        "parts": build_body_and_armor(mats),
+        "parts": parts,
         "props": [
-            Prop(build_shield(mats), "Socket_Hand_L", (0.442, -0.040, 0.915), (-31.9, -14.7, -47.6)),
-            Prop(build_sword(mats), "Socket_Hand_R", (-0.392, -0.042, 0.795), (0.0, 0.0, -8.0)),
+            Prop(shield(mats), "Socket_Hand_L", (0.532, -0.197, 0.901), (17, -7, -66)),
+            Prop(sword(mats), "Socket_Hand_R", (-0.392, -0.042, 0.795), (14, -33, -15)),
         ],
     }
 
 
+def arms(shield_arm, shield_elbow, sword_arm, sword_elbow, wrist):
+    return {
+        "UpperArm_L": shield_arm,
+        "Forearm_L": shield_elbow,
+        "UpperArm_R": sword_arm,
+        "Forearm_R": sword_elbow,
+        "Hand_R": wrist,
+    }
+
+
+# One right boot cycle, fitted to the greaves at 30 fps. Each entry is a thigh XYZ,
+# knee bend and ankle XYZ in degrees. The opposite boot is half a cycle out of phase.
+# Run With Sword supplies the carry and weight transfer. Hunched Sprint and Frenzied
+# Dash inform the folded knee, heel lift and quicker recovery under the hips.
+STRIDE = (
+    # Heel to toe. Cancel 6.5 / 30 metres of travel per frame while planted.
+    ((38.14, 11.85, 9.21), -35.25, (-3.12, -5.03, 4.07)),
+    ((34.5, 10.75, 9.15), -59.17, (-25.47, -3.76, 4.47)),
+    ((16.49, 8.45, 7.64), -59.48, (-39.32, -3.07, 3.5)),
+    ((0.79, 4.8, 5.77), -56.25, (-31.44, -2.28, 2.25)),
+    ((-11.3, 0.64, 3.74), -45.3, (-0.49, -1.44, 0.82)),
+    # Push off and fold the shin behind the thigh.
+    ((-28.63, -3.3, 2.34), -30.31, (14.03, -0.78, -0.01)),
+    ((-33.25, -7.3, 0.91), -40.3, (14.1, 0.6, -1.23)),
+    ((-31.13, -10.32, -0.19), -57.98, (11.21, 1.62, -2.81)),
+    ((-23.93, -11.94, -1.21), -78.15, (5.98, 1.99, -4.68)),
+    ((-7.92, -12.2, -3.08), -101.58, (-2.67, 1.6, -7.13)),
+    # Pass the hip and drive the knee forward.
+    ((14.98, -9.85, -5.98), -120.58, (-12.73, 0.55, -8.92)),
+    ((40.9, -3.52, -7.9), -129.4, (-14.91, -0.25, -8.43)),
+    ((63.06, 4.04, -5.58), -126.85, (-11.32, -0.36, -5.25)),
+    ((71.3, 8.56, -1.47), -109.09, (-4.22, -0.31, -1.55)),
+    # Reach, then draw the foot back into contact.
+    ((67.74, 10.94, 1.7), -82.94, (-0.88, -1.04, 1.08)),
+    ((58.32, 12.34, 4.1), -52.73, (2.54, -2.52, 2.42)),
+    ((43.67, 12.89, 6.06), -21.24, (10.02, -4.24, 2.51)),
+    ((39.32, 12.53, 7.99), -18.29, (6.21, -5.24, 3.07)),
+)
+# Local vertical offsets in metres. Both steps share the same compression and flight.
+STEP_HEIGHT = (-0.069, -0.107, -0.119, -0.101, -0.062, -0.022, 0.002, 0.001, -0.024)
+
+
+def footwork(left, right):
+    """Keep the thigh twist needed to turn the hips over a planted boot."""
+    (lh, lk, lf), (rh, rk, rf) = left, right
+    return {
+        "Thigh_L": lh,
+        "Shin_L": (lk, 0, 0),
+        "Foot_L": lf,
+        "Thigh_R": rh,
+        "Shin_R": (rk, 0, 0),
+        "Foot_R": rf,
+    }
+
+
+def run_cycle(P):
+    def reflect(angles):
+        x, y, z = angles
+        return x, -y, -z
+
+    for frame in range(len(STRIDE) + 1):
+        i = frame % len(STRIDE)
+        thigh, knee, foot = STRIDE[(i + len(STRIDE) // 2) % len(STRIDE)]
+        phase = math.tau * i / len(STRIDE)
+        twist = math.cos(phase + 0.65)
+        swing = -math.cos(phase + 1.05)
+        compress = math.cos(2 * phase - 1.27)
+        hips = 8.5 * math.cos(phase + 0.5)
+        turn = -4 - 12 * twist - hips
+        lean = 24.5 - 3.6 * math.cos(phase + 0.46) + 2.3 * compress
+        body = {
+            **footwork((reflect(thigh), knee, reflect(foot)), STRIDE[i]),
+            # Counter-rotate the shoulders. Flex the sword elbow to steady the blade.
+            **arms(
+                (18 - 3 * swing, -3 - 2 * compress, 18 + 3 * twist),
+                (24 - 2 * swing + compress, -34 + compress, -18),
+                (1 + 2 * swing, 13 + 10 * twist, -1),
+                (78 + 5 * swing + 10 * compress, 4 - 13 * twist, 4),
+                (-41 - 4 * swing - 4 * compress, 6 - 9 * twist, 6),
+            ),
+            "Pelvis": (0, hips, -3 * math.cos(phase - 0.51)),
+            "Spine": (0.58 * lean, 0.54 * turn, 2.6 * math.cos(phase - 0.51)),
+            "Chest": (0.42 * lean, 0.46 * turn, 1.6 * math.cos(phase - 0.11)),
+            "Head": (6 - lean, 4 + 9 * twist, -2 * math.cos(phase - 0.35)),
+            "Cape_01": (-15 - 3 * math.cos(2 * phase), 6 * twist, -4 * math.cos(phase - 0.3)),
+            "Cape_02": (-18 - 5 * math.cos(2 * phase - 1.14), 3 * math.cos(phase), -3 * math.cos(phase - 1)),
+            "Cape_03": (4 - 7 * math.cos(2 * phase - 2.5), 0, -4 * math.cos(phase - 1.55)),
+        }
+        shift = -0.024 * math.cos(phase - 0.6)
+        P.pose(body, {"Pelvis": (shift, STEP_HEIGHT[i % len(STEP_HEIGHT)], 0)})
+        P.key_all(frame)
+
+
+def downward_strike(P, rest):
+    """Fit Standing Melee Attack Downward to this sword, shield and 0.8 s attack."""
+    # Frame, pelvis offset (metres), (hip yaw, lean, shoulder yaw, bank), cape bends,
+    # arm rotations, then both legs. Keep the root stationary throughout the step.
+    stroke = (
+        # Load the rear foot and bring the sword around the outside of the helmet.
+        (1, (-0.01, -0.03, -0.009), (-4, 5, -8, 1), (-4, -2, -2),
+         arms((8.5, -7.2, 11.2), (7.7, -13.5, -10.3), (-11, 9, -10), (38, 6, 8), (-25, 22, 11)),
+         footwork(((20.4, -3.7, 4.7), -21.6, (-0.2, -7.5, -3.7)), ((7.4, -7.4, -2.4), -26, (-19, 8.5, 4)))),
+        (2, (-0.033, -0.058, -0.026), (-11, 1, -25, 3), (-6, -3, -2),
+         arms((14, -6, 14), (6, -22, -12), (-4, 17, -31), (59, 12, 8), (-39, 22, 6)),
+         footwork(((26.5, -14.8, 6.8), -35.3, (-6.1, -6.7, 1.5)), ((18.2, -11.8, -1.1), -41.4, (-24, 6.3, 2.7)))),
+        (3, (-0.054, -0.074, -0.03), (-16, -5, -39, 6), (-9, -6, -3),
+         arms((20.5, -4, 14.5), (4.7, -34.2, -15), (29, 34, -41), (74, 24, 8), (-55, 19, -4)),
+         footwork(((36.3, -21.2, 9.8), -52.4, (-16.4, -7.5, 4.9)), ((22.9, -17.1, 0.5), -48, (-26.1, 6, 3.9)))),
+        (4, (-0.052, -0.061, 0.002), (-12, -7, -42, 7), (-13, -9, -4),
+         arms((25, -2, 15), (4, -42, -17), (92, 47, 1), (73, 35, 8), (-54, 17, -12)),
+         footwork(((46.1, -18.5, 9.2), -55.5, (-16, -7.5, 4.7)), ((16.2, -12.9, 0.5), -42, (-26.5, 5.5, 3.7)))),
+        # Turn the hips first, plant the lead boot, then drive the hand down.
+        (5, (-0.025, -0.049, 0.091), (-4, -4, -31, 6), (-15, -11, -4),
+         arms((26, -1, 18), (5, -36, -17), (135, 30, 22), (61, 31, 5), (-32, 14, -8)),
+         footwork(((40.5, -10, 6.2), -31.3, (4, -6.6, 0.5)), ((5.2, -5.1, -1.7), -36.4, (-26.9, 6.5, 1.2)))),
+        (6, (0.009, -0.084, 0.213), (6, 3, -9, 2), (-15, -10, -7),
+         arms((20, -2, 20), (6, -28, -15), (127, 26, 18), (44, 18, 3), (-25, 10, -5)),
+         footwork(((37.6, 2, 4.4), -25.6, (11.8, -5.8, -2.1)), ((-3.5, 3.2, -4.8), -42.8, (-31.9, 8.2, -3.3)))),
+        (7, (0.037, -0.082, 0.312), (13, 11, 15, -2), (-13, -8, -8),
+         arms((8, -3, 21), (10, -25, -15), (96, 31, 6), (35, 9, 1), (-43, 5, -5)),
+         footwork(((39.3, 11.2, 3.2), -39.1, (-1.1, -6.1, -2.9)), ((-14.6, 8.1, -7.3), -36.7, (-23.6, 9.8, -5.9)))),
+        # Strike on frame eight. Carry the edge across as the shield pulls back.
+        (8, (0.055, -0.081, 0.386), (17, 21, 32, -5), (-10, -6, -8),
+         arms((-3, -5, 21), (12, -26, -16), (75, 32, 2), (16, 2, -3), (-62, 0, -7)),
+         footwork(((37.5, 16.6, 2.2), -44.8, (-9, -6.4, -3.5)), ((-23.7, 10.4, -8.7), -28.9, (-14.9, 11.2, -7)))),
+        (9, (0.068, -0.096, 0.418), (18, 29, 41, -6), (-7, -5, -7),
+         arms((-8.3, -6.6, 21.5), (11.2, -27.2, -16.7), (63, 18, 8), (12, 1, 0), (-68, -2, 0)),
+         footwork(((38.9, 18.1, 1.2), -52, (-14.7, -6.3, -3.7)), ((-23.3, 10.1, -9.7), -33.7, (-13.2, 12, -8.8)))),
+        (10, (0.074, -0.106, 0.421), (17.7, 31.2, 44.5, -6), (-4.6, -3.7, -5.6),
+         arms((-11, -8, 22), (10, -28, -17), (59, 4, 14), (19, -1, 3), (-68, -2, 3)),
+         footwork(((40.3, 17.9, 0.7), -55.4, (-16.5, -6.2, -3.9)), ((-20.8, 9.2, -10.1), -39, (-13.9, 12.1, -9.9)))),
+        (11, (0.076, -0.111, 0.422), (17, 32, 46, -6), (-3, -2, -4),
+         arms((-11.7, -9.3, 22), (9.3, -28, -17), (59, -3, 18), (25, -4, 4), (-67, -2, 2)),
+         footwork(((41.1, 17.2, 0.5), -57.3, (-17.5, -6.1, -3.9)), ((-19.2, 8.3, -10.2), -42, (-14.7, 12.2, -10.4)))),
+        (12, (0.074, -0.108, 0.404), (15.8, 31, 44.7, -5.3), (-2.3, 0.8, -2),
+         arms((-12, -10, 22), (9, -28, -17), (60, -6, 16), (26, -4, 4), (-65, -2, 3)),
+         footwork(((41.5, 15.7, 0.5), -56, (-15.6, -5.9, -3.9)), ((-17.6, 7.5, -10.1), -42.3, (-16.3, 12, -10.1)))),
+        # Unwind the shoulders before lifting the front boot back into guard.
+        (13, (0.07, -0.102, 0.368), (14, 29, 42, -4), (-2, 3, 0),
+         arms((-11, -9.7, 21.7), (9.8, -26.8, -16.5), (60, -7, 12), (23, -4, 4), (-63, -1, 4)),
+         footwork(((41.5, 13.4, 0.7), -51.4, (-10.9, -5.4, -4)), ((-14.7, 6.5, -9.7), -43.2, (-19.6, 11.7, -9.4)))),
+        (14, (0.061, -0.091, 0.318), (11.3, 25.9, 37.5, -2.5), (-2.4, 3.7, 1.9),
+         arms((-8.4, -9, 21), (11.2, -24, -15.3), (59.4, -6, 10.9), (19.2, -1.6, 4), (-62.3, 0.8, 4)),
+         footwork(((40.5, 10, 1.2), -43.5, (-3.8, -4.9, -4)), ((-10.6, 5.1, -9), -43.7, (-22.6, 11.1, -8.2)))),
+        (15, (0.048, -0.081, 0.257), (8, 22, 31, -1), (-3, 4, 3),
+         arms((-5, -8, 20), (12, -21, -14), (58, -4, 10), (17, 2, 4), (-62, 3, 4)),
+         footwork(((38.7, 5.6, 1.8), -33.2, (5, -4.4, -3.7)), ((-5.6, 3.3, -7.9), -44, (-25.8, 10.3, -6.5)))),
+        (16, (0.033, -0.079, 0.197), (4.5, 17.9, 22.4, 0.3), (-3.5, 3.3, 2.7),
+         arms((1, -5.2, 18.2), (12, -17.9, -12.2), (55.5, -1.7, 8.4), (17, 4.3, 3), (-62, 5.2, 4)),
+         footwork(((40.7, 1, 2.5), -31.2, (10.9, -4.4, -3)), ((-0.5, 1, -6.7), -44.7, (-29.4, 9.5, -4.8)))),
+        (17, (0.018, -0.078, 0.14), (1, 14, 13, 1), (-4, 2, 2),
+         arms((7, -3, 16), (12, -15, -11), (51, 1, 7), (17, 6, 2), (-62, 8, 4)),
+         footwork(((46.3, -3.6, 3.3), -37.8, (12.9, -4.9, -1.7)), ((3.1, -1.4, -5.2), -42.6, (-31.9, 8.7, -2.8)))),
+        (18, (0.004, -0.072, 0.093), (-2, 11, 5, 1), (-5, 0, 1),
+         arms((10.4, -3, 13.9), (11.2, -12.7, -11), (41.5, 4.2, 6.5), (24.9, 7.3, 2.3), (-60.8, 13.6, 4)),
+         footwork(((50.8, -7.1, 4.3), -48.9, (9.3, -5.6, -0.2)), ((3.5, -3.7, -3.9), -35.8, (-32.5, 7.9, -0.6)))),
+        (19, (-0.01, -0.06, 0.05), (-4, 7, -1, 2), (-5, -1, -1),
+         arms((12, -3, 12), (10, -11, -11), (28, 7, 6), (35, 8, 3), (-58, 20, 4)),
+         footwork(((49.3, -9, 5.3), -54.1, (3.9, -6.2, 1.1)), ((7.5, -5.1, -2.8), -35.8, (-28.6, 7.1, 0.7)))),
+        (20, (-0.017, -0.048, 0.018), (-4, 5, -4, 2), (-4, -3, -2),
+         arms((10.5, -3.8, 10.4), (9.3, -9.9, -10), (9.3, 9, 1.8), (39.1, 6.2, 4.5), (-52.2, 25.8, 7.3)),
+         footwork(((41.5, -8, 5.6), -50.7, (-2.4, -6.6, 1.1)), ((9, -4.6, -2.3), -33.5, (-24.9, 6.5, 1.4)))),
+        (21, (-0.013, -0.038, 0.001), (-3, 4, -4, 1), (-3, -3, -3),
+         arms((8, -5, 9), (9, -9, -9), (-4, 10, -2), (41, 4, 6), (-44, 29, 11)),
+         footwork(((30.9, -6, 4.8), -38.3, (-4, -6.2, -0.2)), ((8.1, -3.4, -2.6), -29.6, (-21.7, 6.4, 1.5)))),
+        (22, (-0.006, -0.032, -0.004), (-1, 5, -2, 0.5), (-3, -3, -2),
+         arms((6.2, -6, 7.8), (9.1, -8, -9), (-6.2, 9, -1.7), (32.5, 3.3, 6.5), (-33.8, 27.5, 11.7)),
+         footwork(((21.7, -3.4, 3.9), -23, (-0.7, -5.6, -1.7)), ((6.1, -1.3, -3.2), -26, (-19.9, 6.5, 1.2)))),
+        (23, (-0.002, -0.026, -0.004), (-0.3, 6, -0.7, 0.2), (-3, -2.7, -2),
+         arms((4.5, -7, 6.8), (9.4, -7, -9), (-7, 8, -1), (24, 3, 7), (-26, 26, 12)),
+         footwork(((19.9, 0.4, 4), -19.2, (1.1, -7.2, -4.6)), ((3.8, -3.5, -3), -21.9, (-18, 8.5, 3.5)))),
+    )
+    P.pose(*rest)
+    P.key_all(0)
+    for frame, offset, (hips, lean, turn, bank), (top, mid, hem), upper, lower in stroke:
+        twist = turn - hips
+        body = {
+            **lower,
+            **upper,
+            "Pelvis": (0, hips, 0),
+            "Spine": (0.57 * lean, 0.53 * twist, 0.6 * bank),
+            "Chest": (0.43 * lean, 0.47 * twist, 0.4 * bank),
+            "Head": (3 - 0.69 * lean, -0.77 * turn, -0.7 * bank),
+            "Cape_01": (top, 0.38 * turn, -0.2 * turn),
+            "Cape_02": (mid, 0, -0.14 * turn),
+            "Cape_03": (hem, 0, -0.04 * turn),
+        }
+        P.pose(body, {"Pelvis": offset})
+        P.key_all(frame)
+    P.pose(*rest)
+    P.key_all(24)
+
+
 def animate(P):
-    default_animations(P, ANIM_STYLE)
-    # Shield_Bash: wind up with the torso turned away, then drive the shield forward off the front foot.
-    P.keyframes("Shield_Bash", [
-        (1, {}, {}),
-        (8, {"Spine": (2, 22, 0), "Chest": (0, 18, 0), "Head": (-4, -20, 0),
-              "UpperArm_L": (10, 0, 30), "Forearm_L": (55, 0, 0), "UpperArm_R": (-20, 0, 15), "Forearm_R": (25, 0, 8),
-              "Thigh_L": (-10, 0, 5), "Shin_L": (-15, 0, 0), "Thigh_R": (-12, 0, -5), "Shin_R": (-20, 0, 0),
-              "Cape_01": (-4, 0, 0)}, {"Pelvis": (0, -0.05, -0.03)}),
-        (13, {"Spine": (14, -22, 0), "Chest": (10, -18, 0), "Head": (-10, 20, 0),
-               "UpperArm_L": (80, 0, 5), "Forearm_L": (25, 0, 0), "UpperArm_R": (-30, 0, 15), "Forearm_R": (30, 0, 8),
-               "Thigh_L": (35, 0, 5), "Shin_L": (-25, 0, 0), "Thigh_R": (-25, 0, -5), "Shin_R": (-10, 0, 0),
-               "Cape_01": (-14, 0, 0), "Cape_02": (-8, 0, 0)}, {"Pelvis": (0, -0.06, 0.12)}),
-        (18, {"Spine": (12, -20, 0), "Chest": (8, -16, 0), "Head": (-8, 18, 0),
-               "UpperArm_L": (75, 0, 5), "Forearm_L": (28, 0, 0), "UpperArm_R": (-28, 0, 15), "Forearm_R": (30, 0, 8),
-               "Thigh_L": (32, 0, 5), "Shin_L": (-25, 0, 0), "Thigh_R": (-22, 0, -5), "Shin_R": (-10, 0, 0),
-               "Cape_01": (-10, 0, 0), "Cape_02": (-6, 0, 0)}, {"Pelvis": (0, -0.06, 0.11)}),
-        (30, {}, {}),
-    ])
+    guard = arms((3, -8, 6), (10, -6, -9), (-7, 8, 0), (25, 3, 8), (-24, 26, 12))
+    clips = fitted_animation_keys(ANIM_STYLE, lambda breath: {**guard, "UpperArm_R": (-7 + 3 * breath, 8, 0)})
+    rest = clips["Idle"][0][1:]
+    P.keyframes("Idle", clips["Idle"])
+
+    # Start at frame zero so glTF playback has no leading hold at the loop seam.
+    P.push_action("Run", 0, len(STRIDE), lambda: run_cycle(P))
+    P.push_action("Attack_Slash", 0, 24, lambda: downward_strike(P, rest))
+
+    clips["Hit"][1][1].update(arms((28, 11, -4), (3, -26, -13), (15, 13, 2), (10, 11, -7), (-32, -1, -8)))
+    P.keyframes("Hit", clips["Hit"])
+    # Settle on the right knee with the sword tip just above the ground.
+    clips["Death"][1][1].update(arms((27, 15, 11), (3, -38, -13), (43, 20, 4), (2, -5, -14), (-48, 7, 7)))
+    clips["Death"][2][1].update(arms((15, -12, 11), (12, -20, -12), (5, 5, -8), (18, 0, 4), (-9, -4, -7)))
+    P.keyframes("Death", clips["Death"])
+    # Turn the torso away, then drive the shield forward off the front foot.
+    P.keyframes(
+        "Shield_Bash",
+        [
+            (1, *rest),
+            (
+                8,
+                {
+                    **arms((40, 31, 20), (3, -16, -13), (-18, 18, -8), (42, 2, 1), (-20, 10, 2)),
+                    **leg_pose((36.6, 4.1, -41.7, (-6.8, -7.8, -3.3)), (14, -3.9, -38.3, (-24.1, 7, 0))),
+                    "Spine": (2, 22, 0),
+                    "Chest": (0, 18, 0),
+                    "Head": (-4, -20, 0),
+                    "Cape_01": (-4, 0, 0),
+                },
+                {"Pelvis": (0, -0.05, -0.03)},
+            ),
+            (
+                13,
+                {
+                    **arms((60, 6, 44), (3, -67, -12), (-15, -3, -14), (49, 0, 5), (-31, 4, -3)),
+                    **leg_pose((31.3, 4.9, -23, (8.8, -7.5, -5)), (-2.9, -4.2, -28.4, (-31, 6.3, -1.5))),
+                    "Spine": (14, -22, 0),
+                    "Chest": (10, -18, 0),
+                    "Head": (-10, 20, 0),
+                    "Cape_01": (-14, 0, 0),
+                    "Cape_02": (-8, 0, 0),
+                },
+                {"Pelvis": (0, -0.06, 0.12)},
+            ),
+            (
+                18,
+                {
+                    **arms((63, 11, 44), (4, -68, -12), (-13, -1, -9), (41, 3, 0), (-29, 6, 0)),
+                    **leg_pose((30.9, 4.9, -20.9, (10.5, -7.4, -5.3)), (-1.3, -4.2, -30, (-31.1, 6.4, -1.5))),
+                    "Spine": (12, -20, 0),
+                    "Chest": (8, -16, 0),
+                    "Head": (-8, 18, 0),
+                    "Cape_01": (-10, 0, 0),
+                    "Cape_02": (-6, 0, 0),
+                },
+                {"Pelvis": (0, -0.06, 0.11)},
+            ),
+            (30, *rest),
+        ],
+    )

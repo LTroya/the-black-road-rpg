@@ -1,5 +1,18 @@
 # Interconnected Zones + Waypoints World Graph (Diablo 2 / PoE style with TBR journey feel)
 
+# The private playground borrows the live encounter and allied rig. It has no world travel.
+[playground]
+boss_zone = "ashen_road"
+boss_id = "boss_mossback_golem"
+ally_class = "spartan_warlord"
+ally_debuff = "sundered"
+obstacles = [
+  { kind = "brazier", shape = "circle", pos = { x = -6.8, z = -4.8 }, radius = 0.7 },
+  { kind = "brazier", shape = "circle", pos = { x =  6.8, z = -4.8 }, radius = 0.7 },
+  { kind = "brazier", shape = "circle", pos = { x = -6.8, z =  4.8 }, radius = 0.7 },
+  { kind = "brazier", shape = "circle", pos = { x =  6.8, z =  4.8 }, radius = 0.7 },
+]
+
 [[zones]]
 id = "sanctuary_town"
 display_name = "Sanctuary Outpost"

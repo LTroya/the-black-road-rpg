@@ -1,0 +1,279 @@
+[
+    {
+        "slug": "spartan",
+        "label": "Spartan",
+        "rig": "rig_spartan_warlord",
+        "sigil": "helmet",
+        "forms": {
+            "hero": {
+                "name": "Spartan Warrior",
+                "summary": "A frontline defender who breaks enemy armor, draws attacks and holds the line behind a bronze shield.",
+                "detail": "The long ridge splits the blade into light and shadow, so the angle of the strike stays clear at a distance.",
+                "subject": "Leaf blade",
+                "focus": [31, 69]
+            },
+            "boss": {
+                "name": "Iron Champion",
+                "summary": "A dark reflection of the Spartan, with a battered shield marked by a road through a broken mountain.",
+                "detail": "Gold bevels catch the light along each overlapping plate. The deep shadow under each rim makes the armor look heavy.",
+                "subject": "Stacked pauldrons",
+                "focus": [24, 29],
+                "notes": [
+                    ["The broken pass", "A single black fissure cuts through the mountain on the shield."],
+                    ["A wider silhouette", "Layered iron shoulders and a windswept mane frame a low, glowing gaze."]
+                ]
+            },
+            "evolution": {
+                "name": "Spartan Warlord",
+                "summary": "An ivory-armored evolution of the Spartan Warrior. The crimson crest remains, joined by a golden lion and a sunburst shield.",
+                "detail": "The lion’s mane is carved into wedges. Each lock has a bright upper face and a dark side, like the edge of a blade.",
+                "subject": "Lion guard",
+                "focus": [30, 29],
+                "notes": [
+                    [
+                        "A familiar crest",
+                        "The plume still runs from brow to nape, linking the Warlord to the bronze warrior."
+                    ],
+                    [
+                        "The lion and the sun",
+                        "A sculpted shoulder guard balances the dark shield and its raised golden rays."
+                    ]
+                ]
+            }
+        }
+    },
+    {
+        "slug": "cleric",
+        "label": "Cleric",
+        "rig": "rig_cleric",
+        "sigil": "sun",
+        "forms": {
+            "hero": {
+                "name": "Dawn Cleric",
+                "summary": "A healer who marks allies with light, chains healing through the party and brings fallen companions back into the fight.",
+                "detail": "Two ivory wings cradle a floating turquoise teardrop. The open space around the crystal keeps its shape clear at a distance.",
+                "subject": "Wings of Mercy",
+                "focus": [16, 10.5, 3.15]
+            },
+            "boss": {
+                "name": "Hollow Prelate",
+                "summary": "A fallen keeper of the sanctuary, hidden beneath a cracked bronze bell and a halo broken into jagged segments.",
+                "detail": "A split in the bell breaks the round silhouette. Two points of violet light sit deep inside, where a clapper would hang.",
+                "subject": "Shattered bell",
+                "focus": [47, 25],
+                "notes": [
+                    ["A fractured halo", "Gaps between the bronze rays break the circle of the Cleric’s sun."],
+                    ["The censer", "Heavy links carry a smoking bronze vessel at the end of the Prelate’s chain."]
+                ]
+            },
+            "evolution": {
+                "name": "Sun Hierophant",
+                "summary": "The Dawn Cleric wears a full sun on her cobalt robes. The spark she once held in her palm has grown into an eight-pointed star.",
+                "detail": "The unbroken gold halo behind her hood mirrors the new ring around the staff crystal. The Prelate’s shattered halo tells the other half of the story.",
+                "subject": "Solar halo",
+                "focus": [50, 11.3, 2.42],
+                "notes": [
+                    [
+                        "Wings of Mercy",
+                        "The ivory wings open around a gold ring. The same turquoise teardrop hangs at its center."
+                    ],
+                    [
+                        "Ceremonial robes",
+                        "Gold feathers follow the folds of her long sleeves. A blue mantle sweeps out behind her."
+                    ]
+                ]
+            }
+        }
+    },
+    {
+        "slug": "mage",
+        "label": "Mage",
+        "rig": "rig_magician",
+        "sigil": "star",
+        "forms": {
+            "hero": {
+                "name": "Glacier Seer",
+                "summary": "A Night Elf who chills a group with Frost Nova, singles out a target with Ice Lance and shatters the ice with a falling meteor.",
+                "detail": "Four shards hover over the Seer’s palm. The gaps between them trace the star pinned to his mantle.",
+                "subject": "Ice star",
+                "focus": [19.5, 21, 2.9]
+            },
+            "boss": {
+                "name": "Star Eater",
+                "summary": "An undead sorcerer who swallowed a falling star. Its heat still glows beneath his mask.",
+                "detail": "The Seer’s silver star becomes a cage of black ribs. A molten stone burns where the four points meet.",
+                "subject": "Meteor heart",
+                "focus": [53, 35, 2.15],
+                "notes": [
+                    ["Broken orbit", "A shard of ice pierces the broken brass ring on his staff."],
+                    [
+                        "Ice crown",
+                        "Five splintered spires rise above the hood. A second cluster weighs down one shoulder."
+                    ]
+                ]
+            },
+            "evolution": {
+                "name": "Starfall Archmage",
+                "summary": "The Glacier Seer has learned to hold a meteor in orbit. Four sparks now circle the ice star above his palm.",
+                "detail": "The two prongs of the Seer’s staff meet to form a diamond. A gold ring passes in front of the ice and disappears behind it.",
+                "subject": "Celestial focus",
+                "focus": [82, 13, 2.45],
+                "notes": [
+                    [
+                        "A familiar face",
+                        "The silver ponytail, blue scarf and orange sash stay with the Seer as his mantle unfolds."
+                    ],
+                    [
+                        "A second star",
+                        "A small ember glows inside the silver clasp, echoing the meteor locked in the Star Eater’s chest."
+                    ]
+                ]
+            }
+        }
+    },
+    {
+        "slug": "archer",
+        "label": "Archer",
+        "rig": "rig_ranger",
+        "sigil": "bow",
+        "forms": {
+            "hero": {
+                "name": "Trail Trapper",
+                "summary": "A longbow hunter who snares groups with a volley, marks a single quarry and finishes the hunt with Heartseeker.",
+                "detail": "A thick loop of braided cord hangs from her belt. It’s the same knot that tightens around the arrows of Snare Volley.",
+                "subject": "Snare cord",
+                "focus": [41, 52, 2.35]
+            },
+            "boss": {
+                "name": "Hollow Fang",
+                "summary": "An undead wolf huntsman who stalks the trail with a bone-tipped warbow and a barbed iron snare.",
+                "detail": "Two rows of metal teeth fasten the torn cloak. Their jagged edges repeat the shape of the wolf’s fangs.",
+                "subject": "Jaw trap",
+                "focus": [42, 29, 2.8],
+                "notes": [
+                    [
+                        "A heavier snare",
+                        "Rusty chain replaces the Trapper’s braided cord. A hook hangs below his claws."
+                    ],
+                    [
+                        "Crimson fletching",
+                        "The red feathers on his arrows match his bowstring and the ragged ends of his cloak."
+                    ]
+                ]
+            },
+            "evolution": {
+                "name": "Golden Harrier",
+                "summary": "The Trail Trapper wears a harrier’s wings across her shoulders. A single turquoise arrow waits in her hand.",
+                "detail": "A bird of prey clasps the golden mantle. The short feathers at its neck grow into the long, pointed folds of the cape.",
+                "subject": "Harrier clasp",
+                "focus": [44, 26.7, 2.55],
+                "notes": [
+                    [
+                        "A hunter’s kit",
+                        "Her copper curls, coiled snare and lace-up boots carry over from the Trail Trapper."
+                    ],
+                    [
+                        "Heartseeker",
+                        "The arrowhead, the bow tips and the eye of the harrier all catch the same turquoise light."
+                    ]
+                ]
+            }
+        }
+    },
+    {
+        "slug": "assassin",
+        "label": "Assassin",
+        "rig": "rig_assassin",
+        "sigil": "daggers",
+        "forms": {
+            "hero": {
+                "name": "Jackal",
+                "summary": "A close-range fighter who slips behind a target with Shadowstep and turns that opening into a critical strike with Eviscerate.",
+                "detail": "The short, straight dagger in his left hand sits high above the long curve of the right blade. Each hand has a clear outline.",
+                "subject": "Parrying dagger",
+                "focus": [77.7, 28.7, 2.48]
+            },
+            "boss": {
+                "name": "Tomb Reaver",
+                "summary": "An undead guardian with a gilded jackal mask. Two heavy sickles guard the entrance to his tomb.",
+                "detail": "Two tall points rise above the black mane. Fine gold edges lead the eye down to the turquoise lights inside the mask.",
+                "subject": "Funeral mask",
+                "focus": [52.5, 18, 1.81],
+                "notes": [
+                    ["Ivory collar", "A fan of ivory plates widens the shoulders and frames the long muzzle."],
+                    [
+                        "Paired sickles",
+                        "One sickle hangs low and the other rises near his face, echoing the Jackal’s guard."
+                    ]
+                ]
+            },
+            "evolution": {
+                "name": "Jackal Prince",
+                "summary": "The Jackal’s deep red scarf opens into a long half cape. He keeps his curved knife low and his parrying dagger high.",
+                "detail": "The bronze eye mask has grown into a gold circlet. Its two upswept points echo the ears of the Tomb Reaver.",
+                "subject": "Gilded mask",
+                "focus": [51.5, 18.2, 2.7],
+                "notes": [
+                    [
+                        "The jackal’s seal",
+                        "A small golden jackal fastens the cape to one shoulder. A second watches from the belt."
+                    ],
+                    [
+                        "Two blades",
+                        "Ruby inlays mark both guards. The short dagger stays clear of the cape on the opposite shoulder."
+                    ]
+                ]
+            }
+        }
+    },
+    {
+        "slug": "warlock",
+        "aliases": ["hexweaver"],
+        "label": "Warlock",
+        "rig": "rig_warlock",
+        "sigil": "bloom",
+        "forms": {
+            "hero": {
+                "name": "Blight Keeper",
+                "summary": "An orc warlock who spreads blight through enemy ranks and stitches allies’ wounds with shadow. Three hexes prime a target for Reap.",
+                "detail": "A violet flame hangs from the crook of his staff. The moss lining the bend is the first hint that the wood is still alive.",
+                "subject": "Lantern crook",
+                "focus": [18.6, 13.1, 2.35]
+            },
+            "boss": {
+                "name": "Gravebloom",
+                "summary": "A blight flower has pulled itself out of the ground. The Keeper’s lantern still burns between its ribs.",
+                "detail": "Thorny roots curl around the lantern like fingers. A broken length of chain hangs from its base.",
+                "subject": "Captive flame",
+                "focus": [50.4, 43.5, 2.35],
+                "notes": [
+                    [
+                        "Thorn mask",
+                        "Dark petals frame a pale wooden face. Three drops of luminous sap fall from its pointed chin."
+                    ],
+                    [
+                        "The next bloom",
+                        "A closed bud glows in its raised claw, lit from within by the same violet flame."
+                    ]
+                ]
+            },
+            "evolution": {
+                "name": "Briar King",
+                "summary": "The Blight Keeper’s crooked staff has grown a ring of golden thorns. A second bloom opens on his shoulder.",
+                "detail": "Three violet seeds circle the flower above his palm, one for each stack of Withering Hex that Reap can consume.",
+                "subject": "Three seeds",
+                "focus": [82.5, 16.9, 2.37],
+                "notes": [
+                    [
+                        "A living crown",
+                        "Violet buds sit above his brow. The gold band picks up the caps on his tusks and the rings in his beard."
+                    ],
+                    [
+                        "The Keeper’s apron",
+                        "The stitched ochre cloth now carries a gold vine and a single purple flower. His vials still hang at his hip."
+                    ]
+                ]
+            }
+        }
+    }
+]

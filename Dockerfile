@@ -18,7 +18,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY crates/rpg-core ./crates/rpg-core
-COPY crates/control-plane ./crates/control-plane
+# Art and Inertia page updates only need a new Vite build.
+COPY crates/control-plane/Cargo.toml crates/control-plane/build.rs ./crates/control-plane/
+COPY crates/control-plane/src ./crates/control-plane/src
+COPY crates/control-plane/database ./crates/control-plane/database
 COPY crates/game-server ./crates/game-server
 COPY data ./data
 RUN cargo build --release -p control-plane -p game-server
@@ -51,7 +54,7 @@ RUN apt-get update \
 
 COPY --from=backend /build/target/release/control-plane /app/control-plane
 COPY --from=backend /build/data /app/data
-COPY --from=backend /build/crates/control-plane/resources/views /app/resources/views
+COPY --from=frontend /build/crates/control-plane/resources/views /app/resources/views
 COPY --from=frontend /build/crates/control-plane/public /app/public
 
 RUN mkdir -p /app/storage/logs /app/storage/framework /app/public/downloads
