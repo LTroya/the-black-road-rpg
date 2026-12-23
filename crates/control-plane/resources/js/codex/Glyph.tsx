@@ -36,6 +36,10 @@ const shapes = {
         </>
     ),
     expand: <path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5" />,
+    play: <path d="M6 4v16l13-8Z" fill="currentColor" />,
+    pause: <path d="M7 4v16m10-16v16" strokeWidth="4" />,
+    replay: <path d="M4 11a8 8 0 1 1 2 6M4 4v7h7" />,
+    rotate: <path d="M8 9C4 10 2 11 2 13c0 3 5 4 10 4s10-1 10-4c0-2-2-3-6-4M9 13l4 4-4 4M12 3v7" />,
     close: <path d="m5 5 14 14M19 5 5 19" />,
     lineup: <path d="M2 6h4v12H2zm7-3h6v18H9zm9 3h4v12h-4z" />,
     inspect: (

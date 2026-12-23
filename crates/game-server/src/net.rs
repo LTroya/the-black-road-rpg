@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -16,7 +17,7 @@ use tokio::sync::mpsc;
 use crate::codec::{decode_client_message, encode_server_message, WireFormat};
 use crate::rate_limit::{FrameBudget, Verdict};
 use crate::sim::PlayerJoin;
-use crate::room::{RoomManager, RoomSummary, SANDBOX_ROOM_ID};
+use crate::room::{PrivateRoom, RoomManager, RoomSummary, SANDBOX_ROOM_ID};
 
 const MAX_WS_MESSAGE_BYTES: usize = 64 * 1024;
 
@@ -42,6 +43,7 @@ pub fn build_router(rooms: Arc<RoomManager>) -> Router {
         .route("/rooms", get(rooms_handler))
         .route("/ws", get(ws_upgrade_handler))
         .route("/ws/playground", get(playground_upgrade_handler))
+        .route("/ws/maps/{slug}", get(map_upgrade_handler))
         .with_state(rooms)
 }
 
@@ -69,7 +71,7 @@ async fn ws_upgrade_handler(
     State(rooms): State<Arc<RoomManager>>,
 ) -> impl IntoResponse {
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_ws_connection(socket, rooms, false))
+        .on_upgrade(move |socket| handle_ws_connection(socket, rooms, None))
 }
 
 async fn playground_upgrade_handler(
@@ -77,10 +79,21 @@ async fn playground_upgrade_handler(
     State(rooms): State<Arc<RoomManager>>,
 ) -> impl IntoResponse {
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_ws_connection(socket, rooms, true))
+        .on_upgrade(move |socket| handle_ws_connection(socket, rooms, Some(PrivateRoom::Playground)))
 }
 
-async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>, playground: bool) {
+async fn map_upgrade_handler(
+    ws: WebSocketUpgrade,
+    Path(slug): Path<String>,
+    State(rooms): State<Arc<RoomManager>>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (zone, _) = rooms.registry().guided_zone(&slug).ok_or(StatusCode::NOT_FOUND)?;
+    let map = PrivateRoom::Map(zone.id.clone());
+    Ok(ws.max_message_size(MAX_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_ws_connection(socket, rooms, Some(map))))
+}
+
+async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>, private: Option<PrivateRoom>) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
     // 1. Handshake: wait for `ClientMessage::Hello` within configured timeout.
@@ -151,12 +164,16 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>, playgr
                 .map(str::trim)
                 .filter(|t| !t.is_empty());
 
-            if playground && (room_id.is_some() || token.is_some()) {
+            if let Some(mode) = &private && (room_id.is_some() || token.is_some()) {
+                let code = match mode {
+                    PrivateRoom::Playground => "playground_guest_only",
+                    PrivateRoom::Map(_) => "map_guest_only",
+                };
                 let _ = send_direct(
                     &mut ws_tx,
                     &ServerMessage::Error {
-                        code: "playground_guest_only".into(),
-                        message: "The playground only accepts a temporary hero.".into(),
+                        code: code.into(),
+                        message: "Private runs only accept a temporary hero.".into(),
                     },
                     wire_format,
                 ).await;
@@ -240,7 +257,7 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>, playgr
                         .await;
                         return;
                     }
-                    // Guests can only use the shared sandbox or an isolated practice room.
+                    // Guests can only use the shared sandbox or a fresh private room.
                     if room_id.is_some_and(|requested| requested != SANDBOX_ROOM_ID) {
                         let _ = send_direct(
                             &mut ws_tx,
@@ -258,7 +275,12 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>, playgr
                 }
             };
 
-            (display_name, class_id, level.unwrap_or(1), resolved_room, claims)
+            let mut level = level.unwrap_or(1);
+            if let Some(PrivateRoom::Map(id)) = &private {
+                let zone = &rooms.registry().zones[id];
+                level = level.clamp(zone.recommended_level_min, zone.recommended_level_max);
+            }
+            (display_name, class_id, level, resolved_room, claims)
         }
         _ => {
             let _ = send_direct(
@@ -276,8 +298,8 @@ async fn handle_ws_connection(socket: WebSocket, rooms: Arc<RoomManager>, playgr
 
     // 2. Join room actor
     let lobby_config = verified_claims.as_ref().and_then(|c| c.lobby_config.clone());
-    let opened = if playground {
-        rooms.open_playground().await
+    let opened = if let Some(mode) = private {
+        rooms.open_private(mode).await
     } else {
         rooms.get_or_create_room(requested_room, lobby_config).await
     };

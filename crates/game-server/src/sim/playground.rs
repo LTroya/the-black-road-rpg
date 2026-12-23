@@ -234,6 +234,9 @@ impl RoomSim {
                     }
                     self.entities.insert(id, patient);
                 }
+                // One ground cast on Wounded can reach both patients, the caster and this
+                // hostile. The healer can practise the whole kit without resetting the room.
+                self.spawn_training_dummy("Target".into(), Vec2::new(4.35, -1.5));
             }
             PracticeEncounter::Boss => {
                 let id = self.allocate_entity_id();
@@ -360,22 +363,32 @@ mod tests {
             .filter(|e| e.id != HERO)
             .map(|e| e.id)
             .collect();
-        let [wounded, guard, fallen] = patients[..] else {
+        let [wounded, guard, fallen, dummy] = patients[..] else {
             panic!()
         };
         let guard_hp = sim.entities[&guard].hp;
         assert!(!sim.entities[&fallen].is_alive());
         assert!(guard_hp < sim.entities[&guard].stats.max_hp);
         assert_eq!(sim.entities[&wounded].statuses.len(), 1);
-        cast(&mut sim, HotkeySlot::E, wounded).unwrap();
-        assert!(sim.entities[&wounded].statuses.is_empty());
+        let before = sim.entities[&dummy].hp;
         cast(&mut sim, HotkeySlot::Q, wounded).unwrap();
+        let pulse = sim.entities[&dummy].hp;
+        assert!(pulse < before);
+        assert!(sim.entities[&guard].hp > guard_hp);
+        let after = sim.entities[&guard].hp;
         cast(&mut sim, HotkeySlot::W, wounded).unwrap();
         advance(&mut sim, 45);
-        assert!(sim.entities[&guard].hp > guard_hp, "the marked heal chains");
+        assert!(sim.entities[&wounded].statuses.is_empty());
+        assert_eq!(sim.entities[&guard].hp, after, "Mend has only one patient");
+        assert_eq!(sim.entities[&guard].statuses.len(), 1);
+        cast(&mut sim, HotkeySlot::E, dummy).unwrap();
+        assert!(sim.entities[&dummy].hp < pulse);
         cast(&mut sim, HotkeySlot::R, fallen).unwrap();
         advance(&mut sim, 75);
-        assert!(sim.entities[&fallen].is_alive());
+        assert_eq!(
+            sim.entities[&fallen].hp,
+            sim.entities[&fallen].stats.max_hp * 0.65
+        );
     }
 
     #[test]
@@ -518,7 +531,8 @@ mod tests {
         assert!(sim.take_loot().is_empty());
         assert!(sim.sandbox_bags.is_empty());
         restart(&mut sim, "cleric", PracticeEncounter::Allies, 1);
-        assert!(sim.entities.values().all(|e| e.is_player()));
+        assert!(!sim.entities.values().any(|e| e.is_enemy()));
+        assert_eq!(sim.entities.values().filter(|e| !e.is_player()).count(), 1);
         assert!(sim.take_lifecycle().0.is_empty());
     }
 }

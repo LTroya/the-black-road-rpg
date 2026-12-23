@@ -24,131 +24,144 @@ navmesh_asset = "assets/navmeshes/sanctuary_town.nav"
 client_scene_id = "res://scenes/zones/sanctuary_town.tscn"
 connected_zones = ["ashen_road"]
 waypoint_pos = { x = -8.5, z = -1.0 }
+half_extent = 24
 
-# Solid scenery (rpg_core::navigation; clients draw one prop per obstacle): the courtyard
-# pillars, walls, braziers and crates.
+sites = [
+  { service = "quests", display_name = "Wayfarers’ Hall", pos = { x = -3.42, z = -8.6 }, hint = "Read the quest log and claim rewards for completed work." },
+  { service = "merchant", display_name = "Lantern Market", pos = { x = -6.32, z = -3.65 }, hint = "Trade gold for supplies or sell gear from your pack." },
+  { service = "bank", display_name = "Treasury", pos = { x = 5.4, z = -8.6 }, hint = "Move items between your backpack and bank." },
+  { service = "professions", display_name = "Sunforge", pos = { x = 9.47, z = -3.45 }, hint = "Learn a profession and craft from your recipes." },
+  { service = "orders", display_name = "Commission board", pos = { x = 10.3, z = 8.85 }, hint = "Find work orders or commission another artisan." },
+  { service = "training", display_name = "Training yard", pos = { x = 6, z = 0 }, hint = "Try attacks against the practice dummy. It recovers between bouts." },
+]
 
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = -12.0, z = -11.0 }
-half_x = 0.8
-half_z = 0.8
+clear_lanes = [
+  { from = { x = 0, z = -24 }, to = { x = 0, z = 0 }, half_width = 2.1 },
+  { from = { x = 0, z = 0 }, to = { x = 0, z = 24 }, half_width = 2.1 },
+  { from = { x = -8.5, z = -1 }, to = { x = -6.32, z = -3.65 }, half_width = 1.25 },
+  { from = { x = -6.32, z = -3.65 }, to = { x = -1.9, z = -3.15 }, half_width = 1.25 },
+  { from = { x = -1.9, z = -3.15 }, to = { x = -1.6, z = -8.6 }, half_width = 1.25 },
+  { from = { x = -1.6, z = -8.6 }, to = { x = 0, z = -8.6 }, half_width = 1.25 },
+  { from = { x = 0, z = -8.6 }, to = { x = 5.4, z = -8.6 }, half_width = 1.25 },
+  { from = { x = 5.4, z = -8.6 }, to = { x = 6.42, z = -5.25 }, half_width = 1.25 },
+  { from = { x = 6.42, z = -5.25 }, to = { x = 9.47, z = -3.45 }, half_width = 1.25 },
+  { from = { x = 9.47, z = -3.45 }, to = { x = 6, z = 0 }, half_width = 1.25 },
+  { from = { x = 6, z = 0 }, to = { x = 5.65, z = 4.7 }, half_width = 1.25 },
+  { from = { x = 5.65, z = 4.7 }, to = { x = 5.7, z = 8.3 }, half_width = 1.25 },
+  { from = { x = 5.7, z = 8.3 }, to = { x = 10.3, z = 8.85 }, half_width = 1.25 },
+  { from = { x = 10.3, z = 8.85 }, to = { x = 14.45, z = 11 }, half_width = 1.25 },
+  { from = { x = 5.7, z = 8.3 }, to = { x = 3, z = 8.3 }, half_width = 1.65 },
+  { from = { x = 3, z = 8.3 }, to = { x = 0, z = 10 }, half_width = 1.65 },
+  { from = { x = -8.5, z = -1 }, to = { x = 0, z = 0 }, half_width = 1.55 },
+  { from = { x = 0, z = 0 }, to = { x = 6, z = 0 }, half_width = 1.55 },
+  { from = { x = 6, z = 0 }, to = { x = 19, z = 0 }, half_width = 1.55 },
+  { from = { x = 19, z = 0 }, to = { x = 24, z = 0 }, half_width = 1.55 },
+  { from = { x = 0, z = 0 }, to = { x = -9.1, z = 4.3 }, half_width = 1.25 },
+  { from = { x = -9.1, z = 4.3 }, to = { x = -9.1, z = 11.6 }, half_width = 1.25 },
+  { from = { x = -9.1, z = 11.6 }, to = { x = -15.5, z = 11.6 }, half_width = 1.25 },
+  { from = { x = -15.5, z = 11.6 }, to = { x = -16, z = 0 }, half_width = 1.25 },
+  { from = { x = -16, z = 0 }, to = { x = -16, z = -10.6 }, half_width = 1.25 },
+  { from = { x = -16, z = -10.6 }, to = { x = -10, z = -10.6 }, half_width = 1.25 },
+  { from = { x = -10, z = -10.6 }, to = { x = -8.8, z = -8.6 }, half_width = 1.25 },
+  { from = { x = -8.8, z = -8.6 }, to = { x = -3.42, z = -8.6 }, half_width = 1.25 },
+  { from = { x = -24, z = 0 }, to = { x = -16, z = 0 }, half_width = 1.65 },
+  { from = { x = -16, z = 0 }, to = { x = -16, z = 11.6 }, half_width = 1.5 },
+  { from = { x = -16, z = 11.6 }, to = { x = -11, z = 15 }, half_width = 1.5 },
+  { from = { x = -11, z = 15 }, to = { x = 0, z = 15 }, half_width = 1.5 },
+  { from = { x = 0, z = 15 }, to = { x = 8, z = 15 }, half_width = 1.5 },
+  { from = { x = 8, z = 15 }, to = { x = 13.8, z = 14.35 }, half_width = 1.5 },
+  { from = { x = 13.8, z = 14.35 }, to = { x = 14.45, z = 11 }, half_width = 1.5 },
+  { from = { x = 14.45, z = 11 }, to = { x = 14.4, z = 0 }, half_width = 1.5 },
+  { from = { x = 14.4, z = 0 }, to = { x = 15.62, z = -3 }, half_width = 1.5 },
+  { from = { x = 15.62, z = -3 }, to = { x = 15.62, z = -9.5 }, half_width = 1.5 },
+  { from = { x = 15.62, z = -9.5 }, to = { x = 11.6, z = -17.3 }, half_width = 1.5 },
+  { from = { x = 11.6, z = -17.3 }, to = { x = 0, z = -18.8 }, half_width = 1.5 },
+  { from = { x = 0, z = -18.8 }, to = { x = -12, z = -16.7 }, half_width = 1.5 },
+  { from = { x = -12, z = -16.7 }, to = { x = -16, z = -10.6 }, half_width = 1.5 },
+]
 
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = 12.0, z = -11.0 }
-half_x = 0.8
-half_z = 0.8
+obstacles = [
+  # The service fronts face the lantern court. The site itself stays walkable.
+  { kind = "hall", shape = "rect", pos = { x = -4.85, z = -13.3 }, half_x = 3.86, half_z = 3.0 },
+  { kind = "vault", shape = "rect", pos = { x = 5.4, z = -13.1 }, half_x = 3.45, half_z = 2.8 },
+  { kind = "forge", shape = "rect", pos = { x = 11.3, z = -6.62 }, half_x = 2.8, half_z = 2.04, rotation_deg = -30 },
+  { kind = "market", shape = "rect", pos = { x = -6.7, z = -6.2 }, half_x = 2.25, half_z = 1.25 },
+  { kind = "noticeboard", shape = "rect", pos = { x = 10.8, z = 6.53 }, half_x = 2.0, half_z = 0.55, rotation_deg = -16 },
+  { kind = "workshop", shape = "rect", pos = { x = 13.45, z = -20.72 }, half_x = 2.9, half_z = 1.35, rotation_deg = -8 },
+  { kind = "fountain", shape = "circle", pos = { x = -4.6, z = 7.65 }, radius = 2.1 },
+  { kind = "wall", shape = "rect", pos = { x = -12, z = 0 }, half_x = 0.6, half_z = 8.8 },
+  { kind = "pillar", shape = "rect", pos = { x = -12, z = -8.8 }, half_x = 0.85, half_z = 0.85 },
+  { kind = "pillar", shape = "rect", pos = { x = -12, z = 8.8 }, half_x = 0.85, half_z = 0.85 },
+  { kind = "pillar", shape = "rect", pos = { x = -12, z = 0 }, half_x = 0.85, half_z = 0.85 },
+  { kind = "brazier", shape = "circle", pos = { x = 7.6, z = 5.2 }, radius = 0.55 },
+  { kind = "brazier", shape = "circle", pos = { x = -7.6, z = 5.2 }, radius = 0.55 },
+  { kind = "brazier", shape = "circle", pos = { x = 1.38, z = -9.73 }, radius = 0.38 },
+  { kind = "brazier", shape = "circle", pos = { x = -1.38, z = -9.73 }, radius = 0.38 },
+  { kind = "weapon_rack", shape = "rect", pos = { x = 10.7, z = 2.7 }, half_x = 1.65, half_z = 0.55, rotation_deg = -90 },
+  { kind = "crate", shape = "rect", pos = { x = 12.6, z = 4.3 }, half_x = 0.69, half_z = 0.6, rotation_deg = 10 },
+  { kind = "crate", shape = "rect", pos = { x = 12.4, z = 2.78 }, half_x = 0.56, half_z = 0.5, rotation_deg = -9 },
+  # Homes, shops and gardens outside the central court.
+  { kind = "inn", shape = "rect", pos = { x = -5.8, z = 18.2 }, half_x = 4.35, half_z = 2.5, rotation_deg = 180 },
+  { kind = "house", shape = "rect", pos = { x = 6.2, z = 19.2 }, half_x = 3.3, half_z = 2.75, rotation_deg = 180 },
+  { kind = "planter", shape = "circle", pos = { x = 3.9, z = 5.5 }, radius = 0.79 },
+  { kind = "planter", shape = "circle", pos = { x = 4.6, z = -5.3 }, radius = 0.87 },
+  { kind = "house", shape = "rect", pos = { x = -19.9, z = -7.6 }, half_x = 3.55, half_z = 2.45, rotation_deg = 90 },
+  { kind = "house", shape = "rect", pos = { x = 18.9, z = 7.6 }, half_x = 3.0, half_z = 2.65, rotation_deg = -90 },
+  { kind = "house", shape = "rect", pos = { x = 18.7, z = -12.9 }, half_x = 3.25, half_z = 2.5, rotation_deg = -70 },
+  { kind = "workshop", shape = "rect", pos = { x = -19.7, z = 7.8 }, half_x = 3.1, half_z = 1.7, rotation_deg = 90 },
+  { kind = "market", shape = "rect", pos = { x = -3.75, z = 11.8 }, half_x = 2.25, half_z = 1.04, rotation_deg = 180 },
+  { kind = "market", shape = "rect", pos = { x = 18.9, z = -5.25 }, half_x = 2.3, half_z = 1.12, rotation_deg = -90 },
+  { kind = "cart", shape = "rect", pos = { x = 4.6, z = 12.1 }, half_x = 1.6, half_z = 0.9, rotation_deg = 9 },
+  { kind = "cart", shape = "rect", pos = { x = -15.3, z = 17 }, half_x = 1.65, half_z = 0.92, rotation_deg = -18 },
+  { kind = "cart", shape = "rect", pos = { x = 10.7, z = -13.8 }, half_x = 1.44, half_z = 0.88, rotation_deg = 80 },
+  { kind = "maple", shape = "circle", pos = { x = -10.1, z = -4.25 }, radius = 0.59 },
+  { kind = "maple", shape = "circle", pos = { x = -10.5, z = 7.35 }, radius = 0.62 },
+  { kind = "maple", shape = "circle", pos = { x = -8, z = 13 }, radius = 0.63 },
+  { kind = "maple", shape = "circle", pos = { x = 17.45, z = 3.5 }, radius = 0.64 },
+  { kind = "maple", shape = "circle", pos = { x = -19.8, z = 3 }, radius = 0.71 },
+  { kind = "maple", shape = "circle", pos = { x = -16.6, z = -13.6 }, radius = 0.84 },
+  { kind = "maple", shape = "circle", pos = { x = -18.9, z = 14 }, radius = 0.82 },
+  { kind = "maple", shape = "circle", pos = { x = 10.6, z = 17.25 }, radius = 0.61 },
+  { kind = "maple", shape = "circle", pos = { x = -12, z = 19.4 }, radius = 0.89 },
+  { kind = "maple", shape = "circle", pos = { x = 15.8, z = 15.8 }, radius = 0.76 },
+  { kind = "maple", shape = "circle", pos = { x = -7.4, z = -20.5 }, radius = 0.8 },
+  { kind = "maple", shape = "circle", pos = { x = 8.4, z = -20.75 }, radius = 0.9 },
+  { kind = "maple", shape = "circle", pos = { x = -19.2, z = -16 }, radius = 0.89 },
+  { kind = "maple", shape = "circle", pos = { x = 17.61, z = -20.35 }, radius = 0.89 },
+  { kind = "lantern", shape = "circle", pos = { x = -2.4, z = 4.55 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 2.75, z = 10.2 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = -2.98, z = -4.48 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 2.5, z = -4 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 13.1, z = -1.3 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 16.2, z = 2.9 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = -17.2, z = 3.9 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = -17.2, z = -2.5 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = -9.7, z = -12.7 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 12.89, z = 9.12 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 12.4, z = -10 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = -3.15, z = 22.75 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 3.15, z = 22.75 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = -3.2, z = -21 }, radius = 0.31 },
+  { kind = "lantern", shape = "circle", pos = { x = 3.2, z = -21 }, radius = 0.31 },
+  { kind = "cypress", shape = "circle", pos = { x = -19, z = -18.9 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = -18, z = -20.6 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = -15.6, z = -18 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = -20, z = 17 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = -19.3, z = 18.3 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = 12.9, z = 20 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = 14.4, z = 19.1 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = 16.94, z = -17.8 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = 18.7, z = -17.4 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = 6.61, z = 10.38 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = -10.6, z = 3.1 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = -10.3, z = 5.9 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = -10.46, z = -7.25 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = 9.97, z = -19.2 }, radius = 0.46 },
+  { kind = "cypress", shape = "circle", pos = { x = 18.2, z = 12 }, radius = 0.46 },
+]
 
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = -12.0, z = 11.0 }
-half_x = 0.8
-half_z = 0.8
-
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = 12.0, z = 11.0 }
-half_x = 0.8
-half_z = 0.8
-
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = -12.0, z = 0.0 }
-half_x = 0.8
-half_z = 0.8
-
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = 12.0, z = 0.0 }
-half_x = 0.8
-half_z = 0.8
-
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = -5.0, z = -11.0 }
-half_x = 0.8
-half_z = 0.8
-
-[[zones.obstacles]]
-kind = "pillar"
-shape = "rect"
-pos = { x = 5.0, z = -11.0 }
-half_x = 0.8
-half_z = 0.8
-
-[[zones.obstacles]]
-kind = "wall"
-shape = "rect"
-pos = { x = -12.0, z = 0.0 }
-half_x = 0.45
-half_z = 11.0
-
-[[zones.obstacles]]
-kind = "wall"
-shape = "rect"
-pos = { x = 12.0, z = 0.0 }
-half_x = 0.45
-half_z = 11.0
-
-[[zones.obstacles]]
-kind = "wall"
-shape = "rect"
-pos = { x = -8.5, z = -11.0 }
-half_x = 3.5
-half_z = 0.45
-
-[[zones.obstacles]]
-kind = "wall"
-shape = "rect"
-pos = { x = 8.5, z = -11.0 }
-half_x = 3.5
-half_z = 0.45
-
-[[zones.obstacles]]
-kind = "brazier"
-shape = "circle"
-pos = { x = -7.6, z = -7.2 }
-radius = 0.85
-
-[[zones.obstacles]]
-kind = "brazier"
-shape = "circle"
-pos = { x = 7.6, z = -7.2 }
-radius = 0.85
-
-[[zones.obstacles]]
-kind = "brazier"
-shape = "circle"
-pos = { x = -7.6, z = 5.2 }
-radius = 0.85
-
-[[zones.obstacles]]
-kind = "brazier"
-shape = "circle"
-pos = { x = 7.6, z = 5.2 }
-radius = 0.85
-
-[[zones.obstacles]]
-kind = "crate"
-shape = "rect"
-pos = { x = 9.2, z = -2.5 }
-half_x = 0.55
-half_z = 0.55
-
-[[zones.obstacles]]
-kind = "crate"
-shape = "rect"
-pos = { x = 9.6, z = -1.1 }
-half_x = 0.4
-half_z = 0.4
+[zones.guide]
+slug = "sanctuary-outpost"
 
 [[zones]]
 id = "ashen_road"
@@ -161,39 +174,217 @@ navmesh_asset = "assets/navmeshes/ashen_road.nav"
 client_scene_id = "res://scenes/zones/ashen_road.tscn"
 connected_zones = ["sanctuary_town", "cinderwood"]
 waypoint_pos = { x = -3.8, z = -1.5 }
+half_extent = 80
 
-# Players enter at (0, 0); +Z is "north". Packs sit outside aggro range of the entrance.
-[[zones.spawns]]
-monster_id = "grovekin"
-pos = { x = -11.0, z = 12.0 }
-count = 3
-spread = 2.2
+# A camp shares an encounter and a map pin. The two western starter camps have no elite.
+spawns = [
+  { monster_id = "grovekin", camp = "fallen-bell", pos = { x = -16, z = 19 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin", camp = "west-ruins", pos = { x = -15, z = -10 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin", camp = "inkcap-grove", pos = { x = 17, z = 21 }, count = 2, spread = 2.2 },
+  { monster_id = "grovekin_elite", camp = "inkcap-grove", pos = { x = 20, z = 22.5 } },
+  { monster_id = "grovekin", camp = "east-ruins", pos = { x = 17, z = -13 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin_elite", camp = "east-ruins", pos = { x = 20, z = -14.5 } },
+  { monster_id = "grovekin", camp = "charcoal-kilns", pos = { x = -45, z = -27 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin", camp = "cinder-watch", pos = { x = -63, z = -57 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin_elite", camp = "cinder-watch", pos = { x = -66, z = -55.5 } },
+  { monster_id = "grovekin", camp = "broken-cart", pos = { x = -25, z = -58 }, count = 4, spread = 2.8 },
+  { monster_id = "grovekin", camp = "bone-garden", pos = { x = 23, z = -56 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin_elite", camp = "bone-garden", pos = { x = 26, z = -54.5 } },
+  { monster_id = "grovekin", camp = "split-crown", pos = { x = 58, z = -40 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin", camp = "violet-spring", pos = { x = 62, z = -3 }, count = 3, spread = 2.3 },
+  { monster_id = "grovekin_elite", camp = "violet-spring", pos = { x = 65, z = -4.5 } },
+  { monster_id = "grovekin", camp = "pilgrim-fall", pos = { x = 52, z = 36 }, count = 4, spread = 2.8 },
+  { monster_id = "grovekin", camp = "last-vigil", pos = { x = 32, z = 64 }, count = 2, spread = 2.2 },
+  { monster_id = "grovekin_elite", camp = "last-vigil", pos = { x = 35, z = 65 } },
+  { monster_id = "grovekin", camp = "ash-orchard", pos = { x = -38, z = 59 }, count = 4, spread = 2.8 },
+  { monster_id = "grovekin", camp = "old-aqueduct", pos = { x = -58, z = 16 }, count = 3, spread = 2.3 },
+]
 
-[[zones.spawns]]
-monster_id = "grovekin"
-pos = { x = -15.0, z = -10.0 }
-count = 3
-spread = 2.4
+clear_lanes = [
+  { from = { x = 0, z = -80 }, to = { x = 0, z = 64 }, half_width = 3.2 },
+  { from = { x = 0, z = -56 }, to = { x = -10, z = -59 }, half_width = 1.65 },
+  { from = { x = -10, z = -59 }, to = { x = -25, z = -58 }, half_width = 1.65 },
+  { from = { x = -25, z = -58 }, to = { x = -32, z = -54 }, half_width = 1.65 },
+  { from = { x = -32, z = -54 }, to = { x = -50, z = -55 }, half_width = 1.65 },
+  { from = { x = -50, z = -55 }, to = { x = -63, z = -57 }, half_width = 1.65 },
+  { from = { x = -63, z = -57 }, to = { x = -59, z = -43 }, half_width = 1.65 },
+  { from = { x = -59, z = -43 }, to = { x = -45, z = -27 }, half_width = 1.65 },
+  { from = { x = -45, z = -27 }, to = { x = -32, z = -24 }, half_width = 1.65 },
+  { from = { x = -32, z = -24 }, to = { x = -22, z = -15 }, half_width = 1.65 },
+  { from = { x = -22, z = -15 }, to = { x = -15, z = -10 }, half_width = 1.65 },
+  { from = { x = -15, z = -10 }, to = { x = -12, z = -5 }, half_width = 1.65 },
+  { from = { x = -12, z = -5 }, to = { x = -3.8, z = -1.5 }, half_width = 1.65 },
+  { from = { x = -3.8, z = -1.5 }, to = { x = 0, z = 0 }, half_width = 1.65 },
+  { from = { x = -45, z = -27 }, to = { x = -53, z = -19 }, half_width = 1.65 },
+  { from = { x = -53, z = -19 }, to = { x = -55, z = -3 }, half_width = 1.65 },
+  { from = { x = -55, z = -3 }, to = { x = -61, z = 8 }, half_width = 1.65 },
+  { from = { x = -61, z = 8 }, to = { x = -58, z = 16 }, half_width = 1.65 },
+  { from = { x = -58, z = 16 }, to = { x = -49, z = 26 }, half_width = 1.65 },
+  { from = { x = -49, z = 26 }, to = { x = -43, z = 43 }, half_width = 1.65 },
+  { from = { x = -43, z = 43 }, to = { x = -38, z = 59 }, half_width = 1.65 },
+  { from = { x = -38, z = 59 }, to = { x = -24, z = 64 }, half_width = 1.65 },
+  { from = { x = -24, z = 64 }, to = { x = -14, z = 61 }, half_width = 1.65 },
+  { from = { x = -14, z = 61 }, to = { x = -9, z = 53 }, half_width = 1.65 },
+  { from = { x = -9, z = 53 }, to = { x = 0, z = 48 }, half_width = 1.65 },
+  { from = { x = -58, z = 16 }, to = { x = -42, z = 9 }, half_width = 1.65 },
+  { from = { x = -42, z = 9 }, to = { x = -30, z = 11 }, half_width = 1.65 },
+  { from = { x = -30, z = 11 }, to = { x = -16, z = 19 }, half_width = 1.65 },
+  { from = { x = -16, z = 19 }, to = { x = -8, z = 14 }, half_width = 1.65 },
+  { from = { x = -8, z = 14 }, to = { x = 0, z = 9 }, half_width = 1.65 },
+  { from = { x = -15, z = -10 }, to = { x = -20, z = 1 }, half_width = 1.45 },
+  { from = { x = -20, z = 1 }, to = { x = -16, z = 12 }, half_width = 1.45 },
+  { from = { x = -16, z = 12 }, to = { x = -16, z = 19 }, half_width = 1.45 },
+  { from = { x = -16, z = 19 }, to = { x = -23, z = 30 }, half_width = 1.45 },
+  { from = { x = -23, z = 30 }, to = { x = -24, z = 40 }, half_width = 1.45 },
+  { from = { x = -24, z = 40 }, to = { x = -38, z = 59 }, half_width = 1.45 },
+  { from = { x = 0, z = -48 }, to = { x = 12, z = -48 }, half_width = 1.65 },
+  { from = { x = 12, z = -48 }, to = { x = 23, z = -56 }, half_width = 1.65 },
+  { from = { x = 23, z = -56 }, to = { x = 40, z = -54 }, half_width = 1.65 },
+  { from = { x = 40, z = -54 }, to = { x = 52, z = -49 }, half_width = 1.65 },
+  { from = { x = 52, z = -49 }, to = { x = 58, z = -40 }, half_width = 1.65 },
+  { from = { x = 58, z = -40 }, to = { x = 56, z = -26 }, half_width = 1.65 },
+  { from = { x = 56, z = -26 }, to = { x = 63, z = -16 }, half_width = 1.65 },
+  { from = { x = 63, z = -16 }, to = { x = 62, z = -3 }, half_width = 1.65 },
+  { from = { x = 62, z = -3 }, to = { x = 54, z = 11 }, half_width = 1.65 },
+  { from = { x = 54, z = 11 }, to = { x = 52, z = 36 }, half_width = 1.65 },
+  { from = { x = 52, z = 36 }, to = { x = 47, z = 49 }, half_width = 1.65 },
+  { from = { x = 47, z = 49 }, to = { x = 32, z = 64 }, half_width = 1.65 },
+  { from = { x = 32, z = 64 }, to = { x = 20, z = 56 }, half_width = 1.65 },
+  { from = { x = 20, z = 56 }, to = { x = 13, z = 45 }, half_width = 1.65 },
+  { from = { x = 13, z = 45 }, to = { x = 0, z = 42 }, half_width = 1.65 },
+  { from = { x = 23, z = -56 }, to = { x = 29, z = -39 }, half_width = 1.65 },
+  { from = { x = 29, z = -39 }, to = { x = 25, z = -23 }, half_width = 1.65 },
+  { from = { x = 25, z = -23 }, to = { x = 17, z = -13 }, half_width = 1.65 },
+  { from = { x = 17, z = -13 }, to = { x = 10, z = -6 }, half_width = 1.65 },
+  { from = { x = 10, z = -6 }, to = { x = 0, z = 0 }, half_width = 1.65 },
+  { from = { x = 17, z = -13 }, to = { x = 34, z = -12 }, half_width = 1.35 },
+  { from = { x = 34, z = -12 }, to = { x = 42, z = -3 }, half_width = 1.35 },
+  { from = { x = 42, z = -3 }, to = { x = 49, z = 0 }, half_width = 1.35 },
+  { from = { x = 49, z = 0 }, to = { x = 62, z = -3 }, half_width = 1.35 },
+  { from = { x = 0, z = 12 }, to = { x = 9, z = 15 }, half_width = 1.65 },
+  { from = { x = 9, z = 15 }, to = { x = 17, z = 21 }, half_width = 1.65 },
+  { from = { x = 17, z = 21 }, to = { x = 24, z = 27 }, half_width = 1.65 },
+  { from = { x = 24, z = 27 }, to = { x = 38, z = 28 }, half_width = 1.65 },
+  { from = { x = 38, z = 28 }, to = { x = 52, z = 36 }, half_width = 1.65 },
+  { from = { x = 17, z = -13 }, to = { x = 14, z = -6 }, half_width = 1.45 },
+  { from = { x = 14, z = -6 }, to = { x = 20, z = 2 }, half_width = 1.45 },
+  { from = { x = 20, z = 2 }, to = { x = 21, z = 11 }, half_width = 1.45 },
+  { from = { x = 21, z = 11 }, to = { x = 17, z = 21 }, half_width = 1.45 },
+  { from = { x = 17, z = 21 }, to = { x = 17, z = 33 }, half_width = 1.45 },
+  { from = { x = 17, z = 33 }, to = { x = 13, z = 45 }, half_width = 1.45 },
+]
 
-[[zones.spawns]]
-monster_id = "grovekin"
-pos = { x = 11.0, z = 13.0 }
-count = 2
-spread = 2.2
+obstacles = [
+  { kind = "standing_stone", shape = "rect", pos = { x = 5.99, z = 56.76 }, half_x = 0.45, half_z = 0.35, rotation_deg = 50.4 },
+  { kind = "standing_stone", shape = "rect", pos = { x = 9.07, z = 61.52 }, half_x = 0.45, half_z = 0.35, rotation_deg = 15.3 },
+  { kind = "standing_stone", shape = "rect", pos = { x = 8.84, z = 67.18 }, half_x = 0.45, half_z = 0.35, rotation_deg = -19.8 },
+  { kind = "standing_stone", shape = "rect", pos = { x = 5.41, z = 71.69 }, half_x = 0.45, half_z = 0.35, rotation_deg = -54.9 },
+  { kind = "standing_stone", shape = "rect", pos = { x = -5.41, z = 71.69 }, half_x = 0.45, half_z = 0.35, rotation_deg = -125.1 },
+  { kind = "standing_stone", shape = "rect", pos = { x = -8.84, z = 67.18 }, half_x = 0.45, half_z = 0.35, rotation_deg = -160.2 },
+  { kind = "standing_stone", shape = "rect", pos = { x = -9.07, z = 61.52 }, half_x = 0.45, half_z = 0.35, rotation_deg = 164.7 },
+  { kind = "standing_stone", shape = "rect", pos = { x = -5.99, z = 56.76 }, half_x = 0.45, half_z = 0.35, rotation_deg = 129.6 },
+  { kind = "waystone", shape = "rect", pos = { x = -3.9, z = -30.0 }, half_x = 0.3, half_z = 0.22, rotation_deg = 12.0 },
+  { kind = "waystone", shape = "rect", pos = { x = -3.9, z = -18.0 }, half_x = 0.3, half_z = 0.22, rotation_deg = -18.0 },
+  { kind = "waystone", shape = "rect", pos = { x = 4.2, z = 9.8 }, half_x = 0.3, half_z = 0.22, rotation_deg = 9.0 },
+  { kind = "waystone", shape = "rect", pos = { x = -3.9, z = 16.7 }, half_x = 0.3, half_z = 0.22, rotation_deg = -6.0 },
+  { kind = "watchfire", shape = "rect", pos = { x = -3.92, z = -7.25 }, half_x = 0.62, half_z = 0.62, rotation_deg = 5.0 },
+  { kind = "watchfire", shape = "rect", pos = { x = 3.92, z = -7.25 }, half_x = 0.62, half_z = 0.62, rotation_deg = -4.0 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -8.14, z = -9.14 }, half_x = 1.8, half_z = 0.46, rotation_deg = -13.0 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = 7.83, z = -9.92 }, half_x = 1.9, half_z = 0.46, rotation_deg = 18.0 },
+  { kind = "road_banner", shape = "circle", pos = { x = -6.85, z = 2.05 }, radius = 0.43 },
+  { kind = "dead_tree", shape = "circle", pos = { x = -9.56, z = 1.28 }, radius = 0.64 },
+  { kind = "boulder", shape = "circle", pos = { x = 8.94, z = 2.34 }, radius = 1.31 },
+  { kind = "road_banner", shape = "circle", pos = { x = 5.62, z = 3.08 }, radius = 0.41 },
+  { kind = "inkcap", shape = "circle", pos = { x = 5.16, z = 16.2 }, radius = 0.98 },
+  { kind = "watchfire", shape = "rect", pos = { x = 4.1, z = 54.0 }, half_x = 0.54, half_z = 0.54, rotation_deg = 2.0 },
+  { kind = "watchfire", shape = "rect", pos = { x = -4.1, z = 54.0 }, half_x = 0.54, half_z = 0.54, rotation_deg = -8.0 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -15.77, z = -16.32 }, half_x = 2.56, half_z = 0.52, rotation_deg = -4.0 },
+  { kind = "road_banner", shape = "circle", pos = { x = -11.02, z = -15.41 }, radius = 0.46 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -21.15, z = -10.1 }, half_x = 2.0, half_z = 0.5, rotation_deg = 71.0 },
+  { kind = "bell", shape = "circle", pos = { x = -22.34, z = 19.85 }, radius = 1.42 },
+  { kind = "dead_tree", shape = "circle", pos = { x = -17.41, z = 25.48 }, radius = 0.61 },
+  { kind = "bell", shape = "circle", pos = { x = 17.52, z = -19.03 }, radius = 1.55 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = 24.89, z = -16.240000000000002 }, half_x = 2.1, half_z = 0.54, rotation_deg = 68.0 },
+  { kind = "inkcap", shape = "circle", pos = { x = 23.71, z = -10.43 }, radius = 1.08 },
+  { kind = "dead_tree", shape = "circle", pos = { x = 16.619999999999997, z = -6.21 }, radius = 0.48 },
+  { kind = "inkcap", shape = "circle", pos = { x = 16.58, z = 14.68 }, radius = 1.23 },
+  { kind = "inkcap", shape = "circle", pos = { x = 21.8, z = 15.92 }, radius = 0.88 },
+  { kind = "dead_tree", shape = "circle", pos = { x = 25.54, z = 17.08 }, radius = 0.62 },
+  { kind = "inkcap", shape = "circle", pos = { x = 9.62, z = 57.38 }, radius = 1.19 },
+  { kind = "inkcap", shape = "circle", pos = { x = -12.25, z = 64.13 }, radius = 1.45 },
+  { kind = "inkcap", shape = "circle", pos = { x = 12.79, z = 67.49 }, radius = 1.37 },
+  { kind = "road_banner", shape = "circle", pos = { x = -4.46, z = -25.75 }, radius = 0.56 },
+  { kind = "watchfire", shape = "rect", pos = { x = 4.42, z = -25.84 }, half_x = 0.6, half_z = 0.6, rotation_deg = 4.0 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = 9.01, z = -27.21 }, half_x = 2.19, half_z = 0.47, rotation_deg = 14.0 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -10.5, z = -27.21 }, half_x = 2.54, half_z = 0.52, rotation_deg = -17.0 },
+  { kind = "waystone", shape = "rect", pos = { x = 4.2, z = -69 }, half_x = 0.32, half_z = 0.24, rotation_deg = -8 },
+  { kind = "road_banner", shape = "circle", pos = { x = -4.5, z = -67.6 }, radius = 0.41 },
+  { kind = "waystone", shape = "rect", pos = { x = 4.2, z = -45 }, half_x = 0.32, half_z = 0.24, rotation_deg = -8 },
+  { kind = "road_banner", shape = "circle", pos = { x = -4.5, z = -43.6 }, radius = 0.41 },
+  { kind = "waystone", shape = "rect", pos = { x = -4.2, z = -35 }, half_x = 0.32, half_z = 0.24, rotation_deg = -8 },
+  { kind = "waystone", shape = "rect", pos = { x = 4.2, z = 27 }, half_x = 0.32, half_z = 0.24, rotation_deg = -8 },
+  { kind = "road_banner", shape = "circle", pos = { x = -4.5, z = 28.4 }, radius = 0.41 },
+  { kind = "waystone", shape = "rect", pos = { x = -4.2, z = 35 }, half_x = 0.32, half_z = 0.24, rotation_deg = -8 },
+  { kind = "road_banner", shape = "circle", pos = { x = -4.5, z = 45.4 }, radius = 0.41 },
+  { kind = "watchfire", shape = "circle", pos = { x = -4.1, z = -73 }, radius = 0.61 },
+  { kind = "watchfire", shape = "circle", pos = { x = -4.1, z = -41 }, radius = 0.61 },
+  { kind = "watchfire", shape = "circle", pos = { x = -4.1, z = 31 }, radius = 0.61 },
+  { kind = "watchfire", shape = "circle", pos = { x = 4.1, z = -73 }, radius = 0.61 },
+  { kind = "watchfire", shape = "circle", pos = { x = 4.1, z = -41 }, radius = 0.61 },
+  { kind = "watchfire", shape = "circle", pos = { x = 4.1, z = 31 }, radius = 0.61 },
+  { kind = "kiln", shape = "circle", pos = { x = -42, z = -34 }, radius = 2.05 },
+  { kind = "kiln", shape = "circle", pos = { x = -47, z = -34 }, radius = 1.46 },
+  { kind = "cart", shape = "rect", pos = { x = -38, z = -30 }, half_x = 1.9, half_z = 0.95, rotation_deg = 25 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -65, z = -64 }, half_x = 2.5, half_z = 0.48, rotation_deg = 19 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -70, z = -59 }, half_x = 2.1, half_z = 0.45, rotation_deg = 73 },
+  { kind = "watchfire", shape = "circle", pos = { x = -61, z = -63 }, radius = 0.61 },
+  { kind = "spire", shape = "circle", pos = { x = -67, z = -51 }, radius = 1.8 },
+  { kind = "cart", shape = "rect", pos = { x = -22, z = -64 }, half_x = 1.95, half_z = 1.02, rotation_deg = -31 },
+  { kind = "dead_tree", shape = "circle", pos = { x = -29, z = -63 }, radius = 0.48 },
+  { kind = "cart", shape = "rect", pos = { x = -22, z = -51 }, half_x = 1.8, half_z = 0.87, rotation_deg = 18 },
+  { kind = "ribs", shape = "rect", pos = { x = 17, z = -59 }, half_x = 3.7, half_z = 1.05, rotation_deg = -49 },
+  { kind = "ribs", shape = "rect", pos = { x = 29, z = -61 }, half_x = 3.7, half_z = 1.05, rotation_deg = 24 },
+  { kind = "inkcap", shape = "circle", pos = { x = 21, z = -63 }, radius = 1.65 },
+  { kind = "spire", shape = "circle", pos = { x = 64, z = -45 }, radius = 1.92 },
+  { kind = "spire", shape = "circle", pos = { x = 66, z = -42 }, radius = 1.33 },
+  { kind = "crown", shape = "circle", pos = { x = 63, z = 4 }, radius = 1.8 },
+  { kind = "inkcap", shape = "circle", pos = { x = 68, z = 1 }, radius = 1.03 },
+  { kind = "inkcap", shape = "circle", pos = { x = 69, z = -5 }, radius = 1.47 },
+  { kind = "inkcap", shape = "circle", pos = { x = 58, z = -8 }, radius = 1.09 },
+  { kind = "cart", shape = "rect", pos = { x = 58, z = 33 }, half_x = 1.86, half_z = 0.98, rotation_deg = -48 },
+  { kind = "bell", shape = "circle", pos = { x = 56, z = 41 }, radius = 1.47 },
+  { kind = "road_banner", shape = "circle", pos = { x = 55, z = 30 }, radius = 0.44 },
+  { kind = "watchfire", shape = "circle", pos = { x = 33, z = 58 }, radius = 0.67 },
+  { kind = "bell", shape = "circle", pos = { x = 29, z = 70 }, radius = 1.45 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = 37, z = 69 }, half_x = 2.46, half_z = 0.48, rotation_deg = 19 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = 39, z = 65 }, half_x = 2.2, half_z = 0.52, rotation_deg = 76 },
+  { kind = "crown", shape = "circle", pos = { x = -41, z = 66 }, radius = 1.65 },
+  { kind = "dead_tree", shape = "circle", pos = { x = -32, z = 54 }, radius = 0.57 },
+  { kind = "dead_tree", shape = "circle", pos = { x = -36, z = 65 }, radius = 0.48 },
+  { kind = "dead_tree", shape = "circle", pos = { x = -45, z = 59 }, radius = 0.54 },
+  { kind = "inkcap", shape = "circle", pos = { x = -43, z = 55 }, radius = 1.31 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -66, z = 17 }, half_x = 2.3, half_z = 0.48, rotation_deg = -84 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -65, z = 11 }, half_x = 2.4, half_z = 0.47, rotation_deg = -84 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -64, z = 23 }, half_x = 2.3, half_z = 0.48, rotation_deg = -56 },
+  { kind = "bell", shape = "circle", pos = { x = -54, z = 11 }, radius = 1.3 },
+  { kind = "spire", shape = "circle", pos = { x = 33, z = 8 }, radius = 1.6 },
+  { kind = "crown", shape = "circle", pos = { x = 31, z = -29 }, radius = 1.67 },
+  { kind = "kiln", shape = "circle", pos = { x = -29, z = 25 }, radius = 1.7 },
+  { kind = "inkcap", shape = "circle", pos = { x = -28, z = -4 }, radius = 1.46 },
+  { kind = "ruined_wall", shape = "rect", pos = { x = -11, z = 32 }, half_x = 2.6, half_z = 0.49, rotation_deg = 38 },
+  { kind = "cart", shape = "rect", pos = { x = 7, z = 24 }, half_x = 1.85, half_z = 0.89, rotation_deg = 82 },
+  { kind = "ribs", shape = "rect", pos = { x = 38, z = 40 }, half_x = 3.4, half_z = 1.04, rotation_deg = -33 },
+]
 
-[[zones.spawns]]
-monster_id = "grovekin_elite"
-pos = { x = 14.0, z = 14.5 }
+obstacle_scatter = [
+  { kind = "boulder", count = 125, radius_min = 0.5, radius_max = 1.1, seed = 7120051 },
+  { kind = "dead_tree", count = 89, radius_min = 0.35, radius_max = 0.45, seed = 7120052 },
+  { kind = "inkcap", count = 57, radius_min = 0.68, radius_max = 1.24, seed = 7120053 },
+]
 
-[[zones.spawns]]
-monster_id = "grovekin_elite"
-pos = { x = 16.5, z = -14.0 }
-
-[[zones.spawns]]
-monster_id = "grovekin"
-pos = { x = 13.5, z = -11.0 }
-count = 3
-spread = 2.4
+[zones.guide]
+slug = "ashen-road"
+quests = ["q_the_black_road", "q_thin_the_grove", "q_ashblight", "q_heart_of_the_road", "q_into_the_cinderwood"]
 
 [[zones.bosses]]
 id = "boss_mossback_golem"
@@ -203,125 +394,7 @@ level = 6
 base_hp = 4000.0          # 4-player baseline; solo = 0.45x (1800)
 base_damage = 50.0
 monster_id = "mossback_golem"
-spawn_pos = { x = 0.0, z = 30.0 }
-
-# Solid scenery: the golem circle's standing stones (open toward the road), ruined waystones,
-# and boulders / dead trees scattered off the road and the camps.
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = 5.99, z = 22.76 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = 50.4
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = 9.07, z = 27.52 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = 15.3
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = 8.84, z = 33.18 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = -19.8
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = 5.41, z = 37.69 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = -54.9
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = -5.41, z = 37.69 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = -125.1
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = -8.84, z = 33.18 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = -160.2
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = -9.07, z = 27.52 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = 164.7
-
-[[zones.obstacles]]
-kind = "standing_stone"
-shape = "rect"
-pos = { x = -5.99, z = 22.76 }
-half_x = 0.45
-half_z = 0.35
-rotation_deg = 129.6
-
-[[zones.obstacles]]
-kind = "waystone"
-shape = "rect"
-pos = { x = -3.9, z = -30.0 }
-half_x = 0.3
-half_z = 0.22
-rotation_deg = 12.0
-
-[[zones.obstacles]]
-kind = "waystone"
-shape = "rect"
-pos = { x = -3.9, z = -18.0 }
-half_x = 0.3
-half_z = 0.22
-rotation_deg = -18.0
-
-[[zones.obstacles]]
-kind = "waystone"
-shape = "rect"
-pos = { x = 3.9, z = 8.0 }
-half_x = 0.3
-half_z = 0.22
-rotation_deg = 9.0
-
-[[zones.obstacles]]
-kind = "waystone"
-shape = "rect"
-pos = { x = -3.9, z = 18.0 }
-half_x = 0.3
-half_z = 0.22
-rotation_deg = -6.0
-
-[[zones.clear_lanes]]
-from = { x = 0.0, z = -40.0 }
-to = { x = 0.0, z = 21.0 }
-half_width = 4.0
-
-[[zones.obstacle_scatter]]
-kind = "boulder"
-count = 34
-radius_min = 0.5
-radius_max = 1.1
-seed = 7120051
-
-[[zones.obstacle_scatter]]
-kind = "dead_tree"
-count = 18
-radius_min = 0.35
-radius_max = 0.45
-seed = 7120052
+spawn_pos = { x = 0.0, z = 64.0 }
 
 [[zones]]
 id = "cinderwood"

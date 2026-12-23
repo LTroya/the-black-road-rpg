@@ -1,8 +1,18 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import '../../css/codex.css';
-import { art, chapters, chapterUrl, formKeys, forms, selection, type ClassInfo } from '../codex/catalog';
+import {
+    art,
+    chapters,
+    chapterUrl,
+    formKeys,
+    forms,
+    selection,
+    type ClassInfo,
+    type PlayableForm,
+} from '../codex/catalog';
 import { classGlyph, Glyph } from '../codex/Glyph';
+import { MotionViewer } from '../codex/MotionViewer';
 import { Skills } from '../codex/Skills';
 import { Viewer, type View } from '../codex/Viewer';
 
@@ -11,12 +21,17 @@ interface Props {
 }
 
 export default function Heroes({ classes }: Props) {
-    const { chapter, form } = selection(usePage().url);
+    const { chapter, form, animation } = selection(usePage().url);
     const [viewer, setViewer] = useState<View | null>(null);
     const current = chapter.forms[form];
     const info = classes[chapter.rig];
     const roleGlyph = info?.role === 'Healer' ? 'cross' : info?.role === 'Tank' ? 'shield' : classGlyph(chapter.sigil);
     const rig = chapter.rig;
+
+    function preview(variant: PlayableForm, clip?: string) {
+        const url = chapterUrl(chapter, variant) + (clip ? `&animation=${encodeURIComponent(clip)}` : '');
+        router.replace({ url, preserveState: true, preserveScroll: true });
+    }
 
     return (
         <div className="codex">
@@ -78,24 +93,38 @@ export default function Heroes({ classes }: Props) {
                             )}
                         </div>
                         <p className="character-summary">{current.summary}</p>
-                        <button
-                            className="stage-art"
-                            type="button"
-                            onClick={() => setViewer('individual')}
-                            aria-label={`Enlarge ${current.name}`}
-                        >
-                            <img
-                                key={`${rig}/${form}`}
-                                src={art(`${rig}/${form}`)}
-                                alt={`${current.name} full-body concept`}
-                                fetchPriority="high"
-                            />
-                            <span>
-                                <Glyph name="expand" size={20} />
-                            </span>
-                        </button>
+                        <div className="stage-art">
+                            <button
+                                className="stage-zoom"
+                                type="button"
+                                onClick={() => setViewer('individual')}
+                                aria-label={`Enlarge ${current.name}`}
+                            >
+                                <img
+                                    key={`${rig}/${form}`}
+                                    src={art(`${rig}/${form}`)}
+                                    alt={`${current.name} full-body concept`}
+                                    fetchPriority="high"
+                                />
+                                <span>
+                                    <Glyph name="expand" size={20} />
+                                </span>
+                            </button>
+                            {form !== 'boss' && info && (
+                                <button
+                                    type="button"
+                                    className="play-motions"
+                                    onClick={() => preview(form, 'Idle')}
+                                    aria-haspopup="dialog"
+                                >
+                                    <Glyph name="play" size={15} /> Animations
+                                </button>
+                            )}
+                        </div>
                         <div className="character-details">
-                            {form === 'hero' && info && <Skills key={rig} info={info} />}
+                            {form === 'hero' && info && (
+                                <Skills key={rig} info={info} onPreview={(slot) => preview(form, slot)} />
+                            )}
                             {'notes' in current && (
                                 <section className="concept-notes">
                                     <h2 className="codex-rule">Design notes</h2>
@@ -146,6 +175,16 @@ export default function Heroes({ classes }: Props) {
                 </nav>
             </main>
             {viewer && <Viewer initial={viewer} chapter={chapter} form={form} onClose={() => setViewer(null)} />}
+            {animation && form !== 'boss' && info && (
+                <MotionViewer
+                    key={rig}
+                    chapter={chapter}
+                    form={form}
+                    info={info}
+                    animation={animation}
+                    onSelect={preview}
+                />
+            )}
         </div>
     );
 }

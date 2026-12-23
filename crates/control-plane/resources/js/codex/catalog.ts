@@ -2,6 +2,7 @@ import catalog from '../../images/codex/catalog.json';
 
 export const forms = { hero: 'Hero', boss: 'Boss', evolution: 'Evolution' };
 export type Form = keyof typeof forms;
+export type PlayableForm = Exclude<Form, 'boss'>;
 export const formKeys = Object.keys(forms) as Form[];
 export type Chapter = (typeof catalog)[number];
 export const chapters = catalog;
@@ -11,6 +12,7 @@ export interface ClassInfo {
     resource: string;
     abilities: {
         id: string;
+        vfx_id: string;
         slot: string;
         name: string;
         description: string;
@@ -40,5 +42,5 @@ export function selection(url: string) {
     const slug = query.get('class') ?? '';
     const chapter = chapters.find((entry) => entry.slug === slug || entry.aliases?.includes(slug)) ?? chapters[0];
     const form = formKeys.find((key) => key === query.get('form')) ?? 'hero';
-    return { chapter, form };
+    return { chapter, form, animation: query.get('animation') };
 }

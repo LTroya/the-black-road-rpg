@@ -1,0 +1,115 @@
+/* The comparison controls sit outside the game canvas. */
+:root {
+  color-scheme:dark;
+  font-family: "Inter", "Segoe UI", "Adwaita Sans", Arial, sans-serif;
+  font-synthesis:none;
+  color:#ebedf3;
+  background:#101116;
+  --outer-line:#30323b;
+  --quiet:#a3a9b7;
+  --muted-label:#818997;
+}
+*{box-sizing:border-box}
+body, h1, h2, h3, p, ul{margin:0}
+button,select{font:inherit;color:inherit;cursor:pointer;outline-offset:3px}
+button{background:none;padding:0;border:0}
+button:disabled{cursor:default;opacity:.45}
+button:focus-visible,select:focus-visible{outline:2px solid #7ecbff}
+button svg{pointer-events:none;flex:none}
+button:not(:disabled):hover{filter:brightness(1.2)}
+img{user-select:none;-webkit-user-drag:none}
+#review{max-width:1860px;margin:auto;padding:0 clamp(10px,2.5vw,42px)}
+#controls,#notes{max-width:1570px;margin:auto}
+#controls{font-size:14px}
+.review-top,.review-under,.choices,.choices button,.brand,.utility,.utility button,.review-under nav,.review-under button,.switches,.view>header{display:flex;align-items:center}
+.review-top,.review-under{justify-content:space-between;gap:16px;flex-wrap:wrap}
+.review-top{padding:17px 0;border-bottom:1px solid var(--outer-line)}
+.brand{gap:10px;font-size:17px;font-weight:700;letter-spacing:-.04em}
+.brand svg{color:#e8c784}
+.brand small{display:block;font-size:11px;font-weight:500;color:var(--quiet);letter-spacing:.04em}
+.choices,.utility,.switches,.review-under nav{gap:4px}
+.choices button,.utility button,.review-under button,.switches label{gap:7px;min-height:35px;color:#b7bcc9;border-radius:6px;line-height:1;padding:0 12px;white-space:nowrap;font-weight:550}
+.choices button b{font-weight:600;color:#8b91a0;font-size:11px}
+.choices [aria-pressed=true]{background:#ede9df;color:#1b1e27}
+.choices [aria-pressed=true] b{color:#726042}
+.choices button:hover,.review-under button:hover,.utility button:hover{background:#2c2e37;color:white}
+.choices .choice[aria-pressed=true]:hover{color:#1b1e27;background:#ede9df;filter:none}
+.utility button{border:1px solid #363943;font-size:13px}
+.review-under{padding:10px 0 12px;font-size:13px}
+.review-under button[aria-pressed=true],.utility [aria-pressed=true]{color:#f3f4fa;background:#292c35}
+.review-under button[aria-pressed=true] svg{color:#e8c784}
+.switches label{cursor:pointer;position:relative;padding:0;background:#1c1e26;align-items:center;display:flex;font-size:13px}
+.switches select{appearance:none;border:none;padding:7px 32px 7px 11px;background:transparent;border-radius:5px}
+.switches option{background:#1c1e26;color:#fff}
+.switches label svg{position:absolute;right:9px;pointer-events:none}
+.switches .replay-btn{border:1px solid #4b453d;color:#e9cca1}
+#desk{max-width:min(100%, max(864px, (100svh - 142px)*1.6));margin:0 auto;isolation:isolate}
+.view{min-width:0}
+.frame{position:relative;width:100%;aspect-ratio:8/5;overflow:hidden;border-radius:8px;box-shadow:0 0 0 1px #363843,0 12px 42px #0004;isolation:isolate;background:#17181c}
+#desk.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 20px;max-width:100%}
+.view>header{margin:4px 0 9px;gap:10px;font-size:14px}
+.view>header>span{color:#e6c895}
+.view>header>small{font-size:13px;color:var(--quiet);margin-left:auto}
+.enlarge{position:absolute;inset:0;width:100%;height:100%;z-index:25;cursor:zoom-in}
+.enlarge:hover,.enlarge:focus-visible{border-radius:8px;box-shadow:inset 0 0 0 2px #f4dbad}
+#desk.zoom{max-width:100%;overflow:auto;padding:1px}
+#desk.zoom .view{width:1440px;margin:auto}
+.guide{display:grid;grid-template-columns:1fr 1fr;gap:7%;padding:22px 0}
+.guide h2{font-size:15px;font-weight:600;margin-bottom:5px}
+.guide p{color:#b8bdcc;line-height:1.55;font-size:14px;max-width:67ch}
+.guide .tradeoff,.guide .shortcuts{font-size:13px;margin-top:4px;color:#9fa5b2}
+.guide kbd{margin:0 2px 0 6px;border:1px solid #3a3f4e;border-radius:4px;font-size:11px;padding:1px 4px;color:#d5d9e2}
+.guide kbd:first-child,.guide kbd:nth-child(2){margin-left:0}
+.offline{border-top:1px solid var(--outer-line);padding:14px 0 24px;font-size:12px;color:#9ba1b0}
+#tooltip{position:fixed;pointer-events:none;z-index:99;background:#101218f7;color:#fff5df;padding:11px 14px;font-size:14px;border-radius:4px;border:1px solid #8a795b;box-shadow:0 5px 18px #0008;max-width:calc(100% - 14px)}
+#tooltip span{display:block;color:#c6c7d2;font-size:12px;margin-top:4px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:1120px){
+  #controls{font-size:13px}
+  .choices button,.utility button,.review-under button{padding:0 8px}
+  .review-top,.review-under{gap:9px}
+  .switches select{font-size:12px;width:139px}
+}
+@media(max-width:940px){
+  .review-top{padding:10px 0 6px;gap:8px}
+  .review-under{padding:7px 0 10px;gap:5px}
+  .choices{order:3;width:100%;justify-content:space-between}
+  .choices button{justify-content:center;flex:1}
+  .review-under nav{justify-content:space-between;flex:1}
+  .switches{margin-left:auto}
+  .guide{gap:4%}
+  .brand small{display:inline;margin-left:6px}
+}
+@media(max-width:760px){
+  .review-under nav{width:100%;flex:auto}
+  .review-under button{padding:0 6px}
+  .switches,.review-under nav{justify-content:space-between;width:100%}
+  .choices{display:grid;grid-template-columns:1fr 1fr auto;gap:4px}
+  .choices .choice{justify-content:start;padding:0 10px;background-color:#1c1e26}
+  .choices .choice[aria-pressed=true]{background:#ede9df}
+  .choices button:last-child{grid-column:3;grid-row:1/3;display:grid;justify-items:center;align-content:center;gap:7px}
+  .guide{grid-template-columns:auto;gap:15px}
+  .view>header small{display:none}
+  #desk.compare{gap:10px}
+}
+@media(max-width:570px){
+  #controls,.review-under{font-size:12px}
+  .brand{font-size:15px}
+  .brand small{display:none}
+  .review-under nav .symbol,.switches .symbol:not(label .symbol){display:none}
+  .switches:has(.replay-btn){flex-wrap:wrap}
+  .switches .replay-btn{order:-1}
+  .switches select{max-width:126px}
+  .switches label{min-height:32px}
+  .choices .choice{padding:0 6px}
+  .review-under button{min-height:32px}
+  #desk.compare{grid-template-columns:auto}
+  #desk.zoom{max-height:77svh}
+  .guide{padding-top:16px}
+  #desk:not(.compare,.zoom) .frame{border-radius:4px}
+}
+@media(max-width:365px){
+  .choices .choice b{display:none}
+  .review-under nav,.choices{font-size:11px;gap:1px}
+  .review-under button{padding:0 4px}
+}

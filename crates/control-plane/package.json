@@ -23,11 +23,13 @@
         "react": "^19.3.0",
         "react-dom": "^19.3.0",
         "tailwindcss": "^4.3.3",
+        "three": "^0.187.0",
         "typescript": "^5.9.3",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
     "devDependencies": {
         "@types/node": "^22.13.5",
+        "@types/three": "^0.187.0",
         "concurrently": "^10.0.6",
         "laravel-vite-plugin": "^3.2.0",
         "nodemon": "3.1.11",

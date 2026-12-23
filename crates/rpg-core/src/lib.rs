@@ -379,6 +379,26 @@ mod tests {
     }
 
     #[test]
+    fn mixed_healing_requires_a_real_ground_footprint() {
+        let mut data = registry();
+        let id = data
+            .abilities
+            .values()
+            .find(|a| a.ally_heal.is_some())
+            .unwrap()
+            .id
+            .clone();
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            data.abilities.get_mut(&id).unwrap().radius = bad;
+            assert!(data.validate().is_err());
+        }
+        let ability = data.abilities.get_mut(&id).unwrap();
+        ability.radius = 5.0;
+        ability.target_type = crate::abilities::TargetType::SingleEnemy;
+        assert!(data.validate().is_err());
+    }
+
+    #[test]
     fn class_aliases_cannot_shadow_classes_or_point_to_missing_classes() {
         let mut data = registry();
         data.class_aliases.insert("warlock".into(), "cleric".into());
@@ -658,6 +678,133 @@ mod tests {
         assert_eq!(empty.validate(), Err(LootCheckpointError::InvalidAllocation));
         empty.allocations = vec![spend(10_000)];
         assert_eq!(empty.validate(), Err(LootCheckpointError::InvalidAllocation));
+    }
+
+    #[test]
+    fn map_guides_require_unique_slugs_and_known_quests() {
+        use crate::ids::{QuestId, ZoneId};
+
+        let mut data = registry();
+        let road = ZoneId::from("ashen_road");
+        let second = ZoneId::from("cinderwood");
+        let mut guide = data.zones[&road].guide.clone().unwrap();
+        data.zones.get_mut(&second).unwrap().guide = Some(guide.clone());
+        assert!(data.validate().unwrap_err().to_string().contains("duplicate map slug"));
+        data.zones.get_mut(&second).unwrap().guide = None;
+        guide.slug = "../other".into();
+        data.zones.get_mut(&road).unwrap().guide = Some(guide.clone());
+        assert!(data.validate().unwrap_err().to_string().contains("map slug"));
+        guide.slug = "first-map".into();
+        guide.quests.push(QuestId::from("q_missing"));
+        data.zones.get_mut(&road).unwrap().guide = Some(guide);
+        assert!(data.validate().unwrap_err().to_string().contains("q_missing"));
+    }
+
+    #[test]
+    fn ashen_road_painted_routes_and_choir_floor_stay_open() {
+        use crate::ids::ZoneId;
+        use crate::navigation::{AGENT_RADIUS, NavMap};
+        use crate::protocol::Vec2;
+
+        let data = registry();
+        let road = &data.zones[&ZoneId::from("ashen_road")];
+        let nav = NavMap::for_zone(road);
+        // The terrain bake paints these paths. Reachability via an unrelated
+        // detour would still leave a painted path blocked by a wall or tree.
+        assert!(!road.clear_lanes.is_empty());
+        for lane in &road.clear_lanes {
+            assert!(
+                nav.segment_clear(lane.from, lane.to),
+                "blocked trail from {:?} to {:?}",
+                lane.from,
+                lane.to
+            );
+        }
+        assert!(nav.segment_clear(Vec2::ZERO, road.waypoint_pos));
+        let altar = road.bosses[0].spawn_pos.unwrap();
+        assert!(nav.segment_clear(Vec2::ZERO, altar));
+        for obstacle in nav.obstacles() {
+            assert!(
+                obstacle.distance(altar) >= 8.0 + AGENT_RADIUS,
+                "{} intrudes on the choir floor",
+                obstacle.kind
+            );
+        }
+    }
+
+    #[test]
+    fn ashen_camps_cover_the_valley_and_leave_room_to_disengage() {
+        use crate::ids::ZoneId;
+        use crate::monsters::spawn_group_positions;
+
+        let data = registry();
+        let road = &data.zones[&ZoneId::from("ashen_road")];
+        let groups: Vec<_> = road.spawns.iter().filter(|s| s.count > 1).collect();
+        assert_eq!(groups.len(), 14);
+        assert_eq!(road.half_extent, 80.0);
+        for x in [-1.0, 1.0] {
+            for z in [-1.0, 1.0] {
+                assert!(
+                    groups
+                        .iter()
+                        .any(|s| s.pos.x * x > 30.0 && s.pos.z * z > 30.0)
+                );
+            }
+        }
+        for (i, a) in groups.iter().enumerate() {
+            for b in &groups[..i] {
+                assert!(a.camp != b.camp && a.pos.distance_to(b.pos) >= 28.0);
+            }
+        }
+        // Check all individual monsters, including offset elites and the outside of each ring.
+        let mut bodies = Vec::new();
+        for s in &road.spawns {
+            assert!(s.camp.is_some() && groups.iter().any(|g| g.camp == s.camp));
+            let aggro = data.monsters[&s.monster_id].aggro_radius;
+            for pos in spawn_group_positions(s.pos, s.count, s.spread) {
+                assert!(pos.x.abs() > aggro + 3.0, "the central causeway is safe");
+                assert!(pos.distance_to(road.waypoint_pos) > aggro + 3.0);
+                bodies.push((s.camp.as_ref(), pos, aggro));
+            }
+        }
+        for (i, (camp, pos, radius)) in bodies.iter().enumerate() {
+            for (other, p, r) in &bodies[..i] {
+                if camp != other {
+                    assert!(
+                        pos.distance_to(*p) > radius + r + 5.0,
+                        "{camp:?} and {other:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn town_services_and_bounds_must_be_valid_even_without_scenery() {
+        use crate::ids::ZoneId;
+        let mut data = registry();
+        let town = ZoneId::from("sanctuary_town");
+        let original = data.zones[&town].clone();
+        let nav = crate::navigation::NavMap::for_zone(&original);
+        for l in &original.clear_lanes {
+            assert!(nav.segment_clear(l.from, l.to), "blocked town lane {l:?}");
+        }
+        assert!(nav.segment_clear(crate::protocol::Vec2::ZERO, original.waypoint_pos));
+        assert_eq!(original.sites.len(), 6);
+        for limit in [f32::NAN, f32::INFINITY, -1.0, 0.0, 257.0] {
+            data.zones.get_mut(&town).unwrap().half_extent = limit;
+            assert!(data.validate().is_err());
+        }
+        let mut open = original.clone();
+        open.obstacles.clear();
+        open.clear_lanes.clear();
+        open.sites[0].pos.x = open.half_extent + 0.25;
+        data.zones.insert(town.clone(), open);
+        assert!(data.validate().is_err());
+        let mut duplicate = original;
+        duplicate.sites.push(duplicate.sites[0].clone());
+        data.zones.insert(town, duplicate);
+        assert!(data.validate().is_err());
     }
 
     #[test]

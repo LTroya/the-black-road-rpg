@@ -8,6 +8,7 @@ signal skill_clicked(slot: String)
 signal leave_requested
 signal reconnect_requested
 signal effects_toggled(enabled: bool)
+signal rings_toggled(enabled: bool)
 
 const DATA := "res://data/playground.json"
 const ICONS := "res://data/playground/"
@@ -28,8 +29,16 @@ var start_phase := 1
 var free_cast := true
 var death_protection := false
 var effects_enabled := true
+var rings_enabled: bool:
+	get:
+		return _rings.button_pressed
+var evolved := false
 var level := 10
 var ready_to_play := false
+var _local_hero: WorldEntity
+var _forms: PanelContainer
+var _base_form: Button
+var _evolved_form: Button
 var _mode_buttons: Dictionary = {}
 var _hero_buttons: Dictionary = {}
 var _skill_buttons: Dictionary = {}
@@ -37,6 +46,7 @@ var _level: SpinBox
 var _rules: Button
 var _protection: Button
 var _effects: Button
+var _rings: Button
 var _phases: HBoxContainer
 var _foe_name: Label
 var _foe_hp: ProgressBar
@@ -67,23 +77,34 @@ var _boss_seen := false
 var _level_wait: Timer
 
 
+static func read_catalog() -> Dictionary:
+	if not FileAccess.file_exists(DATA):
+		return {}
+	return JSON.parse_string(FileAccess.get_file_as_string(DATA)) as Dictionary
+
+
+## Gallery links use short slugs while the server expects a catalog class ID.
+static func find_hero(heroes: Array, requested: String) -> Dictionary:
+	for entry in heroes:
+		if requested == entry.id or requested == entry.slug or requested in entry.get("aliases", []):
+			return entry
+	return heroes[0] if not heroes.is_empty() else {}
+
+
 func setup(classes: Array, requested: String, requested_level: int) -> void:
-	if FileAccess.file_exists(DATA):
-		var data := JSON.parse_string(FileAccess.get_file_as_string(DATA)) as Dictionary
-		roster = data.get("roster", [])
-		spells = data.get("spells", {})
+	var data := read_catalog()
+	roster = data.get("roster", [])
+	spells = data.get("spells", {})
 	if roster.is_empty():
 		for entry in classes:
 			roster.append({"id": entry.id, "label": entry.display_name, "slug": entry.id})
-	current_class = str(roster[0].id)
-	for entry in roster:
-		if requested == entry.id or requested == entry.slug or requested in entry.get("aliases", []):
-			current_class = str(entry.id)
+	current_class = str(find_hero(roster, requested).id)
 	level = clampi(requested_level, 1, 100)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_header()
 	_build_encounters()
+	_build_forms()
 	_build_action_bar()
 	_build_connection()
 	connecting()
@@ -150,7 +171,9 @@ func welcome(state: Dictionary, hero: WorldEntity, descriptor: Dictionary) -> vo
 		key.toggle_mode = true
 		key.tooltip_text = "Restart from phase %d" % (i + 1)
 		key.pressed.connect(restart.bind(current_class, encounter, i + 1))
-	_name.text = str(hero_data(current_class).get("label", hero.display_name)) + "    ·    Lv. %d" % level
+	_local_hero = hero
+	_forms.visible = CharacterRig.has_rig(hero.visual_rig_id + "_evolution")
+	_select_form(evolved and _forms.visible)
 	_power.add_theme_stylebox_override("fill", _style(WorldEntity.resource_color(hero.resource_type), Color.TRANSPARENT, 0, 0))
 	for slot in _skill_buttons:
 		var info := hero.ability_for_slot(slot)
@@ -158,25 +181,54 @@ func welcome(state: Dictionary, hero: WorldEntity, descriptor: Dictionary) -> vo
 		btn.visible = not info.is_empty()
 		if info.is_empty():
 			continue
-		var id := str(info.ability_id)
-		btn.icon = _texture(id)
+		style_skill(btn, info, spells, hero.resource_type)
 		btn.get_node("Title").text = str(info.display_name)
-		var tip := str(spells.get(id, {}).get("description", ""))
-		var timing := "Instant" if info.cast_time_secs <= 0 else "%.1fs cast" % info.cast_time_secs
-		var reach := "  ·  %.1fm range" % info.range if info.range > 0 else ""
-		var area := "  ·  %.1fm radius" % info.radius if info.radius > 0 else ""
-		btn.tooltip_text = "%s\n%s\n%d %s  ·  %s  ·  %.1fs cooldown%s%s" % [
-			info.display_name, tip, int(info.resource_cost), hero.resource_type,
-			timing, float(info.cooldown_secs), reach, area]
 	match encounter:
 		"allies":
-			_hint.text = "Select a wounded ally to heal or cleanse.  Revive a fallen ally.  F resets the group."
+			_hint.text = "Try an area spell between the wounded allies and the dummy.  Select the fallen ally to revive.  F resets the group."
 		"boss":
 			_hint.text = "Right-click to move or attack.  Watch the warning circles.  Click a phase to restart it."
 		_:
 			_hint.text = "Right-click to move or attack    ·    Left-click to select    ·    Q W E R to cast    ·    S to stop    ·    Scroll to zoom"
 	_hint.text += "    ·    C for clean view"
-	update_combat(hero, null, null, [])
+	update_combat(hero, null, null)
+
+
+func toggle_form() -> void:
+	_select_form(not evolved)
+
+
+func toggle_rings() -> void:
+	_rings.button_pressed = not rings_enabled
+
+
+## The choice belongs to this practice session. Reapply it when the server
+## replaces the player on reset, a level change or a new hero selection.
+func _select_form(use_evolution: bool) -> void:
+	if not ready_to_play or not is_instance_valid(_local_hero):
+		return
+	if use_evolution and not _forms.visible:
+		return
+	if _local_hero.preview_evolution(use_evolution):
+		evolved = use_evolution
+	else:
+		evolved = false
+	_base_form.set_pressed_no_signal(not evolved)
+	_evolved_form.set_pressed_no_signal(evolved)
+	var chapter := hero_data(current_class)
+	var base_name := str(chapter.get("hero_name", chapter.get("label", _local_hero.display_name)))
+	var advanced_name := str(chapter.get("evolution_name", base_name))
+	_base_form.icon = _texture(current_class)
+	_evolved_form.icon = _texture(current_class + "_evolution")
+	_base_form.tooltip_text = base_name + "\nV switches appearance without restarting the fight."
+	_evolved_form.tooltip_text = advanced_name + "\nV switches appearance. Stats and skills stay the same."
+	var title := advanced_name if evolved else base_name
+	_local_hero.set_preview_name(title)
+	_name.text = "%s  ·  Lv. %d" % [title, level]
+	for entry in roster:
+		var btn: Button = _hero_buttons[entry.id]
+		btn.icon = _texture(str(entry.id) + ("_evolution" if evolved else ""))
+		btn.tooltip_text = str(entry.get("evolution_name" if evolved else "hero_name", entry.label))
 
 
 func choose_hero(id: String) -> void:
@@ -217,11 +269,9 @@ func show_notice(message: String, color: Color = PAPER, seconds: float = 1.8) ->
 	_last_notice = Time.get_ticks_msec() + roundi(seconds * 1000.0)
 
 
-func update_combat(hero: WorldEntity, selected: WorldEntity, boss: WorldEntity, events: Array) -> void:
+func update_combat(hero: WorldEntity, selected: WorldEntity, boss: WorldEntity) -> void:
 	if not ready_to_play or hero == null:
 		return
-	for ev in events:
-		_record(ev, hero)
 	_meter(_health, _health_text, hero.hp, hero.max_hp, "Health")
 	_meter(_power, _power_text, hero.resource, hero.max_resource, WorldEntity.resource_name(hero.resource_type))
 	_totals.text = "%d damage    ·    %d healed    ·    %d taken" % [roundi(_damage), roundi(_healing), roundi(_taken)]
@@ -230,7 +280,7 @@ func update_combat(hero: WorldEntity, selected: WorldEntity, boss: WorldEntity, 
 	_focus.visible = focus != null and focus != hero
 	if _focus.visible:
 		_foe_name.text = focus.display_name
-		_meter(_foe_hp, _foe_values, focus.hp, focus.max_hp, "")
+		_meter(_foe_hp, _foe_values, focus.displayed_hp(), focus.max_hp, "")
 		if focus.visual_role == WorldEntity.VisualRole.ALLY:
 			_foe_hp.modulate = Color("8cd6b0")
 		else:
@@ -249,7 +299,9 @@ func update_combat(hero: WorldEntity, selected: WorldEntity, boss: WorldEntity, 
 	_update_skills(hero)
 
 
-func _record(event: Dictionary, hero: WorldEntity) -> void:
+func record_event(event: Dictionary, hero: WorldEntity) -> void:
+	if not ready_to_play:
+		return
 	match event.get("type", ""):
 		"damage_dealt":
 			if int(event.source) == hero.entity_id:
@@ -347,7 +399,7 @@ func _build_encounters() -> void:
 		btn.pressed.connect(func() -> void: restart(current_class, mode, 1))
 		_mode_buttons[mode] = btn
 	var tools := UiKit.row(5)
-	_panel(Vector2(1, 0), Rect2(-440, 100, 418, 58)).add_child(tools)
+	_panel(Vector2(1, 0), Rect2(-468, 100, 446, 58)).add_child(tools)
 	_rules = _switch(tools, "Free casts", "Ignore skill costs and cooldowns. Cast times and aiming stay active.")
 	_rules.pressed.connect(_change_rules)
 	_protection = _switch(tools, "Death guard", "Stop at 1 HP while practicing mechanics.")
@@ -357,6 +409,9 @@ func _build_encounters() -> void:
 		effects_enabled = on
 		effects_toggled.emit(on))
 	_effects.set_pressed_no_signal(true)
+	_rings = _switch(tools, "Rings", "Shift+C toggles selection and cosmetic skill rings. Health bars and boss warnings stay visible.")
+	_rings.set_pressed_no_signal(true)
+	_rings.toggled.connect(rings_toggled.emit)
 	var refill_btn := _button(tools, "Refill   H", 85, 40)
 	refill_btn.pressed.connect(refill)
 	refill_btn.tooltip_text = "Restore health, resource and skill cooldowns without moving"
@@ -380,6 +435,27 @@ func _build_encounters() -> void:
 	_notice.add_theme_constant_override("outline_size", 7)
 	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(_notice, Vector2(0.5, 1), Rect2(-360, -203, 720, 38))
+
+
+func _build_forms() -> void:
+	_forms = _panel(Vector2.ZERO, Rect2(22, 166, 334, 58))
+	_forms.hide()
+	var row := UiKit.row(5)
+	_forms.add_child(row)
+	_base_form = _button(row, "Hero", 0, 40)
+	_evolved_form = _button(row, "Evolution", 0, 40)
+	for btn in [_base_form, _evolved_form]:
+		btn.toggle_mode = true
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.add_theme_constant_override("icon_max_width", 32)
+	_base_form.pressed.connect(_select_form.bind(false))
+	_evolved_form.pressed.connect(_select_form.bind(true))
+	var key := UiKit.label("V", 14, GOLD)
+	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	key.custom_minimum_size.x = 26
+	key.add_theme_stylebox_override("normal", _style(INK, EDGE, 1, 3))
+	row.add_child(key)
 
 
 func _build_action_bar() -> void:
@@ -514,6 +590,19 @@ static func _space(parent: Control) -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(spacer)
+
+
+## Both web modes use the same art and the hotbar from Welcome.
+static func style_skill(btn: Button, info: Dictionary, descriptions: Dictionary, resource_type: String) -> void:
+	var id := str(info.ability_id)
+	btn.icon = _texture(id)
+	var tip := str(descriptions.get(id, {}).get("description", ""))
+	var timing := "Instant" if info.cast_time_secs <= 0 else "%.1fs cast" % info.cast_time_secs
+	var reach := "  ·  %.1fm range" % info.range if info.range > 0 else ""
+	var area := "  ·  %.1fm radius" % info.radius if info.radius > 0 else ""
+	btn.tooltip_text = "%s\n%s\n%d %s  ·  %s  ·  %.1fs cooldown%s%s" % [
+		info.display_name, tip, int(info.resource_cost), resource_type,
+		timing, float(info.cooldown_secs), reach, area]
 
 
 static func _texture(key: String) -> Texture2D:

@@ -1,12 +1,43 @@
-[gd_scene load_steps=8 format=3]
-
+[gd_scene load_steps=26 format=3]
 [ext_resource type="Script" path="res://scripts/world/sanctuary_town_props.gd" id="1_props"]
+[ext_resource type="Shader" path="res://assets/shaders/sanctuary_ground.gdshader" id="2_ground"]
+[ext_resource type="Shader" path="res://assets/shaders/sanctuary_surface.gdshader" id="3_scenery"]
+[ext_resource type="Texture2D" path="res://assets/terrain/ashen_road/earth.webp" id="4_earth"]
+[ext_resource type="Texture2D" path="res://assets/terrain/ashen_road/grass.webp" id="5_grass"]
+[ext_resource type="Texture2D" path="res://assets/terrain/ashen_road/slate.webp" id="6_slate"]
+[ext_resource type="Texture2D" path="res://assets/terrain/sanctuary_town/field.png" id="7_field"]
+[ext_resource type="Texture2D" path="res://assets/terrain/sanctuary_town/chart.png" id="8_chart"]
+[ext_resource type="PackedScene" path="res://assets/terrain/sanctuary_town/landscape.scn" id="9_landscape"]
+[ext_resource type="Shader" path="res://assets/shaders/ashen_contact.gdshader" id="10_contact"]
+[ext_resource type="Shader" path="res://assets/shaders/ashen_motes.gdshader" id="11_motes"]
+[ext_resource type="Shader" path="res://assets/shaders/sanctuary_water.gdshader" id="12_river"]
+
+[sub_resource type="ShaderMaterial" id="Water"]
+shader = ExtResource("12_river")
+shader_parameter/ripples = ExtResource("6_slate")
+
+[sub_resource type="PlaneMesh" id="River"]
+size = Vector2(160, 160)
+
+[sub_resource type="ShaderMaterial" id="Air"]
+shader = ExtResource("11_motes")
+
+[sub_resource type="QuadMesh" id="Mote"]
+material = SubResource("Air")
+size = Vector2(0.28, 0.28)
+
+[sub_resource type="Gradient" id="Fade"]
+offsets = PackedFloat32Array(0, 0.2, 0.66, 1)
+colors = PackedColorArray(1, 1, 1, 0, 1, 1, 1, 0.91, 1, 1, 1, 0.81, 1, 1, 1, 0)
+
+[sub_resource type="ShaderMaterial" id="Contact"]
+shader = ExtResource("10_contact")
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
-sky_top_color = Color(0.11, 0.15, 0.24, 1)
-sky_horizon_color = Color(0.31, 0.25, 0.28, 1)
-ground_bottom_color = Color(0.08, 0.08, 0.1, 1)
-ground_horizon_color = Color(0.22, 0.2, 0.22, 1)
+sky_top_color = Color(0.17, 0.42, 0.62, 1)
+sky_horizon_color = Color(0.91, 0.63, 0.41, 1)
+ground_bottom_color = Color(0.07, 0.06, 0.06, 1)
+ground_horizon_color = Color(0.26, 0.21, 0.18, 1)
 
 [sub_resource type="Sky" id="Sky_1"]
 sky_material = SubResource("ProceduralSkyMaterial_1")
@@ -14,44 +45,94 @@ sky_material = SubResource("ProceduralSkyMaterial_1")
 [sub_resource type="Environment" id="Environment_1"]
 background_mode = 2
 sky = SubResource("Sky_1")
-ambient_light_source = 3
-ambient_light_color = Color(0.54, 0.58, 0.68, 1)
-ambient_light_energy = 0.65
+ambient_light_source = 2
+ambient_light_color = Color(0.69, 0.72, 0.86, 1)
+ambient_light_energy = 0.5
 tonemap_mode = 2
 fog_enabled = true
-fog_light_color = Color(0.16, 0.16, 0.2, 1)
-fog_density = 0.008
+fog_light_color = Color(0.48, 0.53, 0.61, 1)
+fog_density = 0.004
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ground"]
-albedo_color = Color(0.22, 0.24, 0.22, 1)
-roughness = 0.94
+[sub_resource type="ShaderMaterial" id="Ground"]
+shader = ExtResource("2_ground")
+shader_parameter/earth = ExtResource("4_earth")
+shader_parameter/turf = ExtResource("5_grass")
+shader_parameter/slate = ExtResource("6_slate")
+shader_parameter/field = ExtResource("7_field")
+
+[sub_resource type="ShaderMaterial" id="Scenery"]
+resource_local_to_scene = true
+shader = ExtResource("3_scenery")
+shader_parameter/grain = ExtResource("6_slate")
+shader_parameter/field = ExtResource("7_field")
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(56, 56)
+subdivide_width = 111
+subdivide_depth = 111
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_ground"]
-size = Vector3(56, 0.2, 56)
+size = Vector3(58, 0.2, 58)
 
 [node name="SanctuaryTown" type="Node3D"]
 script = ExtResource("1_props")
+scenery_material = SubResource("Scenery")
+verge_material = SubResource("Scenery")
+metadata/map_texture = ExtResource("8_chart")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_1")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.819152, -0.454519, 0.350026, 0, 0.609866, 0.792504, -0.573576, -0.649181, 0.499573, 0, 18, 0)
-light_color = Color(1, 0.92, 0.8, 1)
-light_energy = 1.35
+rotation_degrees = Vector3(-51, -39, 0)
+light_color = Color(1, 0.868, 0.69, 1)
+light_energy = 1.135
 shadow_enabled = true
+shadow_blur = 1.3
+directional_shadow_mode = 0
+directional_shadow_max_distance = 44.0
 
 [node name="GroundBody" type="StaticBody3D" parent="." groups=["walkable_ground"]]
 collision_layer = 1
 collision_mask = 0
 
 [node name="GroundMesh" type="MeshInstance3D" parent="GroundBody"]
-material_override = SubResource("StandardMaterial3D_ground")
+material_override = SubResource("Ground")
+cast_shadow = 0
 mesh = SubResource("PlaneMesh_ground")
 
 [node name="GroundCollider" type="CollisionShape3D" parent="GroundBody"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
 shape = SubResource("BoxShape3D_ground")
+
+[node name="ContactShadows" type="MultiMeshInstance3D" parent="."]
+cast_shadow = 0
+material_override = SubResource("Contact")
+
+[node name="GeneratedProps" parent="." instance=ExtResource("9_landscape")]
+
+[node name="River" type="MeshInstance3D" parent="."]
+material_override = SubResource("Water")
+position = Vector3(0, -1.4, 0)
+cast_shadow = 0
+mesh = SubResource("River")
+
+[node name="Pollen" type="CPUParticles3D" parent="."]
+position = Vector3(-2, 1.98, 0)
+cast_shadow = 0
+amount = 235
+lifetime = 7.2
+preprocess = 7.2
+randomness = 0.46
+mesh = SubResource("Mote")
+emission_shape = 3
+emission_box_extents = Vector3(24, 1.41, 24)
+direction = Vector3(1, 0.53, 0)
+spread = 34.0
+gravity = Vector3(0.02, -0.08, 0.05)
+initial_velocity_min = 0.54
+initial_velocity_max = 1.13
+scale_amount_min = 0.53
+scale_amount_max = 1.4
+color = Color(1, 0.76, 0.32, 1)
+color_ramp = SubResource("Fade")

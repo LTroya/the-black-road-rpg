@@ -42,7 +42,15 @@ struct WelcomeZone {
     has_waypoint: bool,
     level_min: u8,
     level_max: u8,
-    bosses: Vec<String>,
+    guide: Option<String>,
+    bosses: Vec<WelcomeBoss>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WelcomeBoss {
+    name: String,
+    is_titan: bool,
 }
 
 #[derive(Serialize)]
@@ -105,7 +113,15 @@ pub async fn show(registry: Inject<GameRegistry>) -> Page {
             has_waypoint: z.has_waypoint,
             level_min: z.recommended_level_min,
             level_max: z.recommended_level_max,
-            bosses: z.bosses.iter().map(|b| b.display_name.clone()).collect(),
+            guide: z.guide.as_ref().map(|guide| guide.slug.clone()),
+            bosses: z
+                .bosses
+                .iter()
+                .map(|b| WelcomeBoss {
+                    name: b.display_name.clone(),
+                    is_titan: b.is_titan,
+                })
+                .collect(),
         })
         .collect();
 

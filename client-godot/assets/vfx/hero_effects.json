@@ -1,0 +1,465 @@
+{
+  "version": 1,
+  "effects": {
+    "vfx_sanctuary_mark": {
+      "stage": "field",
+      "layers": {
+        "field": 0,
+        "ally": 1,
+        "hit": 2
+      },
+      "windup": {}
+    },
+    "vfx_holy_mend": {
+      "stage": "self",
+      "layers": {
+        "point": 3,
+        "ray": 4
+      },
+      "windup": {
+        "point": 5
+      }
+    },
+    "vfx_purify": {
+      "stage": "aim",
+      "layers": {
+        "point": 6,
+        "ray": 7
+      },
+      "windup": {}
+    },
+    "vfx_rebirth": {
+      "stage": "self",
+      "layers": {
+        "point": 8
+      },
+      "windup": {
+        "point": 9
+      }
+    },
+    "vfx_shield_bash": {
+      "stage": "melee",
+      "layers": {
+        "hit": 10
+      },
+      "windup": {}
+    },
+    "vfx_phalanx_strike": {
+      "stage": "fan",
+      "layers": {
+        "fan": 11,
+        "hit": 12
+      },
+      "windup": {}
+    },
+    "vfx_war_cry": {
+      "stage": "self",
+      "layers": {
+        "field": 13,
+        "body": 14
+      },
+      "windup": {}
+    },
+    "vfx_aegis_wall": {
+      "stage": "self",
+      "layers": {
+        "body": 15
+      },
+      "windup": {}
+    },
+    "vfx_shadowstep": {
+      "stage": "dash",
+      "layers": {
+        "body": 16,
+        "ray": 17,
+        "point": 16
+      },
+      "windup": {}
+    },
+    "vfx_eviscerate": {
+      "stage": "melee",
+      "layers": {
+        "hit": 18
+      },
+      "windup": {}
+    },
+    "vfx_fan_of_blades": {
+      "stage": "fan",
+      "layers": {
+        "fan": 19,
+        "hit": 20
+      },
+      "windup": {}
+    },
+    "vfx_shadow_dance": {
+      "stage": "self",
+      "layers": {
+        "body": 21
+      },
+      "windup": {}
+    },
+    "vfx_frost_nova": {
+      "stage": "field",
+      "layers": {
+        "field": 22,
+        "hit": 23
+      },
+      "windup": {}
+    },
+    "vfx_meteor_strike": {
+      "stage": "field",
+      "layers": {
+        "field": 24
+      },
+      "windup": {
+        "field": 25
+      }
+    },
+    "vfx_ice_lance": {
+      "stage": "aim",
+      "layers": {
+        "ray": 26,
+        "point": 27
+      },
+      "windup": {}
+    },
+    "vfx_arcane_overload": {
+      "stage": "self",
+      "layers": {
+        "body": 28
+      },
+      "windup": {}
+    },
+    "vfx_piercing_arrow": {
+      "stage": "aim",
+      "layers": {
+        "ray": 29,
+        "hit": 30
+      },
+      "windup": {}
+    },
+    "vfx_hunters_mark": {
+      "stage": "aim",
+      "layers": {
+        "point": 31
+      },
+      "windup": {}
+    },
+    "vfx_snare_volley": {
+      "stage": "field",
+      "layers": {
+        "field": 32
+      },
+      "windup": {}
+    },
+    "vfx_heartseeker": {
+      "stage": "aim",
+      "layers": {
+        "point": 33,
+        "ray": 34
+      },
+      "windup": {
+        "point": 35
+      }
+    },
+    "vfx_withering_hex": {
+      "stage": "aim",
+      "layers": {
+        "point": 36,
+        "ray": 37
+      },
+      "windup": {}
+    },
+    "vfx_blight_bloom": {
+      "stage": "field",
+      "layers": {
+        "field": 38,
+        "hit": 39
+      },
+      "windup": {}
+    },
+    "vfx_dark_mending": {
+      "stage": "self",
+      "layers": {
+        "point": 40,
+        "ray": 41
+      },
+      "windup": {}
+    },
+    "vfx_reap": {
+      "stage": "aim",
+      "layers": {
+        "point": 42
+      },
+      "windup": {
+        "point": 43
+      }
+    }
+  },
+  "meshes": [
+    {
+      "offset": 0,
+      "vertices": 574,
+      "indices": 2244,
+      "duration": 0.86
+    },
+    {
+      "offset": 41120,
+      "vertices": 216,
+      "indices": 912,
+      "duration": 0.9497
+    },
+    {
+      "offset": 56864,
+      "vertices": 105,
+      "indices": 336,
+      "duration": 0.4853
+    },
+    {
+      "offset": 64088,
+      "vertices": 384,
+      "indices": 1512,
+      "duration": 1.0183
+    },
+    {
+      "offset": 91640,
+      "vertices": 310,
+      "indices": 1392,
+      "duration": 0.352
+    },
+    {
+      "offset": 114568,
+      "vertices": 256,
+      "indices": 1008,
+      "duration": 1.11
+    },
+    {
+      "offset": 132936,
+      "vertices": 189,
+      "indices": 624,
+      "duration": 0.4853
+    },
+    {
+      "offset": 146016,
+      "vertices": 310,
+      "indices": 1392,
+      "duration": 0.352
+    },
+    {
+      "offset": 168944,
+      "vertices": 903,
+      "indices": 3576,
+      "duration": 1.516
+    },
+    {
+      "offset": 233816,
+      "vertices": 312,
+      "indices": 1200,
+      "duration": 1.11
+    },
+    {
+      "offset": 256088,
+      "vertices": 376,
+      "indices": 1368,
+      "duration": 0.4905
+    },
+    {
+      "offset": 282616,
+      "vertices": 328,
+      "indices": 1680,
+      "duration": 0.38
+    },
+    {
+      "offset": 307704,
+      "vertices": 154,
+      "indices": 504,
+      "duration": 0.4853
+    },
+    {
+      "offset": 318344,
+      "vertices": 320,
+      "indices": 1344,
+      "duration": 0.68
+    },
+    {
+      "offset": 341640,
+      "vertices": 154,
+      "indices": 528,
+      "duration": 0.8083
+    },
+    {
+      "offset": 352376,
+      "vertices": 448,
+      "indices": 912,
+      "duration": 1.156
+    },
+    {
+      "offset": 381112,
+      "vertices": 160,
+      "indices": 624,
+      "duration": 0.5283
+    },
+    {
+      "offset": 392568,
+      "vertices": 110,
+      "indices": 480,
+      "duration": 0.383
+    },
+    {
+      "offset": 400648,
+      "vertices": 259,
+      "indices": 1104,
+      "duration": 0.4853
+    },
+    {
+      "offset": 419568,
+      "vertices": 333,
+      "indices": 1296,
+      "duration": 0.434
+    },
+    {
+      "offset": 443400,
+      "vertices": 49,
+      "indices": 168,
+      "duration": 0.4853
+    },
+    {
+      "offset": 446816,
+      "vertices": 331,
+      "indices": 1392,
+      "duration": 0.7583
+    },
+    {
+      "offset": 470920,
+      "vertices": 483,
+      "indices": 1716,
+      "duration": 0.754
+    },
+    {
+      "offset": 504832,
+      "vertices": 56,
+      "indices": 192,
+      "duration": 0.4853
+    },
+    {
+      "offset": 508736,
+      "vertices": 936,
+      "indices": 3672,
+      "duration": 1.041
+    },
+    {
+      "offset": 575840,
+      "vertices": 280,
+      "indices": 984,
+      "duration": 1.4
+    },
+    {
+      "offset": 595456,
+      "vertices": 57,
+      "indices": 216,
+      "duration": 0.31
+    },
+    {
+      "offset": 599512,
+      "vertices": 105,
+      "indices": 336,
+      "duration": 0.57
+    },
+    {
+      "offset": 606736,
+      "vertices": 286,
+      "indices": 1152,
+      "duration": 1.0183
+    },
+    {
+      "offset": 627360,
+      "vertices": 216,
+      "indices": 936,
+      "duration": 0.27
+    },
+    {
+      "offset": 643200,
+      "vertices": 49,
+      "indices": 168,
+      "duration": 0.4853
+    },
+    {
+      "offset": 646616,
+      "vertices": 168,
+      "indices": 648,
+      "duration": 0.66
+    },
+    {
+      "offset": 658616,
+      "vertices": 1095,
+      "indices": 4032,
+      "duration": 1.009
+    },
+    {
+      "offset": 736064,
+      "vertices": 203,
+      "indices": 672,
+      "duration": 0.4905
+    },
+    {
+      "offset": 750120,
+      "vertices": 310,
+      "indices": 1392,
+      "duration": 0.352
+    },
+    {
+      "offset": 773048,
+      "vertices": 118,
+      "indices": 456,
+      "duration": 1.18
+    },
+    {
+      "offset": 781480,
+      "vertices": 284,
+      "indices": 1104,
+      "duration": 0.6754
+    },
+    {
+      "offset": 801800,
+      "vertices": 130,
+      "indices": 576,
+      "duration": 0.32
+    },
+    {
+      "offset": 811384,
+      "vertices": 985,
+      "indices": 3972,
+      "duration": 1.1183
+    },
+    {
+      "offset": 882432,
+      "vertices": 56,
+      "indices": 192,
+      "duration": 0.6115
+    },
+    {
+      "offset": 886336,
+      "vertices": 530,
+      "indices": 2160,
+      "duration": 0.9683
+    },
+    {
+      "offset": 924656,
+      "vertices": 310,
+      "indices": 1392,
+      "duration": 0.352
+    },
+    {
+      "offset": 947584,
+      "vertices": 318,
+      "indices": 1272,
+      "duration": 0.7571
+    },
+    {
+      "offset": 970480,
+      "vertices": 284,
+      "indices": 1104,
+      "duration": 1.11
+    }
+  ]
+}

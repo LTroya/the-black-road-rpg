@@ -1,8 +1,10 @@
 import { Head, Link } from '@inertiajs/react';
 import { art, chapters, chapterUrl, formKeys } from '../codex/catalog';
+import { Glyph } from '../codex/Glyph';
+import { mapLink, media } from '../maps/guide';
 
 // Bump after re-exporting the clients (scripts/export-*.sh) so no cached copy of a fixed filename is served.
-const CLIENT_BUILD = '2026-12-19-playground';
+const CLIENT_BUILD = '2026-12-20-sanctuary';
 const WINDOWS_CLIENT = `/downloads/BlackRoadRPG-windows-x86_64.zip?v=${CLIENT_BUILD}`;
 const LINUX_CLIENT = `/downloads/BlackRoadRPG-linux-x86_64.tar.gz?v=${CLIENT_BUILD}`;
 
@@ -36,7 +38,8 @@ interface WelcomeZone {
     hasWaypoint: boolean;
     levelMin: number;
     levelMax: number;
-    bosses: string[];
+    guide: string | null;
+    bosses: { name: string; isTitan: boolean }[];
 }
 
 interface WelcomeRecipe {
@@ -64,6 +67,8 @@ const roleStyles: Record<string, string> = {
 };
 
 export default function Welcome({ laravelVersion, counts, classes, zones, recipes }: Props) {
+    const guides = zones.filter((zone) => zone.guide);
+    const combatMaps = zones.filter((zone) => !zone.isSafeTown);
     const stats = [
         { label: 'Core Classes', value: counts.classes },
         { label: 'Abilities', value: counts.abilities },
@@ -132,6 +137,38 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                                     →
                                 </span>
                             </Link>
+                            {guides.map(
+                                (zone) =>
+                                    zone.guide && (
+                                        <Link
+                                            key={zone.guide}
+                                            href={mapLink(zone.guide)}
+                                            className="group flex w-full items-center gap-4 overflow-hidden rounded-lg border border-amber-400/40 bg-[#140f10] pr-4 text-amber-100 transition hover:border-amber-300 hover:text-white"
+                                        >
+                                            <img
+                                                src={media(zone.guide, 'preview.webp')}
+                                                alt=""
+                                                width="120"
+                                                height="60"
+                                                className="h-16 w-24 object-cover"
+                                            />
+                                            <span className="flex flex-1 flex-col gap-1">
+                                                <span className="text-xs text-amber-300">
+                                                    {zone.isSafeTown
+                                                        ? 'Town guide · Safe zone'
+                                                        : `Map guide · Lv ${zone.levelMin}–${zone.levelMax}`}
+                                                </span>
+                                                <strong>{zone.displayName}</strong>
+                                            </span>
+                                            <span
+                                                aria-hidden="true"
+                                                className="transition-transform group-hover:translate-x-1"
+                                            >
+                                                →
+                                            </span>
+                                        </Link>
+                                    ),
+                            )}
                             <a
                                 href="/api/catalog"
                                 className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-4 py-2 font-medium text-amber-200 transition hover:bg-amber-500/25"
@@ -147,15 +184,16 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                         </div>
                     </header>
 
-                    {/* Milestone 1 Playable Client Banner */}
+                    {/* Desktop clients */}
                     <section
-                        aria-label="Playable Milestone 1 Client"
+                        id="downloads"
+                        aria-label="Desktop downloads"
                         className="flex flex-col justify-between gap-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-5 sm:flex-row sm:items-center"
                     >
                         <div className="min-w-0 space-y-1 wrap-anywhere">
                             <div className="flex items-center gap-2 text-xs font-semibold tracking-widest text-emerald-300 uppercase">
                                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                                Milestone 1 Playable Build · Windows x64 · Linux x64
+                                Desktop game · Windows x64 · Linux x64
                             </div>
                             <p className="text-sm text-zinc-300">
                                 Unzip and run{' '}
@@ -174,7 +212,8 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                             </p>
                             <p className="text-xs text-zinc-400">
                                 Pick your hero ({classes.map((c) => c.displayName).join(', ')}) in the top bar.
-                                Controls: Right-click ground to move · Right-click dummy to auto-attack ·{' '}
+                                Right-click to move or attack · <span className="text-zinc-200">M</span> map ·{' '}
+                                <span className="text-zinc-200">T</span> travel ·{' '}
                                 <span className="text-zinc-200">S</span> stop · Left-click select ·{' '}
                                 <span className="text-zinc-200">Space</span> center camera ·{' '}
                                 <span className="text-zinc-200">Y</span> toggle lock
@@ -308,32 +347,48 @@ export default function Welcome({ laravelVersion, counts, classes, zones, recipe
                                 <span className="text-xs text-zinc-500">Modular Godot scenes &amp; Rust navmeshes</span>
                             </div>
                             <ol className="space-y-3">
-                                {zones.map((zone, idx) => (
+                                {zones.map((zone) => (
                                     <li
                                         key={zone.id}
                                         className="flex flex-col justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-4 py-3 sm:flex-row sm:items-center"
                                     >
                                         <div className="flex items-center gap-3">
                                             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 text-xs font-semibold text-amber-300">
-                                                {idx + 1}
+                                                {zone.isSafeTown ? (
+                                                    <Glyph name="shield" size={15} />
+                                                ) : (
+                                                    combatMaps.indexOf(zone) + 1
+                                                )}
                                             </span>
                                             <div>
-                                                <div className="text-sm font-medium text-zinc-100">
-                                                    {zone.displayName}
-                                                </div>
+                                                {zone.guide ? (
+                                                    <Link
+                                                        href={mapLink(zone.guide)}
+                                                        className="text-sm font-medium text-amber-200 hover:underline"
+                                                    >
+                                                        {zone.displayName} · Map guide →
+                                                    </Link>
+                                                ) : (
+                                                    <div className="text-sm font-medium text-zinc-100">
+                                                        {zone.displayName}
+                                                    </div>
+                                                )}
                                                 <div className="text-xs text-zinc-500">
                                                     {zone.isSafeTown
-                                                        ? 'Safe Outpost · Stash & Respec'
+                                                        ? 'Safe town · Services & training'
                                                         : `Recommended Lvl ${zone.levelMin}–${zone.levelMax}`}
                                                     {zone.hasWaypoint ? ' · Waypoint' : ''}
                                                 </div>
                                             </div>
                                         </div>
-                                        {zone.bosses.length > 0 && (
-                                            <span className="inline-flex items-center rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300">
-                                                Titan: {zone.bosses.join(', ')}
+                                        {zone.bosses.map((boss) => (
+                                            <span
+                                                key={boss.name}
+                                                className="inline-flex items-center rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300"
+                                            >
+                                                {boss.isTitan ? 'Titan' : 'Boss'} · {boss.name}
                                             </span>
-                                        )}
+                                        ))}
                                     </li>
                                 ))}
                             </ol>

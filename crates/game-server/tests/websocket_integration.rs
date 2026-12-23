@@ -106,8 +106,9 @@ async fn json_client_can_walk_attack_dummy_and_ping() {
                     _ => None,
                 })
                 .collect();
-            assert!(monster_rigs.contains(&"rig_grovekin"), "zone monsters arrive in Welcome");
-            assert!(monster_rigs.contains(&"rig_mossback_golem"), "the biome boss arrives in Welcome");
+            for rig in ["rig_cap_stalker", "rig_gillblade", "rig_cathedral_morel"] {
+                assert!(monster_rigs.contains(&rig), "{rig} arrives in Welcome");
+            }
             let dummy = entities
                 .iter()
                 .find(|e| matches!(e.kind, EntityKind::TrainingDummy))
@@ -1006,7 +1007,7 @@ async fn private_playgrounds_are_isolated_from_each_other_and_sandbox_then_end_o
 }
 
 #[tokio::test]
-async fn playground_rejects_join_tickets_room_ids_and_token_only_servers() {
+async fn private_runs_reject_join_tickets_room_ids_and_token_only_servers() {
     for (room_id, join_token, restricted, expected) in [
         (
             Some(LobbyId::new_v4()),
@@ -1028,23 +1029,148 @@ async fn playground_rejects_join_tickets_room_ids_and_token_only_servers() {
             ..ServerConfig::default()
         })
         .await;
-        let (mut socket, _) = connect_async(format!("ws://{addr}/ws/playground"))
-            .await
-            .unwrap();
-        send_json(
-            &mut socket,
-            &ClientMessage::Hello {
-                display_name: "Visitor".into(),
-                class_id: "cleric".into(),
-                level: None,
-                room_id,
-                join_token,
-            },
-        )
-        .await;
-        let ServerMessage::Error { code, .. } = recv_json(&mut socket).await else {
-            panic!()
-        };
-        assert_eq!(code, expected);
+        for (endpoint, mode) in [("playground", "playground"), ("maps/ashen-road", "map")] {
+            let (mut socket, _) = connect_async(format!("ws://{addr}/ws/{endpoint}"))
+                .await
+                .unwrap();
+            send_json(
+                &mut socket,
+                &ClientMessage::Hello {
+                    display_name: "Visitor".into(),
+                    class_id: "cleric".into(),
+                    level: None,
+                    room_id,
+                    join_token: join_token.clone(),
+                },
+            )
+            .await;
+            let ServerMessage::Error { code, .. } = recv_json(&mut socket).await else {
+                panic!()
+            };
+            assert_eq!(code, expected.replace("playground", mode));
+        }
     }
+}
+
+#[tokio::test]
+async fn published_maps_open_independent_worlds_with_normal_combat_and_travel() {
+    use rpg_core::protocol::PlaygroundAction;
+
+    let (listener, router, rooms) = start_server(ServerConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        default_zone: "sanctuary_town".into(),
+        ..ServerConfig::default()
+    }).await.unwrap();
+    let url = format!("ws://{}/ws/maps", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    for name in ["cinderwood", "ashen_road", "unknown"] {
+        match connect_async(format!("{url}/{name}")).await {
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => assert_eq!(response.status(), 404),
+            _ => panic!("unpublished map {name} must refuse the upgrade"),
+        }
+    }
+
+    let hello = |level| ClientMessage::Hello {
+        display_name: "Traveller".into(),
+        class_id: "ranger".into(),
+        level: Some(level),
+        room_id: None,
+        join_token: None,
+    };
+    let (mut town, _) = connect_async(format!("{url}/sanctuary-outpost"))
+        .await
+        .unwrap();
+    send_msgpack(&mut town, &hello(1)).await;
+    let ServerMessage::Welcome {
+        zone_id,
+        half_extent,
+        sites,
+        entities,
+        waypoint: Some(_),
+        playground: None,
+        ..
+    } = recv_msgpack(&mut town).await
+    else {
+        panic!("expected the outpost")
+    };
+    assert_eq!(zone_id.as_str(), "sanctuary_town");
+    assert_eq!(half_extent, 24.0);
+    assert_eq!(sites.len(), 6);
+    let yard = sites
+        .iter()
+        .find(|s| s.service == rpg_core::world::TownService::Training)
+        .unwrap();
+    assert!(
+        entities
+            .iter()
+            .any(|e| matches!(e.kind, EntityKind::TrainingDummy) && e.pos == yard.pos)
+    );
+    assert!(
+        !entities
+            .iter()
+            .any(|e| matches!(e.kind, EntityKind::Enemy { .. }))
+    );
+
+    let (mut first, _) = connect_async(format!("{url}/ashen-road")).await.unwrap();
+    let (mut second, _) = connect_async(format!("{url}/ashen-road")).await.unwrap();
+    send_json(&mut first, &hello(6)).await;
+    send_msgpack(&mut second, &hello(100)).await;
+    let ServerMessage::Welcome {
+        room_id, zone_id, entities, obstacles, half_extent, sites, waypoint: Some(stone), playground: None, quests, ..
+    } = recv_json(&mut first).await else { panic!("expected the full map") };
+    assert_eq!(zone_id.as_str(), "ashen_road");
+    assert_eq!(stone.destinations.len(), 2);
+    assert!(quests.is_empty());
+    assert_eq!(half_extent, 80.0);
+    assert!(sites.is_empty());
+    assert_eq!(obstacles.len(), 370);
+    assert!(!entities.iter().any(|e| matches!(e.kind, EntityKind::TrainingDummy)));
+    assert_eq!(entities.iter().filter(|e| matches!(e.kind, EntityKind::Enemy { .. })).count(), 50);
+    assert!(entities.iter().any(|e| matches!(e.kind, EntityKind::Player { level: 6, .. })));
+    assert!(entities.iter().any(|e| e.display_name == "Mossback Golem" && e.max_hp == 1800.0));
+    assert!(rooms.get_or_create_room(room_id, None).await.is_err());
+    let ServerMessage::Welcome { room_id: other, entities, .. } = recv_msgpack(&mut second).await
+    else { panic!("expected a second map") };
+    assert_ne!(room_id, other);
+    assert!(entities.iter().any(|e| matches!(e.kind, EntityKind::Player { level: 12, .. })));
+
+    send_json(&mut first, &ClientMessage::Intent {
+        intent: ClientIntent::Playground { command: PlaygroundAction::Refill },
+    }).await;
+    send_json(&mut first, &ClientMessage::Intent {
+        intent: ClientIntent::TravelWaypoint { destination_zone: "cinderwood".into() },
+    }).await;
+    let mut refused = false;
+    let mut travelled = false;
+    for _ in 0..30 {
+        match recv_json(&mut first).await {
+            ServerMessage::Error { code, .. } => {
+                assert_eq!(code, "not_playground");
+                refused = true;
+            }
+            ServerMessage::Welcome { zone_id, playground: None, .. } => {
+                assert_eq!(zone_id.as_str(), "cinderwood");
+                travelled = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(refused && travelled);
+    let summaries = rooms.list_rooms().await;
+    let still_home = summaries.iter().find(|r| r.room_id == other).unwrap();
+    assert_eq!(still_home.zone_id.as_str(), "ashen_road");
+    assert_eq!(still_home.max_players, 1);
+    assert_eq!(still_home.player_count, 1);
+    town.close(None).await.unwrap();
+    first.close(None).await.unwrap();
+    second.close(None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while rooms.list_rooms().await.len() != 1 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .expect("all three private runs must release their slots");
+    rooms.shutdown().await;
 }

@@ -3,7 +3,7 @@ extends Node3D
 ##
 ## Run:   godot --path client-godot res://scenes/tools/character_showcase.tscn
 ## Keys:  Space = pause/resume auto-cycle · Right/N = next clip · Left = previous clip
-##        R = toggle turntable · 1-9 = jump to clip index
+##        V = switch forms · R = toggle turntable · 1-9, 0, - = jump to clip index
 ## Shots: append `-- --shots=/abs/dir` to save one PNG per step (mid-clip) and quit.
 
 const SPACING := 2.1
@@ -12,9 +12,11 @@ const ONESHOT_PAD_SECS := 0.7
 
 var _rigs: Array[CharacterRig] = []
 var _labels: Array[Label3D] = []
-var _class_names: Array[String] = []
+var _entries: Array[Dictionary] = []
+var _evolved := false
 var _sequences: Array[PackedStringArray] = []
 var _step: int = 0
+var _take: int = 0
 var _step_timer: float = 0.0
 var _step_duration: float = 1.0
 var _paused: bool = false
@@ -27,31 +29,37 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
 			_shots_dir = arg.trim_prefix("--shots=")
-	_build_stage()
-	var roster := MainClient._load_class_choices()
+		if arg == "--evolution":
+			_evolved = true
+	var roster: Array = PlaygroundHUD.read_catalog().get("roster", [])
+	if roster.is_empty():
+		roster = MainClient._load_class_choices()
+	_build_stage(roster.size())
 	var x := -SPACING * (roster.size() - 1) * 0.5
 	for entry in roster:
 		var class_id := str(entry["id"])
-		var rig := CharacterRig.create("rig_" + class_id)
+		var rig := _create_rig(entry)
 		if rig == null:
 			push_warning("No rig for %s" % class_id)
 			continue
 		rig.position = Vector3(x, 0.0, 0.0)
 		add_child(rig)
 		_rigs.append(rig)
-		_class_names.append(str(entry["display_name"]))
-		var seq := PackedStringArray()
-		for clip in CharacterRig.BASE_CLIPS:
-			if rig.clips().has(clip):
-				seq.append(clip)
+		_entries.append(entry)
+		# Keep signature actions in the same columns for all heroes. An
+		# additional basic attack gets its own step after the four skills.
+		var seq := PackedStringArray(CharacterRig.BASE_CLIPS)
+		var variants := CharacterRig.OPTIONAL_BASE_CLIPS.filter(rig.clips().has)
+		seq.append(variants.pop_front() if not variants.is_empty() else "Idle")
 		seq.append_array(rig.signature_clips())
+		seq.append_array(PackedStringArray(variants))
 		_sequences.append(seq)
 		var label := Label3D.new()
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.font_size = 40
+		label.font_size = 36
 		label.pixel_size = 0.004
 		label.outline_size = 10
-		label.position = Vector3(x, 2.45, 0.0)
+		label.position = Vector3(x, 2.6, 0.0)
 		add_child(label)
 		_labels.append(label)
 		x += SPACING
@@ -60,8 +68,38 @@ func _ready() -> void:
 		_run_shots.call_deferred()
 
 
+func _create_rig(entry: Dictionary) -> CharacterRig:
+	var base := "rig_" + str(entry.id)
+	var evolution := base + "_evolution"
+	return CharacterRig.create(evolution if _evolved and CharacterRig.has_rig(evolution) else base)
+
+
+func _update_label(i: int) -> void:
+	var entry := _entries[i]
+	var form := "evolution_name" if _rigs[i].rig_id.ends_with("_evolution") else "hero_name"
+	var title := str(entry.get(form, entry.get("display_name", entry.id)))
+	_labels[i].text = "%s\n%s" % [title, _clip_at(i)]
+
+
+func _toggle_forms() -> void:
+	_evolved = not _evolved
+	for i in _rigs.size():
+		var previous := _rigs[i]
+		var next := _create_rig(_entries[i])
+		if next == null:
+			continue
+		next.transform = previous.transform
+		next.process_mode = previous.process_mode
+		add_child(next)
+		next.inherit_playback(previous)
+		previous.hide()
+		previous.queue_free()
+		_rigs[i] = next
+		_update_label(i)
+
+
 func _process(delta: float) -> void:
-	if _turntable:
+	if _turntable and not _paused:
 		for rig in _rigs:
 			rig.rotation.y += delta * 0.8
 	if _paused or not _shots_dir.is_empty():
@@ -79,6 +117,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	match key.keycode:
 		KEY_SPACE:
 			_paused = not _paused
+			for child in get_children():
+				if child is CharacterRig or child is AbilityVfx:
+					child.process_mode = PROCESS_MODE_DISABLED if _paused else PROCESS_MODE_INHERIT
+		KEY_V:
+			_toggle_forms()
+		KEY_0:
+			_step = 9
+			_apply_step()
+		KEY_MINUS:
+			_step = 10
+			_apply_step()
 		KEY_RIGHT, KEY_N:
 			_step += 1
 			_apply_step()
@@ -105,24 +154,41 @@ func _max_steps() -> int:
 
 
 func _apply_step() -> void:
+	_take += 1
+	_step %= maxi(1, _max_steps())
 	_step_timer = 0.0
 	_step_duration = LOOP_HOLD_SECS
+	for child in get_children():
+		if child is AbilityVfx:
+			child.queue_free()
 	for i in _rigs.size():
-		var seq := _sequences[i]
-		if seq.is_empty():
-			continue
-		var clip := seq[_step % seq.size()]
+		var clip := _clip_at(i)
 		_rigs[i].preview_clip(clip)
-		_labels[i].text = "%s\n%s" % [_class_names[i], clip]
+		if clip == "Attack_Cast" and _rigs[i].projectile_mesh != null:
+			_rigs[i].at_impact(_show_shot.bind(i, _take))
+		_update_label(i)
 		if not CharacterRig.LOOPING_CLIPS.has(clip):
 			_step_duration = maxf(_step_duration, _rigs[i].clip_length(clip) + ONESHOT_PAD_SECS)
 	_update_hud()
 
 
+func _clip_at(i: int) -> String:
+	return _sequences[i][_step] if _step < _sequences[i].size() else "Idle"
+
+
+func _show_shot(i: int, take: int) -> void:
+	if take != _take:
+		return
+	var rig := _rigs[i]
+	var start := rig.projectile_origin(rig.global_position)
+	var end := start + rig.global_basis.z * 3.25 + Vector3.DOWN * 0.35
+	AbilityVfx.spawn_bolt(self, start, end, rig.projectile_color, Callable(), rig.projectile_mesh)
+
+
 func _update_hud() -> void:
 	if _hud == null:
 		return
-	_hud.text = "Clip %d/%d   [Space] %s   [←/→] clip   [1-9] jump   [R] turntable %s" % [
+	_hud.text = "Clip %d/%d   [Space] %s   [←/→] clip   [1-9, 0, -] jump   [V] forms   [R] turntable %s" % [
 		(_step % maxi(1, _max_steps())) + 1, _max_steps(),
 		"resume" if _paused else "pause", "on" if _turntable else "off"]
 
@@ -135,8 +201,7 @@ func _run_shots() -> void:
 		# Capture mid-action for one-shots, a settled pose for loops.
 		var shortest_oneshot := INF
 		for i in _rigs.size():
-			var seq := _sequences[i]
-			var clip := seq[s % seq.size()]
+			var clip := _clip_at(i)
 			if not CharacterRig.LOOPING_CLIPS.has(clip):
 				shortest_oneshot = minf(shortest_oneshot, _rigs[i].clip_length(clip))
 		var wait := 0.9 if shortest_oneshot == INF else shortest_oneshot * 0.45
@@ -148,7 +213,7 @@ func _run_shots() -> void:
 	get_tree().quit()
 
 
-func _build_stage() -> void:
+func _build_stage(count: int) -> void:
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -184,7 +249,8 @@ func _build_stage() -> void:
 	var cam := Camera3D.new()
 	# Keep the whole roster in frame whatever the window shape (tiling WMs resize freely).
 	cam.keep_aspect = Camera3D.KEEP_WIDTH
-	cam.fov = 54.0
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = SPACING * count + 0.55
 	cam.position = Vector3(0.0, 1.75, 9.2)
 	add_child(cam)
 	cam.look_at(Vector3(0.0, 1.0, 0.0))

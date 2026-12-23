@@ -8,6 +8,8 @@ RUN npm ci
 COPY crates/control-plane/vite.config.ts crates/control-plane/tsconfig.json ./
 COPY crates/control-plane/resources ./resources
 COPY crates/control-plane/public ./public
+COPY client-godot/assets/models/characters/rig_*.glb /build/client-godot/assets/models/characters/
+COPY client-godot/assets/vfx/hero_effects.* /build/client-godot/assets/vfx/
 RUN npm run build
 
 # --- Stage 2: Build Rust workspace binaries (control-plane + game-server) ---

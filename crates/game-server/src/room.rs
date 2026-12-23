@@ -24,8 +24,8 @@ pub const SANDBOX_ROOM_ID: LobbyId = LobbyId(Uuid::nil());
 
 type Clients = HashMap<EntityId, ClientLink>;
 const MAX_ACTIVE_ROOMS: usize = 64;
-/// Practice sessions have their own limit so guests cannot occupy lobby slots.
-const MAX_PLAYGROUNDS: usize = 16;
+/// Practice and map runs share this limit so guests cannot occupy lobby slots.
+const MAX_PRIVATE_ROOMS: usize = 16;
 const ROOM_CMD_CHANNEL_CAP: usize = 256;
 /// A lobby room nobody has been connected to for this long ends (its loot is flushed first).
 pub const ROOM_IDLE_SECS: f32 = 90.0;
@@ -122,11 +122,24 @@ enum RoomCommand {
     },
 }
 
+/// Both kinds end with the guest socket. Only the playground has practice commands.
+pub(crate) enum PrivateRoom {
+    Playground,
+    Map(ZoneId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoomKind {
+    Sandbox,
+    Lobby,
+    Private,
+}
+
 /// Async handle to a live 30 Hz room actor.
 #[derive(Debug, Clone)]
 pub struct RoomHandle {
     pub room_id: LobbyId,
-    playground: bool,
+    kind: RoomKind,
     cmd_tx: mpsc::Sender<RoomCommand>,
 }
 
@@ -298,7 +311,7 @@ impl RoomManager {
         }
         {
             let rooms = self.rooms.read().await;
-            if let Some(handle) = rooms.get(&room_id).filter(|h| h.is_running() && !h.playground) {
+            if let Some(handle) = rooms.get(&room_id).filter(|h| h.is_running() && h.kind != RoomKind::Private) {
                 return Ok(handle.clone());
             }
         }
@@ -311,12 +324,12 @@ impl RoomManager {
         // Rooms end on their own (idle, lobby closed); forget their handles.
         rooms.retain(|_, handle| handle.is_running());
         if let Some(handle) = rooms.get(&room_id) {
-            if handle.playground {
+            if handle.kind == RoomKind::Private {
                 return Err(RoomError::RoomClosed);
             }
             return Ok(handle.clone());
         }
-        if rooms.values().filter(|h| !h.playground).count() >= MAX_ACTIVE_ROOMS {
+        if rooms.values().filter(|h| h.kind != RoomKind::Private).count() >= MAX_ACTIVE_ROOMS {
             return Err(RoomError::TooManyRooms {
                 max_rooms: MAX_ACTIVE_ROOMS,
             });
@@ -336,17 +349,33 @@ impl RoomManager {
 
     /// A fresh, unaddressable room for exactly one guest socket. It never gets a loot sink.
     pub async fn open_playground(&self) -> Result<RoomHandle, RoomError> {
+        self.open_private(PrivateRoom::Playground).await
+    }
+
+    pub(crate) async fn open_private(&self, request: PrivateRoom) -> Result<RoomHandle, RoomError> {
         let mut rooms = self.rooms.write().await;
         if self.is_stopping() {
             return Err(RoomError::Stopping);
         }
         rooms.retain(|_, handle| handle.is_running());
-        if rooms.values().filter(|h| h.playground).count() >= MAX_PLAYGROUNDS {
-            return Err(RoomError::TooManyRooms { max_rooms: MAX_PLAYGROUNDS });
+        if rooms.values().filter(|h| h.kind == RoomKind::Private).count() >= MAX_PRIVATE_ROOMS {
+            return Err(RoomError::TooManyRooms { max_rooms: MAX_PRIVATE_ROOMS });
         }
         let id = LobbyId::new_v4();
-        let sim = RoomSim::new_playground(id, Arc::clone(&self.registry), seed_from_lobby_id(id))?;
-        let handle = start_room(sim, self.config.tick_rate_hz, None);
+        let seed = seed_from_lobby_id(id);
+        let registry = Arc::clone(&self.registry);
+        let sim = match request {
+            PrivateRoom::Playground => RoomSim::new_playground(id, registry, seed)?,
+            PrivateRoom::Map(zone_id) => RoomSim::open_zone(
+                id,
+                zone_id,
+                LobbyConfig { max_players: 1, ..Default::default() },
+                registry,
+                seed,
+                None,
+            )?,
+        };
+        let handle = start_room(sim, RoomKind::Private, self.config.tick_rate_hz, None);
         rooms.insert(id, handle.clone());
         Ok(handle)
     }
@@ -378,17 +407,17 @@ fn spawn_room_actor(
 ) -> Result<RoomHandle, RoomError> {
     let seed = seed_from_lobby_id(room_id);
     let sim = RoomSim::new(room_id, zone_id, lobby_config, registry, seed)?;
-    Ok(start_room(sim, tick_rate_hz, loot_sink))
+    let kind = if room_id == SANDBOX_ROOM_ID { RoomKind::Sandbox } else { RoomKind::Lobby };
+    Ok(start_room(sim, kind, tick_rate_hz, loot_sink))
 }
 
-fn start_room(sim: RoomSim, tick_rate_hz: u16, loot_sink: Option<LootSink>) -> RoomHandle {
+fn start_room(sim: RoomSim, kind: RoomKind, tick_rate_hz: u16, loot_sink: Option<LootSink>) -> RoomHandle {
     let room_id = sim.room_id;
-    let playground = sim.is_playground();
     let (cmd_tx, cmd_rx) = mpsc::channel(ROOM_CMD_CHANNEL_CAP);
 
-    tokio::spawn(run_room_loop(sim, tick_rate_hz, cmd_rx, loot_sink));
+    tokio::spawn(run_room_loop(sim, kind, tick_rate_hz, cmd_rx, loot_sink));
 
-    RoomHandle { room_id, playground, cmd_tx }
+    RoomHandle { room_id, kind, cmd_tx }
 }
 
 fn seed_from_lobby_id(room_id: LobbyId) -> u64 {
@@ -400,6 +429,7 @@ fn seed_from_lobby_id(room_id: LobbyId) -> u64 {
 
 async fn run_room_loop(
     mut sim: RoomSim,
+    kind: RoomKind,
     tick_rate_hz: u16,
     mut cmd_rx: mpsc::Receiver<RoomCommand>,
     loot_sink: Option<LootSink>,
@@ -414,8 +444,8 @@ async fn run_room_loop(
     // The shared sandbox reopens fresh (home zone, camps, dummy) whenever its last player leaves.
     let mut sandbox_visited = false;
     // Lobby rooms report to Layer 1, end when the host closes the lobby or when they sit empty.
-    let is_playground = sim.is_playground();
-    let is_lobby = sim.room_id != SANDBOX_ROOM_ID && !is_playground;
+    let is_private = kind == RoomKind::Private;
+    let is_lobby = kind == RoomKind::Lobby;
     let inbox = Arc::new(RoomInbox::default());
     let mut since_heartbeat = ROOM_HEARTBEAT_SECS;
     let mut idle_secs = 0.0_f32;
@@ -441,14 +471,14 @@ async fn run_room_loop(
                     let _ = done_tx.send(());
                     break;
                 }
-                let ends_if_empty = is_playground && matches!(cmd, RoomCommand::Join { .. } | RoomCommand::Leave { .. });
+                let ends_if_empty = is_private && matches!(cmd, RoomCommand::Join { .. } | RoomCommand::Leave { .. });
                 handle_room_command(&mut sim, tick_rate_hz, &mut clients, cmd);
                 if ends_if_empty && clients.is_empty() {
                     break;
                 }
             }
             _ = ticker.tick() => {
-                if is_playground && clients.is_empty() {
+                if is_private && clients.is_empty() {
                     // A cancelled handshake or a dropped writer must release its slot too.
                     idle_secs += dt_secs;
                     if sandbox_visited || idle_secs >= 5.0 {
@@ -490,7 +520,7 @@ async fn run_room_loop(
                 // Always drained (even with nobody connected) so the queues never grow.
                 let (spawned, despawned) = sim.take_lifecycle();
                 if clients.is_empty() {
-                    if sim.room_id == SANDBOX_ROOM_ID
+                    if kind == RoomKind::Sandbox
                         && std::mem::take(&mut sandbox_visited)
                         && let Err(err) = sim.reset_empty_room(home_zone.clone())
                     {
@@ -728,15 +758,20 @@ mod tests {
     use crate::config::resolve_default_data_dir;
 
     #[tokio::test]
-    async fn full_playground_pool_leaves_capacity_for_lobbies_and_sandbox() {
+    async fn private_maps_and_playgrounds_share_a_pool_separate_from_lobbies_and_sandbox() {
         let registry = Arc::new(GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap());
         let rooms = RoomManager::new(registry, ServerConfig::default()).unwrap();
-        for _ in 0..MAX_PLAYGROUNDS {
+        rooms.open_private(PrivateRoom::Map(ZoneId::from("ashen_road"))).await.unwrap();
+        for _ in 1..MAX_PRIVATE_ROOMS {
             rooms.open_playground().await.unwrap();
         }
         assert!(matches!(
             rooms.open_playground().await,
-            Err(RoomError::TooManyRooms { max_rooms: MAX_PLAYGROUNDS })
+            Err(RoomError::TooManyRooms { max_rooms: MAX_PRIVATE_ROOMS })
+        ));
+        assert!(matches!(
+            rooms.open_private(PrivateRoom::Map(ZoneId::from("ashen_road"))).await,
+            Err(RoomError::TooManyRooms { max_rooms: MAX_PRIVATE_ROOMS })
         ));
         rooms.get_or_create_room(LobbyId::new_v4(), None).await.unwrap();
         rooms.get_or_create_room(SANDBOX_ROOM_ID, None).await.unwrap();

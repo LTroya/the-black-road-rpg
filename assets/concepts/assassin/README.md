@@ -24,13 +24,53 @@ All three sources are 1024 × 1536 transparent PNGs. The coordinates below use z
 
 The 2688 × 1520 lineup places all three figures at y = 1398. The hero and evolution each measure 1150 pixels from hair to soles. The boss measures 1340 pixels from ear tips to claws. The [game abilities](../../../data/abilities.toml) appear in Q, W, E, R order from left to right across the two rows of the sheet.
 
+## Playable forms
+
+[Play Left diagonal](https://blackroad.brokenbutfine.xyz/heroes?class=assassin&animation=Attack_Offhand) · [Play Shadow Dance on the evolution](https://blackroad.brokenbutfine.xyz/heroes?class=assassin&form=evolution&animation=Shadow_Dance) · [All animations and timing](../../characters/ANIMATIONS.md#assassin)
+
+Pause on frame 8 of the second basic and press **V** to compare the short left dagger. The gallery shows the full Shadow Dance gesture. Use the playground to check the purple effect during a confirmed strike.
+
+[Open the playground](https://blackroad.brokenbutfine.xyz/playground?class=assassin) · [Jackal in 3D](../../characters/assassin/assassin_3d_preview.png) · [Jackal Prince in 3D](../../characters/assassin_evolution/assassin_evolution_3d_preview.png)
+
+**Previous build.** Both forms thrust with the right hand, cut up with the right and cut down with the left. The third attack used the return from the Higgsfield Charged Slash motion.
+
+**Web test build.** The Jackal and Jackal Prince now alternate **right → left → right**. Hold a target through three attacks. Press **V** during a wind-up to carry the current blade, trail and pending contact into the other form. **W** still plays Eviscerate.
+
+## Approved basic attack reference
+
+[Watch the Jackal three-hit study](jackal_three_hit_v2.mp4) · [Base rig](../../characters/assassin/character.py) · [Jackal Prince](../../characters/assassin_evolution/character.py)
+
+**Approved choreography.** The curved main blade stays on the right and the shorter straight dagger on the left. Both forms stay grounded and face the target. A spin could belong to a future skill.
+
+| Hit | Pose and transition | Contact in the study | Contact in its own clip |
+|---|---|---|---|
+| 1 · Right | Push off the rear foot, drive the curved blade forward and keep the short dagger up. Land balanced, ready to move or bring the left shoulder forward. | Frame 8 · 0.27 s | Frame 8 |
+| 2 · Left | Cut diagonally down across the body with the short dagger. Sink through the knees. Keep the right wrist clear and let the low stance lead either to guard or the finisher. | Frame 30 · 1.00 s | Frame 8 |
+| 3 · Right | Bring the curved blade over the shoulder for a compact downward cut. Absorb the stop with the lead knee and recover the original high–low guard. | Frame 54 · 1.80 s | Frame 9 |
+
+Frames start at zero at 30 fps. The 2.30 s edit shows the transitions. The playable clips are `Attack_Thrust`, `Attack_Offhand` and `Attack_Slash` in order. Each needs a separate confirmed basic. Running can take over on frames 12, 12 and 13 respectively. After hit two the low stance can unwind to guard without a third event.
+
+**Verified locally.** The [dual-blade checks](../../../client-godot/tests/run_tests.gd) check each knife's mesh, grip, tip, crimson trail and contact frame independently of the clip name. The [speed checks](../../characters/README.md#basic-attacks-at-different-speeds) include **Shadow Dance** starting and expiring. At level 100 the normal 17-tick gap fell to 14 ticks during the buff. Its purple effect appears on resolution even if a confirmed lunge occupies the arms. Captured snapshots reproduced the overlap in both orders and on a shared tick. Each popup now coincides with its own dagger.
+
+## Shadow Dance visibility study
+
+**[Live in the web playground](https://blackroad.brokenbutfine.xyz/playground?class=assassin).** Try **R** as the short left dagger rises. The purple ground rings and motes ease down to **40% of their usual opacity** as the crimson trail appears. The same burst keeps fading through recovery, so it cannot brighten again and suggest a second hit. The purple tint on the hero shows the buff for its full duration, leaving the space above the head clear.
+
+Switch **Rings** off with **Shift+C** to hide both Shadow Dance ground circles. The purple tint and motes remain visible with **VFX** enabled. Toggling the circles back on during the burst resumes the fade at its current point.
+
+The [effect style](../../../client-godot/scripts/world/ability_vfx.gd) selects the left grip and opacity. The [blade trail](../../../client-godot/scripts/world/blade_trail.gd) reads the equipped tip’s parent and the clip’s trail window. Both forms use the same rule. A right-hand strike alone leaves the burst at full strength.
+
+For comparison, replay the same fight at normal playground zoom and then close up. Check the dagger just before frame 8, the single flash at contact and the fade on the way back to guard. At level 10 the study resolves **R** on the same tick as the left swing. At level 100 it resolves three ticks earlier. Switching forms with **V** should preserve the fade and contact.
+
 ## Dual wielding
+
+The paired slash below is an earlier blade-size study. Use the three-hit study above for basic attack choreography.
 
 [Watch the paired slash at full and quarter speed](drafts/dual_slash_test.mp4). The left side uses the original matching crescents. The right side tests a curved main blade at 82% of its original length along the shaft and a straight offhand blade at 34%. The proportions approximate the Jackal illustration. Both play the same 24 frames from `Attack_DualSlash` at the same point in time, first from the game angle and then from a three-quarter view. The right hand cuts at frame 9, followed by the left at frame 14.
 
-The test used the [current Blender source](../../characters/assassin/character.py) in memory, retaining the two hand sockets and existing guard, arm and torso poses. For each setup, 403 poses were sampled at half-frame intervals across idle, run, slash, dual slash, hit, death and the Shadowstep lunge. Triangle intersection checks on the posed blade surfaces found no contact with each other or the body and clothing meshes in those samples. The guards and grips were excluded.
+This early test used the previous Blender model with its original hand sockets and guard, arm and torso poses. For each setup, 403 poses were sampled at half-frame intervals across idle, run, slash, dual slash, hit, death and the Shadowstep lunge. Triangle intersection checks on the posed blade surfaces found no contact with each other or the body and clothing meshes in those samples. The guards and grips were excluded.
 
-The new illustration is still a 2D concept. The game export is unchanged. Recheck the final costume and weapon meshes during clip transitions, especially the offhand near the shoulder and the longer blade near the knees.
+For the playable pair, the [current rig](../../characters/assassin/character.py) binds each dagger to its own hand socket. When editing a transition, check clearance at the offhand shoulder and along the knees.
 
 ## Image sources
 

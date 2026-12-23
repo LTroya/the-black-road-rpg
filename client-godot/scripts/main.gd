@@ -53,8 +53,6 @@ const ROOM_GOODBYE_TEXT := {
 const PENDING_WALK_SECS := 15.0
 ## Bosses farther than this from the hero don't take over the top bar.
 const BOSS_BAR_RANGE := 45.0
-## Ranged auto-attack bolt (presentation only; abilities keep their own vfx_id styles).
-const RANGED_BOLT_COLOR := Color(0.62, 0.8, 1.0)
 const DOT_POPUP_COLOR := Color(0.72, 0.5, 1.0)
 const BAKED_CLASSES_PATH := "res://data/classes.json"
 const PRODUCTION_WS_URL := "wss://blackroad.brokenbutfine.xyz/ws"
@@ -83,6 +81,8 @@ var online_panel: OnlinePanel = null
 var character_window: CharacterWindow = null
 var travel_menu: TravelMenu = null
 var playground: PlaygroundHUD = null
+var _map_slug := ""
+var _map_error_sent := false
 var _return_to_mock := false
 ## `Welcome.waypoint` of the current zone (`{}` = no stone) and its dais.
 var _waypoint: Dictionary = {}
@@ -113,8 +113,10 @@ const MAP_REFRESH_SECS := 0.1
 
 
 func _ready() -> void:
-	var practice_launch := OS.has_feature("web") or OS.get_cmdline_user_args().has("--playground")
-	zone_manager.ensure_zone_loaded("playground" if practice_launch else ZoneManager.DEFAULT_ZONE_ID)
+	_map_slug = _get_cli_arg_value("--map=")
+	var practice_launch := _map_slug.is_empty() and (OS.has_feature("web") or OS.get_cmdline_user_args().has("--playground"))
+	if _map_slug.is_empty():
+		zone_manager.ensure_zone_loaded("playground" if practice_launch else ZoneManager.DEFAULT_ZONE_ID)
 	input_controller.camera = iso_camera.get_camera()
 	hud.set_available_classes(_load_class_choices())
 
@@ -136,7 +138,9 @@ func _ready() -> void:
 	var wire_fmt := GameTransport.WireFormat.MSGPACK if cli_fmt == "msgpack" else GameTransport.WireFormat.JSON
 	hud.set_default_ws_url(initial_url)
 
-	if practice_launch:
+	if not _map_slug.is_empty():
+		_start_map(initial_url, wire_fmt)
+	elif practice_launch:
 		_start_playground(_get_cli_arg_value("--class="), 10)
 	elif not force_mock and (is_exported_build or not cli_ws.is_empty() or not env_url.is_empty()):
 		_connect_websocket(initial_url, wire_fmt, hud.get_hello_options())
@@ -154,9 +158,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if key.ctrl_pressed or key.meta_pressed or key.alt_pressed:
 			return
 		match key.keycode:
+			KEY_V:
+				playground.toggle_form()
+				get_viewport().set_input_as_handled()
 			KEY_C:
 				if playground.ready_to_play:
-					_set_practice_hud(not hud.visible)
+					if key.shift_pressed:
+						playground.toggle_rings()
+					else:
+						_set_practice_hud(not hud.visible)
 					get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
 				if not hud.visible:
@@ -174,6 +184,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	match key.keycode:
+		KEY_F:
+			if not key.ctrl_pressed and not key.alt_pressed and not key.meta_pressed and _use_site():
+				get_viewport().set_input_as_handled()
 		KEY_I:
 			_toggle_character_window()
 			get_viewport().set_input_as_handled()
@@ -210,7 +223,10 @@ func _cancel_pending_walks() -> void:
 
 
 func _start_pending_walk() -> void:
-	_walk_expires_at = Time.get_ticks_msec() / 1000.0 + PENDING_WALK_SECS
+	# The corner of a large zone can be more than 100 metres from its stone.
+	var speed := maxf(1.0, float(_descriptors.get(_local_entity_id, {}).get("move_speed", 5.0)))
+	var allowance := zone_manager.half_extent * 2.0 / speed + 3.0
+	_walk_expires_at = Time.get_ticks_msec() / 1000.0 + maxf(PENDING_WALK_SECS, allowance)
 
 
 func _process(delta: float) -> void:
@@ -220,6 +236,7 @@ func _process(delta: float) -> void:
 		_cancel_pending_walks()
 	_update_waypoint_proximity()
 	_update_altar_proximity()
+	zone_manager.update_sightline(_entities.get(_local_entity_id))
 	_map_timer += delta
 	if _map_timer >= MAP_REFRESH_SECS:
 		_map_timer = 0.0
@@ -272,6 +289,8 @@ func _wire_hud() -> void:
 	hud.toggle_camera_lock_requested.connect(func() -> void: iso_camera.set_camera_locked(not iso_camera.camera_locked))
 	hud.online_requested.connect(_toggle_online_panel)
 	hud.character_window_requested.connect(_toggle_character_window)
+	hud.site_requested.connect(_use_site)
+	hud.map_walk_requested.connect(_walk_from_map)
 
 
 ## Layer 1 account / lobby / economy windows. The API base URL can be overridden for local dev
@@ -320,8 +339,34 @@ func _setup_online() -> void:
 	online_panel.lobby_changed.connect(func(l: Dictionary) -> void: character_window.set_lobby(l))
 	online_panel.enter_world_requested.connect(_enter_online_world)
 	control_plane.session_changed.connect(func(_account: Dictionary) -> void: _refresh_account_label())
-	if not OS.has_feature("headless") and not OS.has_feature("web"):
+	if _map_slug.is_empty() and not OS.has_feature("headless") and not OS.has_feature("web"):
 		control_plane.restore_session()
+
+
+## A private map uses the ordinary world, combat, inventory and travel controls.
+## The only opening choice sent to the server is a temporary hero.
+func _start_map(base_url: String, wire_format: GameTransport.WireFormat) -> void:
+	var catalog := PlaygroundHUD.read_catalog()
+	var roster: Array = catalog.get("roster", [])
+	var hero := PlaygroundHUD.find_hero(roster, _get_cli_arg_value("--class="))
+	if hero.is_empty():
+		push_error("Map launch requires the baked hero catalog.")
+		_map_error("catalog")
+		return
+	hud.show_map_controls(catalog.get("spells", {}))
+	hud.map_guide_requested.connect(func() -> void: _web_message("guide", _map_slug))
+	hud.map_hero_requested.connect(func() -> void: _web_message("choose", _map_slug))
+	hud.map_travel_requested.connect(use_waypoint)
+	character_window.show_run_inventory()
+	var hello := {"display_name": hero.label, "class_id": hero.id, "level": _get_cli_arg_value("--level=").to_int()}
+	_connect_websocket(base_url.trim_suffix("/") + "/maps/" + _map_slug.uri_encode(), wire_format, hello)
+
+
+func _map_error(reason: String) -> void:
+	if _map_slug.is_empty() or _map_error_sent:
+		return
+	_map_error_sent = true
+	_web_message("error", reason)
 
 
 func _start_playground(class_id: String, level: int) -> void:
@@ -346,6 +391,7 @@ func _start_playground(class_id: String, level: int) -> void:
 	playground.reconnect_requested.connect(_connect_playground)
 	playground.skill_clicked.connect(_practice_skill_clicked)
 	playground.effects_toggled.connect(_set_practice_effects)
+	playground.rings_toggled.connect(_set_practice_rings)
 	playground.command_requested.connect(func(command: Dictionary) -> void:
 		if not ws_transport.send_intent(Protocol.intent_playground(command)):
 			playground.disconnected("Connection lost. Open a fresh room to continue."))
@@ -388,6 +434,14 @@ func _set_practice_hud(shown: bool) -> void:
 		entity.show_markers(shown)
 
 
+func _set_practice_rings(enabled: bool) -> void:
+	for entity in _entities.values():
+		entity.show_selection_ring = enabled
+	for child in vfx_root.get_children():
+		if child is AbilityVfx:
+			child.show_cosmetic_rings(enabled)
+
+
 func _set_practice_effects(enabled: bool) -> void:
 	for entity in _entities.values():
 		entity.show_status_effects = enabled
@@ -399,7 +453,14 @@ func _set_practice_effects(enabled: bool) -> void:
 func _practice_skill_clicked(slot: String) -> void:
 	# The cursor is over the HUD. Aim at the selection instead of the floor beneath the button.
 	var target: WorldEntity = _entities.get(_selected_entity_id)
-	if target == null or target == _entities.get(_local_entity_id):
+	var hero: WorldEntity = _entities.get(_local_entity_id)
+	var aim := str(hero.ability_for_slot(slot).get("target_type", "")) if hero != null else ""
+	if aim == "single_enemy" and (target == null or not target.is_hostile() or target.hp <= 0):
+		for entity in _entities.values():
+			if entity.is_hostile() and entity.hp > 0:
+				target = entity
+				break
+	if target == null or (target == hero and aim != "single_ally"):
 		target = _practice_target()
 	if target != null:
 		_on_cast_ability_requested(slot, target.entity_id, target.position)
@@ -407,14 +468,18 @@ func _practice_skill_clicked(slot: String) -> void:
 		_on_cast_ability_requested(slot, 0, _entities[_local_entity_id].position)
 
 
-func _practice_target(fallen := false) -> WorldEntity:
+func _practice_target(fallen := false, allies_only := false) -> WorldEntity:
 	for entity in _entities.values():
+		if allies_only and entity.is_hostile():
+			continue
 		if entity.entity_id != _local_entity_id and (entity.hp <= 0) == fallen:
 			return entity
 	return null
 
 
 func _toggle_online_panel() -> void:
+	if not _map_slug.is_empty():
+		return
 	if online_panel.visible:
 		online_panel.visible = false
 	else:
@@ -466,7 +531,8 @@ func _connect_websocket(url: String, wire_format: GameTransport.WireFormat, hell
 	_refresh_account_label()
 	_active_transport = ws_transport
 	hud.set_connection_state(false, "Connecting...", false)
-	hud.push_combat_log("[color=#7fb8ff]Connecting to %s (%s)...[/color]" % [url, "MsgPack" if wire_format == GameTransport.WireFormat.MSGPACK else "JSON"])
+	if _map_slug.is_empty():
+		hud.push_combat_log("[color=#7fb8ff]Connecting to %s (%s)...[/color]" % [url, "MsgPack" if wire_format == GameTransport.WireFormat.MSGPACK else "JSON"])
 	ws_transport.connect_to_endpoint(url, wire_format, hello_options)
 
 
@@ -503,7 +569,8 @@ func _on_transport_connected(endpoint: String, transport: GameTransport) -> void
 		return
 	var is_mock := (transport == mock_transport)
 	hud.set_connection_state(true, transport.get_transport_label(), is_mock)
-	hud.push_combat_log("[color=#5ee28a]Connected:[/color] %s" % endpoint)
+	if _map_slug.is_empty():
+		hud.push_combat_log("[color=#5ee28a]Connected:[/color] %s" % endpoint)
 
 
 func _on_transport_disconnected(reason: String, transport: GameTransport) -> void:
@@ -512,6 +579,7 @@ func _on_transport_disconnected(reason: String, transport: GameTransport) -> voi
 	hud.set_connection_state(false, "Disconnected", false)
 	hud.push_combat_log("[color=#e88a68]Disconnected:[/color] %s" % reason)
 	character_window.in_live_room = false
+	_map_error("connection")
 	if playground != null:
 		_set_practice_hud(true)
 		playground.disconnected("Disconnected. Open a new private room to continue.")
@@ -521,6 +589,7 @@ func _on_transport_error(message: String, transport: GameTransport) -> void:
 	if transport != _active_transport:
 		return
 	hud.set_connection_state(false, "Connection Error", false)
+	_map_error("connection")
 	hud.push_combat_log("[color=#ff6464]Connection error:[/color] %s" % message)
 	if playground != null:
 		_set_practice_hud(true)
@@ -529,6 +598,14 @@ func _on_transport_error(message: String, transport: GameTransport) -> void:
 
 func _on_server_error(code: String, message: String, transport: GameTransport) -> void:
 	if transport != _active_transport:
+		return
+	if not _map_slug.is_empty() and (_local_entity_id == 0 or ROOM_GOODBYE_TEXT.has(code)):
+		_map_error("full" if code == "too_many_rooms" else "connection")
+		return
+	# The target can die or despawn while an attack is in flight. Keep the
+	# current selection, boss warnings and encounter result intact.
+	if code == "invalid_attack_target":
+		hud.push_combat_log("That target is no longer available.")
 		return
 	if playground != null:
 		if not playground.ready_to_play or ROOM_GOODBYE_TEXT.has(code):
@@ -585,8 +662,9 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 	character_window.in_live_room = true
 	var zone_id := str(welcome.get("zone_id", ZoneManager.DEFAULT_ZONE_ID))
 	zone_manager.ensure_zone_loaded(zone_id)
-	zone_manager.set_obstacles(welcome.get("obstacles", []))
-	hud.set_zone_name(zone_id)
+	zone_manager.apply_layout(welcome)
+	hud.set_zone_name(zone_manager.display_name)
+	hud.set_full_map_visible(false)
 
 	var entities_list: Array = welcome.get("entities", [])
 	for desc in entities_list:
@@ -599,6 +677,8 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 		hud.set_xp_progress(local_desc["xp"])
 	if local_ent != null:
 		iso_camera.set_follow_target(local_ent)
+		if not _map_slug.is_empty():
+			hud.set_map_skills(local_ent)
 		hud.update_player_vitals(local_ent)
 	if playground != null:
 		var setup: Dictionary = welcome.get("playground", {})
@@ -615,10 +695,18 @@ func _on_welcome_received(welcome: Dictionary, transport: GameTransport) -> void
 	_set_waypoint(welcome.get("waypoint", {}))
 	_set_altars(welcome.get("altars", []))
 	hud.set_quests(welcome.get("quests", []))
+	if playground == null:
+		# The map can open before the first periodic marker update, including after travel.
+		_refresh_maps()
+	if not _map_slug.is_empty() and local_ent != null:
+		_web_message("ready", _map_slug)
 
 	var hz := int(welcome.get("tick_rate_hz", 30))
 	_snapshot_clock.set_tick_rate(hz)
-	hud.push_combat_log("[color=#9ec5fe]Joined %s as entity #%d (%d Hz)[/color]" % [zone_id, _local_entity_id, hz])
+	if _map_slug.is_empty():
+		hud.push_combat_log("[color=#9ec5fe]Joined %s as entity #%d (%d Hz)[/color]" % [zone_id, _local_entity_id, hz])
+	elif previous_hero == 0:
+		hud.push_combat_log("[color=#f4d35e]Your private run has begun.[/color] Loot lasts until you leave.")
 
 
 func _on_entity_spawned(descriptor: Dictionary, transport: GameTransport) -> void:
@@ -649,7 +737,7 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	var zone_id := str(snapshot.get("zone_id", ZoneManager.DEFAULT_ZONE_ID))
 	if zone_id != zone_manager.current_zone_id:
 		zone_manager.ensure_zone_loaded(zone_id)
-	hud.set_zone_name(zone_id)
+		hud.set_zone_name(zone_manager.display_name)
 
 	var entities_data: Array = snapshot.get("entities", [])
 	if _local_entity_id == 0 and not entities_data.is_empty():
@@ -675,24 +763,29 @@ func _on_snapshot_received(snapshot: Dictionary, transport: GameTransport) -> vo
 	if local_ent != null:
 		iso_camera.set_follow_target(local_ent)
 	input_controller.hero = local_ent
-	var boss := _zone_boss()
 	var events: Array = snapshot.get("events", [])
+	# Ability damage arrives before its `ability_resolved`; remember whose hits belong
+	# to a cast so they share its contact and never start a basic swing.
+	_ability_casters_this_tick.clear()
+	for ev in events:
+		if typeof(ev) == TYPE_DICTIONARY and str(ev.get("type", "")) == "ability_resolved":
+			var id := int(ev.get("caster", 0))
+			_ability_casters_this_tick[id] = int(_ability_casters_this_tick.get(id, 0)) + 1
+	for ev in events:
+		if typeof(ev) == TYPE_DICTIONARY:
+			_handle_combat_event(ev)
+	# Keep the target frame and boss bar through the finishing hit.
+	var selected: WorldEntity = _entities.get(_selected_entity_id)
+	if selected != null and selected.is_hostile() and selected.displayed_hp() <= 0.0:
+		_on_select_entity_requested(0)
+	var boss := _zone_boss()
 	if playground != null:
-		playground.update_combat(local_ent, _entities.get(_selected_entity_id), boss, events)
+		playground.update_combat(local_ent, _entities.get(_selected_entity_id), boss)
 	else:
 		hud.update_player_vitals(local_ent)
 		hud.update_target_vitals(_entities.get(_selected_entity_id, null))
 		hud.update_party(_party_members())
 		hud.update_boss_bar(boss, str(_boss_phases.get(boss.entity_id, "")) if boss != null else "")
-	# Ability damage arrives before its `ability_resolved`; remember those casters so only true
-	# auto-attacks get the ranged bolt.
-	_ability_casters_this_tick.clear()
-	for ev in events:
-		if typeof(ev) == TYPE_DICTIONARY and str(ev.get("type", "")) == "ability_resolved":
-			_ability_casters_this_tick[int(ev.get("caster", 0))] = true
-	for ev in events:
-		if typeof(ev) == TYPE_DICTIONARY:
-			_handle_combat_event(ev)
 
 
 ## The nearest living boss to the hero (the boss bar follows it).
@@ -703,9 +796,12 @@ func _zone_boss() -> WorldEntity:
 	var best: WorldEntity = null
 	var best_dist := INF if playground != null else BOSS_BAR_RANGE
 	for ent in _entities.values():
-		if not is_instance_valid(ent) or ent.rank != "boss" or ent.hp <= 0.0:
+		if not is_instance_valid(ent) or ent.rank != "boss" or ent.displayed_hp() <= 0.0:
 			continue
 		var d: float = ent.global_position.distance_to(hero.global_position)
+		# Keep the entrance clear until the party approaches a resting boss.
+		if not _map_slug.is_empty() and d > iso_camera.zoom_distance and ent.hp >= ent.max_hp:
+			continue
 		if d <= best_dist:
 			best_dist = d
 			best = ent
@@ -742,6 +838,7 @@ func _get_or_spawn_entity(eid: int, raw_ent: Dictionary) -> WorldEntity:
 	var role := _resolve_visual_role(eid, desc)
 	var label := str(desc.get("display_name", ""))
 	node.show_nameplate = playground == null or desc.get("rank", "") != "boss"
+	node.show_selection_ring = playground == null or playground.rings_enabled
 	node.configure(eid, role, label, str(desc.get("visual_rig_id", "")), str(desc.get("rank", "")))
 	if playground != null and not hud.visible:
 		node.show_markers(false)
@@ -755,6 +852,7 @@ func _despawn_entity(eid: int) -> void:
 	if _entities.has(eid):
 		var stale: WorldEntity = _entities[eid]
 		if is_instance_valid(stale):
+			stale.trigger_cast_interrupted()
 			stale.queue_free()
 		_entities.erase(eid)
 	_descriptors.erase(eid)
@@ -781,53 +879,154 @@ func _resolve_visual_role(eid: int, desc: Dictionary) -> WorldEntity.VisualRole:
 			return WorldEntity.VisualRole.DUMMY
 
 
+func _queue_damage(ev: Dictionary) -> void:
+	var source: WorldEntity = _entities.get(int(ev.get("source", 0)))
+	var target: WorldEntity = _entities.get(int(ev.get("target", 0)))
+	var target_instance := target.get_instance_id() if target != null else 0
+	if source == null or bool(ev.get("periodic", false)):
+		_present_damage(ev, target_instance)
+		return
+	var basic := not _ability_casters_this_tick.has(source.entity_id)
+	if basic:
+		source.trigger_attack_feedback()
+	if target == null:
+		_present_damage(ev, 0)
+		return
+	target.wait_for_impact(float(ev.get("amount", 0.0)))
+	if basic:
+		source.at_impact(_present_attack.bind(ev, source.get_instance_id(), target_instance))
+	else:
+		source.at_impact(_present_damage.bind(ev, target_instance, true))
+
+
+func _present_attack(ev: Dictionary, source_instance: int, target_instance: int) -> void:
+	var source: WorldEntity = _entities.get(int(ev.source))
+	var target: WorldEntity = _entities.get(int(ev.target))
+	if target == null or target.get_instance_id() != target_instance:
+		return
+	if source == null or source.get_instance_id() != source_instance:
+		_present_damage(ev, target_instance, true)
+		return
+	var feedback := _present_damage.bind(ev, target_instance, true)
+	source.present_attack(vfx_root, target, feedback, playground == null or playground.effects_enabled)
+
+
+func _present_damage(ev: Dictionary, target_instance: int, queued: bool = false) -> void:
+	var tgt_id := int(ev.get("target", 0))
+	var tgt_ent: WorldEntity = _entities.get(tgt_id)
+	# A reset or zone change can reuse an entity id while a strike is pending.
+	if target_instance != 0 and (tgt_ent == null or tgt_ent.get_instance_id() != target_instance):
+		return
+	_record_practice_event(ev)
+	var amount := float(ev.get("amount", 0.0))
+	var is_crit := bool(ev.get("is_crit", false))
+	var blocked := float(ev.get("blocked", 0.0))
+
+	var periodic := bool(ev.get("periodic", false))
+	if tgt_ent != null:
+		tgt_ent.trigger_hit_feedback(is_crit, not periodic, amount if queued else 0.0)
+		var popup_txt := ("CRIT %d!" % roundi(amount)) if is_crit else ("-%d" % roundi(amount))
+		if blocked > 0.5:
+			popup_txt += " (%d blk)" % roundi(blocked)
+		var absorbed := float(ev.get("absorbed", 0.0))
+		if absorbed > 0.5:
+			popup_txt += " (%d absorbed)" % roundi(absorbed)
+		var col := Color(1.0, 0.78, 0.22) if is_crit else Color(1.0, 0.34, 0.28)
+		if periodic:
+			col = DOT_POPUP_COLOR
+		hud.spawn_floating_text(iso_camera.get_camera(), tgt_ent.get_head_world_position(), popup_txt, col, is_crit)
+
+	var tgt_name := tgt_ent.display_name if tgt_ent != null else "#%d" % tgt_id
+	var crit_tag := " [color=#ffd166](CRIT!)[/color]" if is_crit else ""
+	var blk_tag := (" [color=#9ec5fe](%d blocked)[/color]" % roundi(blocked)) if blocked > 0.5 else ""
+	var verb := "%s withers for" % tgt_name if periodic else "Hit %s for" % tgt_name
+	hud.push_combat_log("[color=#ff756b]%s %d[/color]%s%s" % [verb, roundi(amount), crit_tag, blk_tag])
+
+
+func _present_healing(ev: Dictionary, target_instance: int) -> void:
+	var target: WorldEntity = _entities.get(int(ev.get("target", 0)))
+	if target == null or target.get_instance_id() != target_instance:
+		return
+	_record_practice_event(ev)
+	var amount := roundi(float(ev.get("amount", 0)))
+	hud.spawn_floating_text(iso_camera.get_camera(), target.get_head_world_position(),
+			"+%d" % amount, Color(0.32, 0.96, 0.52), false)
+	hud.push_combat_log("[color=#58e88a]Healed %s for +%d[/color]" % [target.display_name, amount])
+
+
+func _present_resolution(ev: Dictionary, caster_instance: int) -> void:
+	var caster: WorldEntity = _entities.get(int(ev.get("caster", 0)))
+	if caster_instance != 0 and (caster == null or caster.get_instance_id() != caster_instance):
+		return
+	_record_practice_event(ev)
+	if playground != null and not playground.effects_enabled:
+		return
+	var vfx_id := str(ev.get("vfx_id", ""))
+	var origin := Protocol.vec2_from_dict(ev.get("origin", {}))
+	var at := Protocol.vec2_from_dict(ev.get("pos", {}))
+	var radius := float(ev.get("radius", 0.0))
+	var info := caster.ability_by_id(str(ev.get("ability_id", ""))) if caster != null else {}
+	var aim := str(info.get("target_type", ""))
+	var art := AbilityVfx.style_for(vfx_id).has("art")
+	var target_positions: Array = []
+	var allies: Array = []
+	for tid in ev.get("targets", []):
+		var t: WorldEntity = _entities.get(int(tid), null)
+		if t == null:
+			continue
+		if aim in ["single_enemy", "single_ally"]:
+			at = t.spell_focus(origin) if art else t.global_position
+		if not art:
+			target_positions.append(t.global_position)
+		elif t.is_hostile():
+			target_positions.append(t.weapon_contact(origin))
+		else:
+			allies.append(t.global_position)
+	if aim in ["cone", "skillshot_line"]:
+		var direction := origin.direction_to(at)
+		if direction.is_zero_approx() and caster != null:
+			direction = caster.global_basis.z.normalized()
+		var reach := float(info.get("range", 0.0))
+		if aim == "cone":
+			radius = maxf(radius, reach)
+		at = origin + direction * maxf(radius, reach)
+	var fx := AbilityVfx.spawn_resolved(
+		vfx_root,
+		vfx_id,
+		origin,
+		at,
+		radius,
+		target_positions,
+		caster.get_cast_origin() if caster != null and caster.is_ranged_attacker() else Vector3.INF,
+		caster.blade_cut_weight if caster != null else Callable(),
+		allies
+	)
+	if playground != null:
+		fx.show_cosmetic_rings(playground.rings_enabled)
+
+
+func _record_practice_event(ev: Dictionary) -> void:
+	if playground != null and _entities.has(_local_entity_id):
+		playground.record_event(ev, _entities[_local_entity_id])
+
+
 func _handle_combat_event(ev: Dictionary) -> void:
 	var ev_type := str(ev.get("type", ""))
-	var cam := iso_camera.get_camera()
-
+	if ev_type not in ["damage_dealt", "healing_done", "ability_resolved"]:
+		_record_practice_event(ev)
 	match ev_type:
 		"damage_dealt":
-			var src_id := int(ev.get("source", 0))
-			var tgt_id := int(ev.get("target", 0))
-			var amount := float(ev.get("amount", 0.0))
-			var is_crit := bool(ev.get("is_crit", false))
-			var blocked := float(ev.get("blocked", 0.0))
-
-			var periodic := bool(ev.get("periodic", false))
-
-			var src_ent: WorldEntity = _entities.get(src_id, null)
-			var tgt_ent: WorldEntity = _entities.get(tgt_id, null)
-			# A damage-over-time tick is the curse eating the target, not a new swing or shot.
-			if src_ent != null and not periodic:
-				src_ent.trigger_attack_feedback()
-				if tgt_ent != null and src_ent.is_ranged_attacker() and not _ability_casters_this_tick.has(src_id) and (playground == null or playground.effects_enabled):
-					AbilityVfx.spawn_bolt(vfx_root, src_ent.get_cast_origin(), tgt_ent.get_head_world_position() - Vector3.UP * 0.5, RANGED_BOLT_COLOR)
-			if tgt_ent != null:
-				tgt_ent.trigger_hit_feedback(is_crit, not periodic)
-				var popup_txt := ("CRIT %d!" % roundi(amount)) if is_crit else ("-%d" % roundi(amount))
-				if blocked > 0.5:
-					popup_txt += " (%d blk)" % roundi(blocked)
-				var absorbed := float(ev.get("absorbed", 0.0))
-				if absorbed > 0.5:
-					popup_txt += " (%d absorbed)" % roundi(absorbed)
-				var col := Color(1.0, 0.78, 0.22) if is_crit else Color(1.0, 0.34, 0.28)
-				if periodic:
-					col = DOT_POPUP_COLOR
-				hud.spawn_floating_text(cam, tgt_ent.get_head_world_position(), popup_txt, col, is_crit)
-
-			var tgt_name := tgt_ent.display_name if tgt_ent != null else "#%d" % tgt_id
-			var crit_tag := " [color=#ffd166](CRIT!)[/color]" if is_crit else ""
-			var blk_tag := (" [color=#9ec5fe](%d blocked)[/color]" % roundi(blocked)) if blocked > 0.5 else ""
-			var verb := "%s withers for" % tgt_name if periodic else "Hit %s for" % tgt_name
-			hud.push_combat_log("[color=#ff756b]%s %d[/color]%s%s" % [verb, roundi(amount), crit_tag, blk_tag])
+			_queue_damage(ev)
 
 		"healing_done":
-			var tgt_id := int(ev.get("target", 0))
-			var amount := float(ev.get("amount", 0.0))
-			var tgt_ent: WorldEntity = _entities.get(tgt_id, null)
-			if tgt_ent != null:
-				hud.spawn_floating_text(cam, tgt_ent.get_head_world_position(), "+%d" % roundi(amount), Color(0.32, 0.96, 0.52), false)
-			hud.push_combat_log("[color=#58e88a]Healed #%d for +%d[/color]" % [tgt_id, roundi(amount)])
+			var source: WorldEntity = _entities.get(int(ev.get("source", 0)))
+			var target: WorldEntity = _entities.get(int(ev.get("target", 0)))
+			if target != null:
+				var heal := _present_healing.bind(ev, target.get_instance_id())
+				if source != null and _ability_casters_this_tick.has(source.entity_id):
+					source.at_impact(heal)
+				else:
+					heal.call()
 
 		"ability_cast_started":
 			var caster_id := int(ev.get("caster", 0))
@@ -835,32 +1034,26 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var caster: WorldEntity = _entities.get(caster_id, null)
 			var info: Dictionary = caster.ability_by_id(ability_id) if caster != null else {}
 			if caster != null:
-				caster.trigger_cast_feedback(ability_id)
+				caster.trigger_cast_feedback(ability_id, AbilityVfx.overlaps_melee(info))
 			var cast_time := float(ev.get("cast_time_secs", 0.0))
 			if cast_time > 0.0 and not info.is_empty() and (playground == null or playground.effects_enabled):
 				_clear_cast_vfx(caster_id, false)
-				var at := _cast_target_world_pos(ev.get("target", {}), caster)
-				_cast_vfx[caster_id] = AbilityVfx.spawn_cast(vfx_root, str(info.get("vfx_id", "")), at, float(info.get("radius", 0.0)), cast_time)
+				_cast_vfx[caster_id] = _spawn_windup(caster, info, ev.get("target", {}), cast_time)
 			hud.push_combat_log("[color=#c5a3ff]Cast %s[/color]" % str(info.get("display_name", ability_id)))
 
 		"ability_resolved":
 			var caster_id := int(ev.get("caster", 0))
 			_clear_cast_vfx(caster_id, false)
-			if playground != null and not playground.effects_enabled:
-				return
-			var target_positions: Array = []
-			for tid in ev.get("targets", []):
-				var t: WorldEntity = _entities.get(int(tid), null)
-				if t != null:
-					target_positions.append(t.global_position)
-			AbilityVfx.spawn_resolved(
-				vfx_root,
-				str(ev.get("vfx_id", "")),
-				Protocol.vec2_from_dict(ev.get("origin", {})),
-				Protocol.vec2_from_dict(ev.get("pos", {})),
-				float(ev.get("radius", 0.0)),
-				target_positions
-			)
+			var remaining := int(_ability_casters_this_tick.get(caster_id, 0)) - 1
+			if remaining > 0:
+				_ability_casters_this_tick[caster_id] = remaining
+			else:
+				_ability_casters_this_tick.erase(caster_id)
+			var caster: WorldEntity = _entities.get(caster_id)
+			if caster != null and not AbilityVfx.overlaps_melee(ev):
+				caster.at_impact(_present_resolution.bind(ev, caster.get_instance_id()))
+			else:
+				_present_resolution(ev, 0)
 
 		"cast_interrupted":
 			var caster_id := int(ev.get("caster", 0))
@@ -911,6 +1104,8 @@ func _handle_combat_event(ev: Dictionary) -> void:
 
 		"stat_points_updated":
 			if int(ev.get("entity", 0)) == _local_entity_id:
+				if not _map_slug.is_empty() and character_window.live_points.is_empty() and int(ev.get("stat_points", 0)) > 0:
+					hud.push_combat_log("[color=#f4d35e]Press I[/color] to spend your %d stat points." % int(ev.stat_points))
 				character_window.set_live_points(ev)
 
 		"sandbox_bag_updated":
@@ -971,6 +1166,8 @@ func _handle_combat_event(ev: Dictionary) -> void:
 			var zone_name := str(ev.get("display_name", ev.get("zone_id", "")))
 			var saved := bool(ev.get("saved", false))
 			var footnote := "Saved to your hero: travel here from any waypoint" if saved else "Sandbox hero: discoveries are not saved"
+			if not _map_slug.is_empty():
+				footnote = "Press T at the blue stone to travel."
 			hud.show_loot_toast("Waypoint discovered", [[zone_name, Color(0.5, 0.86, 1.0)]], footnote)
 			hud.push_combat_log("[color=#7fd4ff]Waypoint discovered: %s[/color]" % zone_name)
 
@@ -1054,6 +1251,8 @@ func _on_loot_dropped(ev: Dictionary) -> void:
 		return
 	var saved := bool(ev.get("saved", false))
 	var footnote := "Saved to your hero — appears in your bags shortly (I)" if saved else "Sandbox: in your bag (I) to try on — not saved"
+	if not _map_slug.is_empty():
+		footnote = "Press I to equip items for this run."
 	hud.show_loot_toast("Loot from %s" % (source.display_name if source != null else "the fallen"), lines, footnote)
 	var names: PackedStringArray = []
 	for entry in lines:
@@ -1099,7 +1298,7 @@ func _set_waypoint(waypoint: Variant) -> void:
 	_waypoint_stone = null
 	if _waypoint.is_empty():
 		return
-	_waypoint_stone = WaypointStone.new()
+	_waypoint_stone = zone_manager.create_waypoint()
 	_waypoint_stone.name = "WaypointStone"
 	vfx_root.add_child(_waypoint_stone)
 	_waypoint_stone.position = _waypoint.get("pos", Vector3.ZERO)
@@ -1278,7 +1477,9 @@ func _on_attack_move_requested(world_pos: Vector3) -> void:
 
 ## Feeds the minimap and the full map: the zone layout and every entity as a marker.
 func _refresh_maps() -> void:
-	hud.set_map_zone(_zone_title(zone_manager.current_zone_id), zone_manager.obstacles, _waypoint, _altars)
+	hud.set_map_zone(zone_manager.display_name, zone_manager.obstacles,
+			_waypoint, _altars, zone_manager.map_texture, zone_manager.half_extent, zone_manager.sites)
+	hud.show_site_prompt(_current_site(), _online_join.is_empty())
 	var markers: Array = []
 	for eid in _entities.keys():
 		var ent: WorldEntity = _entities[eid]
@@ -1293,22 +1494,47 @@ func _refresh_maps() -> void:
 	hud.set_map_markers(markers)
 
 
-static func _zone_title(zone_id: String) -> String:
-	return zone_id.replace("_", " ").capitalize()
+func _walk_from_map(destination: Vector3) -> void:
+	input_controller.set_attack_move_armed(false)
+	_on_move_to_requested(destination)
+
+
+func _current_site() -> Dictionary:
+	if character_window.visible or online_panel.visible or travel_menu.visible or hud.is_full_map_visible():
+		return {}
+	var hero: WorldEntity = _entities.get(_local_entity_id)
+	if hero == null or hero.hp <= 0.0:
+		return {}
+	return zone_manager.nearby_site(hero)
+
+
+func _use_site() -> bool:
+	var site := _current_site()
+	if site.is_empty():
+		return false
+	if site.service == "training":
+		for actor: WorldEntity in _entities.values():
+			if actor.visual_role == WorldEntity.VisualRole.DUMMY and actor.position.distance_to(site.pos) < 1.0:
+				_on_select_entity_requested(actor.entity_id)
+				_on_attack_entity_requested(actor.entity_id)
+				return true
+		return false
+	if _online_join.is_empty():
+		hud.show_announcement(site.display_name, "%s\nUse a saved hero to access this service." % site.hint, UiKit.GOLD, 4.0)
+	else:
+		character_window.open_service(site.service)
+	return true
 
 
 func _on_attack_entity_requested(entity_id: int) -> void:
 	if _active_transport == null or not _active_transport.is_transport_connected():
 		return
-	if entity_id == _local_entity_id:
-		return
-	if playground != null and _entities.has(entity_id) and _entities[entity_id].visual_role == WorldEntity.VisualRole.ALLY:
+	var ent: WorldEntity = _entities.get(entity_id)
+	if ent == null or not ent.is_hostile() or ent.hp <= 0.0:
 		return
 	_cancel_pending_walks()
 	_active_transport.send_intent(Protocol.intent_attack_entity(entity_id))
-	var ent: WorldEntity = _entities.get(entity_id, null)
-	if ent != null:
-		_spawn_click_indicator(ent.global_position, Color(0.98, 0.30, 0.24, 0.95))
+	_spawn_click_indicator(ent.global_position, Color(0.98, 0.30, 0.24, 0.95))
 
 
 func _on_stop_requested() -> void:
@@ -1359,13 +1585,13 @@ func _on_cast_ability_requested(slot: String, hovered_entity_id: int, ground_pos
 		var patient: WorldEntity = _entities.get(hovered_entity_id)
 		if patient == null:
 			patient = _entities.get(_selected_entity_id)
-		if patient == null or (patient.hp <= 0) != dead:
-			patient = _practice_target(dead)
+		if patient == null or patient.is_hostile() or (patient.hp <= 0) != dead:
+			patient = _practice_target(dead, true)
 		if patient != null:
 			hovered_entity_id = patient.entity_id
 	var aims_at_ground := str(info.get("target_type", "")) in ["ground_aoe", "cone", "skillshot_line"]
 	var target: Dictionary
-	if hovered_entity_id > 0 and hovered_entity_id != _local_entity_id:
+	if hovered_entity_id > 0 and (hovered_entity_id != _local_entity_id or info.get("target_type") == "single_ally"):
 		target = Protocol.cast_target_entity(hovered_entity_id)
 	elif not aims_at_ground and _selected_entity_id > 0 and _selected_entity_id != _local_entity_id:
 		target = Protocol.cast_target_entity(_selected_entity_id)
@@ -1415,16 +1641,22 @@ func _spawn_click_indicator(world_pos: Vector3, color: Color) -> void:
 	ind.setup(world_pos, color)
 
 
-func _cast_target_world_pos(target: Variant, caster: WorldEntity) -> Vector3:
+func _spawn_windup(caster: WorldEntity, info: Dictionary, target: Variant, duration: float) -> AbilityVfx:
 	var t: Dictionary = target if typeof(target) == TYPE_DICTIONARY else {}
+	var at := caster.global_position
+	var focus := Callable()
 	match str(t.get("kind", "")):
 		"entity":
 			var ent: WorldEntity = _entities.get(int(t.get("entity_id", 0)), null)
 			if ent != null:
-				return ent.global_position
+				at = ent.global_position
+				if info.get("target_type") in ["single_enemy", "single_ally"]:
+					# Track this instance, even when it moves during a long cast.
+					focus = ent.spell_focus.bind(caster.global_position)
 		"point":
-			return Protocol.vec2_from_dict(t.get("pos", {}))
-	return caster.global_position if caster != null else Vector3.ZERO
+			at = Protocol.vec2_from_dict(t.get("pos", {}))
+	return AbilityVfx.spawn_cast(vfx_root, str(info.get("vfx_id", "")), at,
+			float(info.get("radius", 0.0)), duration, focus)
 
 
 func _clear_cast_vfx(caster_id: int, animate: bool) -> void:

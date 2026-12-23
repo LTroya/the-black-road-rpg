@@ -8,11 +8,21 @@ The selected Mage is the Night Elf in option D. His star and the burning meteor 
 - **[Star Eater](star_eater.png)** is an undead sorcerer who swallowed a star. The four points of the Seer’s silver brooch become the cage around its molten heart. The orbit on the boss’s staff lies broken.
 - **[Starfall Archmage](starfall_archmage.png)** keeps the same face, hair, scarf, orange sash and stance. The ice prongs join to form a diamond around the meteor, and a gold ring traces its orbit.
 
+## Playable forms
+
+[Play Ice Lance](https://blackroad.brokenbutfine.xyz/heroes?class=mage&animation=Ice_Lance) · [Play Meteor Strike on the evolution](https://blackroad.brokenbutfine.xyz/heroes?class=mage&form=evolution&animation=Meteor_Strike) · [All animations and timing](../../characters/ANIMATIONS.md#mage)
+
+Compare the quick release of Ice Lance on frame 9 with the longer wind-up of Meteor Strike on frame 33. Press **V** to check the orbit around the evolved staff.
+
+[Open the playground](https://blackroad.brokenbutfine.xyz/playground?class=mage) · [Glacier Seer in 3D](../../characters/magician/magician_3d_preview.png) · [Starfall Archmage in 3D](../../characters/magician_evolution/magician_evolution_3d_preview.png)
+
+Press **V** to switch forms mid-action. Watch the star over his right hand as he casts Ice Lance with **E**. The evolved staff also has a moving orbit around the meteor.
+
 ## Scale and assets
 
 The original 1024 × 1536 transparent PNGs supply the [gallery artwork](../../../crates/control-plane/resources/images/codex/rig_magician/). The 2688 × 1520 lineup aligns the soles at y = 1398. Both playable forms stand 1150 pixels from the top of the hair to the ground. The Star Eater stands 1340 pixels tall with its crown. The [art catalog](../../../crates/control-plane/resources/images/codex/catalog.json) connects the gallery to the existing [Magician class](../../../data/classes.toml).
 
-The [spell sheet](abilities.png) shows Frost Nova and Meteor Strike on the top row, Ice Lance and Arcane Overload below. The [ability catalog](../../../data/abilities.toml) supplies the actual effects. The new forms are visual concepts.
+The [spell sheet](abilities.png) shows Frost Nova and Meteor Strike on the top row, Ice Lance and Arcane Overload below. The [ability catalog](../../../data/abilities.toml) supplies the actual effects.
 
 ## Image prompts
 

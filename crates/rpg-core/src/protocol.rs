@@ -1128,6 +1128,13 @@ pub enum ServerMessage {
         /// Titan altars in the zone.
         #[serde(default)]
         altars: Vec<AltarView>,
+        /// World-to-chart projection and the service points available in this zone.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        zone_name: String,
+        #[serde(default = "crate::navigation::default_half_extent")]
+        half_extent: f32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sites: Vec<crate::world::TownSite>,
         /// The zone's solid scenery, exactly as the server collides against it; clients draw
         /// one prop per obstacle (by `kind`).
         #[serde(default)]

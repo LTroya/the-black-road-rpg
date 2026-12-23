@@ -35,13 +35,16 @@ async fn the_gallery_has_the_live_class_hotbars(app: Application) {
         .equals("classes.rig_spartan_warlord.abilities.0.cooldown", 5.0)
         .equals("classes.rig_spartan_warlord.abilities.0.cost", 15.0);
 
-    app.get("/heroes?class=cleric&form=evolution")
+    app.get("/heroes?class=cleric&form=evolution&animation=Holy_Mend")
         .await
         .assert_inertia()
         .component("Heroes")
         .equals("classes.rig_cleric.role", "Healer")
         .equals("classes.rig_cleric.resource", "Mana")
         .has_count("classes.rig_cleric.abilities", 4)
+        .equals("classes.rig_cleric.abilities.0.name", "Dawn Sanctuary")
+        .equals("classes.rig_cleric.abilities.2.name", "Purifying Light")
+        .equals("classes.rig_cleric.abilities.2.vfx_id", "vfx_purify")
         .equals("classes.rig_cleric.abilities.3.id", "cleric_rebirth")
         .has("classes.rig_cleric.abilities.3.description");
 

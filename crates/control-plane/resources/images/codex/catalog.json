@@ -4,6 +4,25 @@
         "label": "Spartan",
         "rig": "rig_spartan_warlord",
         "sigil": "helmet",
+        "attacks": {
+            "Attack_Thrust": {
+                "name": "Driving thrust",
+                "note": "The sword drives forward past the shield. Watch the point lower as the arm returns to guard."
+            },
+            "Attack_Rising": {
+                "name": "Rising cut",
+                "note": "The lead boot stays planted as the sword sweeps up. The shortened return keeps the point close to the body."
+            },
+            "Attack_Slash": {
+                "name": "Overhead cut",
+                "note": "The third strike comes down from above the shoulder. Compare it with the wider arc of Phalanx Strike."
+            }
+        },
+        "framing": {
+            "front": 3.3,
+            "side": 4.7,
+            "height": 3.06
+        },
         "forms": {
             "hero": {
                 "name": "Spartan Warrior",
@@ -47,10 +66,25 @@
         "label": "Cleric",
         "rig": "rig_cleric",
         "sigil": "sun",
+        "attacks": {
+            "Attack_Cast": {
+                "name": "Light cast",
+                "note": "The left hand releases the light while the right steadies the staff. Compare the sleeves as the hand draws back."
+            },
+            "Attack_Slash": {
+                "name": "Staff sweep",
+                "note": "An alternate close-range sweep with the staff. The basic attack in combat is a ranged cast."
+            }
+        },
+        "framing": {
+            "front": 1.9,
+            "side": 2.4,
+            "height": 2.65
+        },
         "forms": {
             "hero": {
                 "name": "Dawn Cleric",
-                "summary": "A healer who marks allies with light, chains healing through the party and brings fallen companions back into the fight.",
+                "summary": "She blesses the ground beneath her party, turning the same light that heals allies against their enemies. Strike a marked foe to recover mana, or bring a fallen companion back with Rebirth.",
                 "detail": "Two ivory wings cradle a floating turquoise teardrop. The open space around the crystal keeps its shape clear at a distance.",
                 "subject": "Wings of Mercy",
                 "focus": [16, 10.5, 3.15]
@@ -90,6 +124,21 @@
         "label": "Mage",
         "rig": "rig_magician",
         "sigil": "star",
+        "attacks": {
+            "Attack_Cast": {
+                "name": "Star cast",
+                "note": "The right hand carries the floating star forward. Follow the staff in the left hand as the shoulders turn."
+            },
+            "Attack_Slash": {
+                "name": "Staff sweep",
+                "note": "An alternate close-range sweep with the staff. The basic attack in combat is a ranged cast."
+            }
+        },
+        "framing": {
+            "front": 2.3,
+            "side": 2.85,
+            "height": 2.76
+        },
         "forms": {
             "hero": {
                 "name": "Glacier Seer",
@@ -136,6 +185,21 @@
         "label": "Archer",
         "rig": "rig_ranger",
         "sigil": "bow",
+        "attacks": {
+            "Attack_Cast": {
+                "name": "Bow shot",
+                "note": "Watch the string follow the drawing hand. The arrow leaves on frame 12 and the next one is in hand by frame 21."
+            },
+            "Attack_Slash": {
+                "name": "Bow sweep",
+                "note": "This alternate motion sweeps with the bow grip. The basic attack in combat is the bow shot."
+            }
+        },
+        "framing": {
+            "front": 2.25,
+            "side": 2.9,
+            "height": 2.78
+        },
         "forms": {
             "hero": {
                 "name": "Trail Trapper",
@@ -185,6 +249,25 @@
         "label": "Assassin",
         "rig": "rig_assassin",
         "sigil": "daggers",
+        "attacks": {
+            "Attack_Thrust": {
+                "name": "Right lunge",
+                "note": "The curved right blade leads the lunge while the short dagger stays high."
+            },
+            "Attack_Offhand": {
+                "name": "Left diagonal",
+                "note": "The short left dagger cuts down across the body. The hips settle low before the return to guard."
+            },
+            "Attack_Slash": {
+                "name": "Right overhead",
+                "note": "The curved blade comes over the right shoulder for the third strike. Watch both hands settle back into guard."
+            }
+        },
+        "framing": {
+            "front": 2.85,
+            "side": 4.05,
+            "height": 2.8
+        },
         "forms": {
             "hero": {
                 "name": "Jackal",
@@ -232,6 +315,21 @@
         "label": "Warlock",
         "rig": "rig_warlock",
         "sigil": "bloom",
+        "attacks": {
+            "Attack_Cast": {
+                "name": "Bloom cast",
+                "note": "Watch the flower over the left hand as the orc shifts his weight into the cast. The right hand anchors the staff."
+            },
+            "Attack_Slash": {
+                "name": "Staff sweep",
+                "note": "An alternate close-range blow with the staff. The basic attack in combat is a ranged cast."
+            }
+        },
+        "framing": {
+            "front": 2.12,
+            "side": 3.25,
+            "height": 2.78
+        },
         "forms": {
             "hero": {
                 "name": "Blight Keeper",

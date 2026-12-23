@@ -8,6 +8,11 @@ signal start_mock_requested(hello_options: Dictionary)
 signal hero_class_changed(hello_options: Dictionary)
 signal disconnect_requested()
 signal playground_requested()
+signal map_guide_requested()
+signal map_hero_requested()
+signal map_travel_requested()
+signal map_walk_requested(destination: Vector3)
+signal site_requested()
 ## Potion belt button `index` (0-3) was clicked.
 signal consumable_slot_clicked(index: int)
 signal ability_slot_clicked(slot: String)
@@ -25,8 +30,14 @@ const TOAST_SECS := 5.5
 
 var _floating_layer: Control = null
 var _hud_root: Control = null
+var _top_bar: PanelContainer
+var _desktop_rows: VBoxContainer
+var _control_hint: Label
+var _map_run := false
+var _map_spells: Dictionary = {}
 var _minimap: ZoneMap = null
 var _full_map: ZoneMap = null
+var _site_prompt: Button
 var _attack_move_hint: Label = null
 var _status_label: Label = null
 var _zone_label: Label = null
@@ -108,6 +119,57 @@ func show_game_controls(shown: bool) -> void:
 	_hud_root.visible = shown
 
 
+## The map is already connected to the wiki's server. Replace the desktop
+## connection form with navigation and the normal world actions.
+func show_map_controls(spells: Dictionary) -> void:
+	_map_run = true
+	_map_spells = spells
+	_desktop_rows.hide()
+	_top_bar.offset_bottom = 62
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 12)
+	_top_bar.add_child(controls)
+	if OS.has_feature("web"):
+		var guide := UiKit.button("‹  Map guide")
+		guide.pressed.connect(func() -> void: map_guide_requested.emit())
+		controls.add_child(guide)
+		var choose := UiKit.button("Change hero")
+		choose.tooltip_text = "Leave this run and choose a new hero"
+		choose.pressed.connect(func() -> void: map_hero_requested.emit())
+		controls.add_child(choose)
+	_zone_label = UiKit.label("", 18, UiKit.GOLD)
+	_zone_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_zone_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	controls.add_child(_zone_label)
+	controls.add_child(UiKit.label("Solo  ·  Unsaved", 14, UiKit.MUTED))
+	var trail := UiKit.button("Map  [M]")
+	trail.pressed.connect(toggle_full_map)
+	controls.add_child(trail)
+	var travel := UiKit.button("Travel  [T]")
+	travel.pressed.connect(func() -> void: map_travel_requested.emit())
+	controls.add_child(travel)
+	var hero := UiKit.button("Hero  [I]")
+	hero.pressed.connect(func() -> void: character_window_requested.emit())
+	controls.add_child(hero)
+	_lock_btn.reparent(controls)
+	_control_hint.text = "Right-click to move or attack  ·  S to stop  ·  Q W E R for skills"
+	for potion in _belt_buttons:
+		potion.custom_minimum_size = Vector2(85, 48)
+		potion.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func set_map_skills(hero: WorldEntity) -> void:
+	for slot in _ability_buttons:
+		var btn: Button = _ability_buttons[slot]
+		var info := hero.ability_for_slot(slot)
+		btn.visible = not info.is_empty()
+		if btn.visible:
+			btn.custom_minimum_size = Vector2(89, 48)
+			btn.add_theme_constant_override("icon_max_width", 38)
+			btn.add_theme_font_size_override("font_size", 13)
+			PlaygroundHUD.style_skill(btn, info, _map_spells, hero.resource_type)
+
+
 func clear_floating_text() -> void:
 	UiKit.clear(_floating_layer)
 
@@ -179,9 +241,9 @@ func set_connection_state(connected: bool, label: String, is_mock: bool = false)
 		_status_label.add_theme_color_override("font_color", Color(0.92, 0.38, 0.34))
 
 
-func set_zone_name(zone_id: String) -> void:
+func set_zone_name(zone_title: String) -> void:
 	if _zone_label != null:
-		_zone_label.text = "Zone: %s" % zone_id
+		_zone_label.text = zone_title if _map_run else "Zone: %s" % zone_title
 
 
 func set_telemetry(tick: int, snap_hz: float, fps: int, entity_count: int, rtt_ms: int = -1) -> void:
@@ -254,10 +316,12 @@ func update_hotbar(entity: WorldEntity) -> void:
 		var remaining := float(entity.cooldowns.get(slot, 0.0))
 		var affordable := entity.resource + 0.01 >= float(info.get("resource_cost", 0.0))
 		var name_text := str(info.get("display_name", ""))
-		btn.text = "%s\n%s" % [slot.to_upper(), ("%.1fs" % remaining) if remaining > 0.0 else name_text]
+		var caption := str(roundi(float(info.resource_cost))) if _map_run and btn.icon != null else name_text
+		btn.text = "%s\n%s" % [slot.to_upper(), ("%.1fs" % remaining) if remaining > 0.0 else caption]
 		btn.disabled = remaining > 0.0
 		btn.modulate = Color(1, 1, 1) if affordable else Color(1.0, 0.55, 0.55)
-		btn.tooltip_text = "%s · cost %d · cd %.0fs" % [name_text, roundi(float(info.get("resource_cost", 0.0))), float(info.get("cooldown_secs", 0.0))]
+		if not _map_run:
+			btn.tooltip_text = "%s · cost %d · cd %.0fs" % [name_text, roundi(float(info.get("resource_cost", 0.0))), float(info.get("cooldown_secs", 0.0))]
 
 	_update_belt(entity)
 
@@ -312,7 +376,8 @@ func update_target_vitals(entity: WorldEntity) -> void:
 	_target_name_label.text = entity.display_name
 	var friendly := entity.visual_role == WorldEntity.VisualRole.LOCAL_PLAYER or entity.visual_role == WorldEntity.VisualRole.ALLY
 	set_bar_color(_target_hp_bar, Color(0.20, 0.76, 0.40) if friendly else Color(0.82, 0.22, 0.20))
-	set_bar(_target_hp_bar, entity.max_hp, entity.hp, fresh)
+	var health := entity.displayed_hp()
+	set_bar(_target_hp_bar, entity.max_hp, health, fresh)
 	var has_res := friendly and entity.max_resource > 1.0
 	_target_res_wrap.visible = has_res
 	if has_res:
@@ -320,9 +385,9 @@ func update_target_vitals(entity: WorldEntity) -> void:
 		set_bar_color(_target_res_bar, WorldEntity.resource_color(entity.resource_type))
 		_target_res_text.text = "%s  %d / %d" % [WorldEntity.resource_name(entity.resource_type), roundi(entity.resource), roundi(entity.max_resource)]
 	_target_hp_text.text = "%d / %d  (%.0f%%)" % [
-		roundi(entity.hp),
+		roundi(health),
 		roundi(entity.max_hp),
-		100.0 * clampf(entity.hp / maxf(1.0, entity.max_hp), 0.0, 1.0),
+		100.0 * clampf(health / maxf(1.0, entity.max_hp), 0.0, 1.0),
 	]
 
 	if entity.active_statuses.is_empty():
@@ -708,6 +773,18 @@ func _build_maps(root: Control) -> void:
 	_minimap.offset_bottom = 92.0 + MINIMAP_SIZE
 	root.add_child(_minimap)
 
+	_site_prompt = UiKit.button("")
+	_site_prompt.name = "SitePrompt"
+	_site_prompt.hide()
+	_site_prompt.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_site_prompt.offset_left = -156
+	_site_prompt.offset_right = 156
+	_site_prompt.offset_top = -225
+	_site_prompt.offset_bottom = -185
+	_site_prompt.add_theme_color_override("font_color", UiKit.GOLD)
+	_site_prompt.pressed.connect(func() -> void: site_requested.emit())
+	root.add_child(_site_prompt)
+
 	_full_map = ZoneMap.new()
 	_full_map.name = "ZoneMapFull"
 	_full_map.detailed = true
@@ -720,6 +797,10 @@ func _build_maps(root: Control) -> void:
 	_full_map.offset_top = -300.0
 	_full_map.offset_bottom = 300.0
 	_full_map.visible = false
+	_full_map.walk_requested.connect(func(destination: Vector3) -> void:
+		_full_map.hide()
+		map_walk_requested.emit(destination)
+	)
 	root.add_child(_full_map)
 
 	_attack_move_hint = Label.new()
@@ -743,10 +824,24 @@ func _build_maps(root: Control) -> void:
 
 
 ## Zone layout for both maps (after every `Welcome`).
-func set_map_zone(title: String, obstacles: Array, waypoint: Dictionary, altars: Array) -> void:
+func set_map_zone(title: String, obstacles: Array, waypoint: Dictionary, altars: Array,
+		chart: Texture2D = null, half_extent := 40.0, sites: Array = []) -> void:
 	for m in [_minimap, _full_map]:
 		if m != null:
-			m.set_zone(title, obstacles, waypoint, altars)
+			m.set_zone(title, obstacles, waypoint, altars, chart, half_extent, sites)
+
+
+func show_site_prompt(site: Dictionary, guest: bool) -> void:
+	_site_prompt.visible = not site.is_empty()
+	if site.is_empty():
+		return
+	var action := "Visit"
+	if site.service == "training":
+		action = "Attack"
+	elif guest:
+		action = "Inspect"
+	_site_prompt.text = "[F]  %s  ·  %s" % [action, site.display_name]
+	_site_prompt.tooltip_text = site.hint
 
 
 func set_map_markers(markers: Array) -> void:
@@ -788,6 +883,7 @@ func is_attack_move_hint_visible() -> bool:
 
 func _build_top_bar(root: Control) -> void:
 	var bar := PanelContainer.new()
+	_top_bar = bar
 	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	bar.offset_left = 10
 	bar.offset_right = -10
@@ -797,6 +893,7 @@ func _build_top_bar(root: Control) -> void:
 	root.add_child(bar)
 
 	var rows := VBoxContainer.new()
+	_desktop_rows = rows
 	rows.add_theme_constant_override("separation", 4)
 	bar.add_child(rows)
 	var hbox := HBoxContainer.new()
@@ -926,7 +1023,7 @@ func _build_top_bar(root: Control) -> void:
 func update_boss_bar(entity: WorldEntity, phase_text: String = "") -> void:
 	if _boss_panel == null:
 		return
-	var shown := entity != null and entity.hp > 0.0
+	var shown := entity != null and entity.displayed_hp() > 0.0
 	if _boss_panel.visible != shown:
 		_boss_panel.visible = shown
 		_target_panel.offset_top = 166 if shown else 94
@@ -939,8 +1036,9 @@ func update_boss_bar(entity: WorldEntity, phase_text: String = "") -> void:
 	_boss_name_label.text = entity.display_name.to_upper()
 	_boss_phase_label.text = phase_text
 	_boss_phase_label.visible = not phase_text.is_empty()
-	set_bar(_boss_hp_bar, entity.max_hp, entity.hp, fresh)
-	_boss_hp_text.text = "%d / %d  (%.1f%%)" % [roundi(entity.hp), roundi(entity.max_hp), 100.0 * clampf(entity.hp / maxf(1.0, entity.max_hp), 0.0, 1.0)]
+	var health := entity.displayed_hp()
+	set_bar(_boss_hp_bar, entity.max_hp, health, fresh)
+	_boss_hp_text.text = "%d / %d  (%.1f%%)" % [roundi(health), roundi(entity.max_hp), 100.0 * clampf(health / maxf(1.0, entity.max_hp), 0.0, 1.0)]
 
 
 func get_boss_bar_text() -> String:
@@ -1206,6 +1304,7 @@ func _build_combat_log(root: Control) -> void:
 
 	var hint := Label.new()
 	hint.text = "RMB Move/Attack · A+Click Attack-move · S Stop · QWERD Skills · M Map · I Hero · L Online"
+	_control_hint = hint
 	hint.add_theme_font_size_override("font_size", 10)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color", Color(0.62, 0.66, 0.74))

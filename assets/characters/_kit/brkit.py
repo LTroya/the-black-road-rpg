@@ -14,10 +14,14 @@ Run:
 Conventions: character faces -Y, +Z up, character Right = -X, Left = +X, 1 unit = 1 m.
 """
 
+import csv
+import importlib.util
 import math
 import os
 import random
 import sys
+from collections import namedtuple
+from functools import partial
 from itertools import pairwise
 
 import bmesh
@@ -150,6 +154,116 @@ def banded_loft(bm, rings, bands):
     faces[-2].material_index = bands[0]
     faces[-1].material_index = bands[-1]
     return faces
+
+
+def painted_loft(bm, rows, mat_idx=0):
+    """Sweep rings of (position, linear RGB) pairs. Keep paint continuous around each ring."""
+    tint = bm.loops.layers.float_color.get("Tint") or bm.loops.layers.float_color.new("Tint")
+    uv = bm.loops.layers.uv.verify()
+    faces = add_loft(bm, [[co for co, _ in row] for row in rows], mat_idx=mat_idx)
+    n = len(rows[0])
+    # Unroll along the fibre. Keep the two end caps separate from the seam.
+    widths = [sum((co - row[i-1][0]).length for i, (co, _) in enumerate(row)) for row in rows]
+    du = max(widths) / n
+    heights = [0.]
+    for a, b in pairwise(rows):
+        heights.append(heights[-1] + sum((p-q).length for (p,_), (q,_) in zip(a, b))/n)
+    for index, face in enumerate(faces[:-2]):
+        j, i = divmod(index, n)
+        for loop, (r, c) in zip(face.loops, ((j, i), (j, i+1), (j+1, i+1), (j+1, i))):
+            loop[tint] = (*rows[r][c % n][1], 1.)
+            loop[uv].uv = (c*du, heights[r])
+    for cap, row, width in zip(faces[-2:], (reversed(rows[0]), rows[-1]), (widths[0], widths[-1])):
+        for i, (loop, (_, color)) in enumerate(zip(cap.loops, row)):
+            loop[tint] = (*color, 1.)
+            a = math.tau*i/n
+            loop[uv].uv = (math.cos(a)*width/math.tau, -width + math.sin(a)*width/math.tau)
+    return faces
+
+
+def shade_paint(parts, radius):
+    """Bake short-range occlusion into bind-space Tint. Keep luminous parts bright in creases."""
+    from mathutils.bvhtree import BVHTree
+
+    meshes = [obj.data for obj, _role in parts.values()]
+    points, polygons = [], []
+    for mesh in meshes:
+        offset = len(points)
+        points.extend(v.co for v in mesh.vertices)
+        polygons.extend([offset + i for i in face.vertices] for face in mesh.polygons)
+    tree = BVHTree.FromPolygons(points, polygons)
+    # Stratified cosine-weighted hemisphere. The same sample pattern keeps builds repeatable.
+    rays = []
+    for i in range(16):
+        r = math.sqrt((i+.5) / 16)
+        rays.append((r*math.cos(i*2.4), r*math.sin(i*2.4), math.sqrt(1-r*r)))
+    for mesh in meshes:
+        colors = mesh.color_attributes["Tint"]
+        mesh.color_attributes.active_color = colors
+        lights = {i for i, mat in enumerate(mesh.materials)
+                  if mat.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value > 0}
+        wash = []
+        for v in mesh.vertices:
+            n = v.normal
+            u = n.orthogonal().normalized()
+            w = n.cross(u)
+            origin = v.co + n * (radius * .016)
+            shade = 0
+            for x, y, z in rays:
+                distance = tree.ray_cast(origin, u*x + w*y + n*z, radius)[3]
+                if distance is not None:
+                    shade += 1. - distance/radius
+            wash.append(1. - .84*shade/len(rays))
+        for face in mesh.polygons:
+            if face.material_index in lights:
+                continue
+            light = 1.04 + .18 * face.normal.z
+            for i in face.loop_indices:
+                k = light * wash[mesh.loops[i].vertex_index]
+                r, g, b, _ = colors.data[i].color
+                colors.data[i].color = (min(1, r*k**1.13), min(1, g*k), min(1, b*k**.76), 1)
+
+
+def pack_paint(parts, size, *, bake):
+    """Pack painted lofts together. Bake their pigment into one portable albedo map for Godot."""
+    objects = [obj for obj, _role in parts.values()]
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in objects:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.select_all(action='SELECT')
+    bpy.ops.uv.pack_islands(rotate=False, margin_method='FRACTION', margin=3/size, shape_method='AABB')
+    bpy.ops.object.mode_set(mode='OBJECT')
+    if not bake:
+        return
+
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.samples = 1
+    atlas = bpy.data.images.new("PaintedAlbedo", width=size, height=size, alpha=False)
+    trees = []
+    for mat in dict.fromkeys(m for obj in objects for m in obj.data.materials):
+        nt = mat.node_tree
+        shader = nt.nodes["Principled BSDF"]
+        pigment = shader.inputs["Base Color"].links[0].from_socket
+        output = nt.nodes["Material Output"].inputs["Surface"]
+        emission = nt.nodes.new("ShaderNodeEmission")
+        nt.links.new(pigment, emission.inputs["Color"])
+        nt.links.new(emission.outputs[0], output)
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = atlas
+        tex.location = (-340, 300)
+        nt.nodes.active = tex
+        trees.append((nt, shader, tex, output, emission))
+    # Bake albedo alone, never the studio lighting or the glow strength.
+    bpy.ops.object.bake(type='EMIT', use_clear=True, margin=3, margin_type='EXTEND')
+    atlas.pack()
+    for nt, shader, tex, output, emission in trees:
+        nt.nodes.remove(emission)
+        nt.links.new(shader.outputs[0], output)
+        nt.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
 
 
 def raised_plate(bm, outline, offset, face, rim, inset=0.12, peak=None):
@@ -377,6 +491,22 @@ def add_tube(bm, path, radii, colors, sides=7):
         rings.append([p + radii[i] * (tangent * math.cos(j * math.tau / sides) +
                                       across * math.sin(j * math.tau / sides)) for j in range(sides)])
     return banded_loft(bm, rings, colors)
+
+
+def sweep_sections(path, reference=(1, 0, 0)):
+    """Parallel-transport frames along a bent path, for carved flutes and asymmetric sections."""
+    points = list(map(Vector, path))
+    u = Vector(reference)
+    previous = None
+    for i, p in enumerate(points):
+        axis = (points[min(i + 1, len(points)-1)] - points[max(i-1, 0)]).normalized()
+        if previous is not None:
+            u = previous.rotation_difference(axis) @ u
+        if abs(u.dot(axis)) > .995:
+            u = axis.orthogonal()
+        u = (u - axis * u.dot(axis)).normalized()
+        yield p, u, axis.cross(u)
+        previous = axis
 
 
 def add_facet(bm, path, across, front, colors, depth=0.014):
@@ -918,6 +1048,68 @@ def assign_single_bone(obj, arm_obj, bone_name):
     vg.add([v.index for v in obj.data.vertices], 1.0, 'REPLACE')
 
 
+def character_spec(name):
+    """Load a character definition. Evolutions can share a base rig and choreography."""
+    path = os.path.join(CHARACTERS_DIR, name, "character.py")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    loader = importlib.util.spec_from_file_location(f"character_{name}", path)
+    spec = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(spec)
+    return spec
+
+
+def import_bind_meshes(path):
+    """Load named, static glTF parts in Blender bind space, retaining UVs and packed maps."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.fspath(path))
+    objects = set(bpy.data.objects) - before
+    if not objects or any(o.type != 'MESH' or o.parent for o in objects):
+        raise ValueError(f"Expected unparented bind meshes in {path}")
+    for obj in objects:
+        if not obj.matrix_world.is_identity:
+            obj.data.transform(obj.matrix_world)
+            obj.matrix_world = Matrix.Identity(4)
+    return {obj.name: obj for obj in objects}
+
+
+def fitted_outfit(path, rig, roles, equipment):
+    """Bind a complete outfit, moving each rigid prop's origin to its socket."""
+    meshes = import_bind_meshes(path)
+    parts = {name: (meshes.pop(name), weights) for name, weights in roles.items()}
+    props = []
+    for name, socket in equipment.items():
+        origin = rig[socket][0]
+        obj = meshes.pop(name)
+        obj.name = "Equip_" + name
+        obj.data.transform(Matrix.Translation(-Vector(origin)))
+        props.append(Prop(obj, socket, origin))
+    if meshes:
+        raise ValueError(f"Unbound meshes in {path}: {list(meshes)}")
+    return {"parts": parts, "props": props}
+
+
+def _skin_by_position(obj, arm_obj, weights, scale):
+    """Paint the same weights on both copies of a UV seam. Godot accepts four influences."""
+    _parent_with_armature(obj, arm_obj)
+    groups = {}
+    for v in obj.data.vertices:
+        values = weights(v.co / scale)
+        if not values or len(values) > 4 or any(w < 0 or not math.isfinite(w) for w in values.values()):
+            raise ValueError(f"{obj.name} vertex {v.index} has invalid weights {values}")
+        total = sum(values.values())
+        if total <= 0:
+            raise ValueError(f"{obj.name} vertex {v.index} has no influence")
+        for name, weight in values.items():
+            if weight == 0:
+                continue
+            if name not in groups:
+                if name not in arm_obj.data.bones:
+                    raise ValueError(f"{obj.name} references unknown bone {name}")
+                groups[name] = obj.vertex_groups.new(name=name)
+            groups[name].add([v.index], weight / total, 'REPLACE')
+
+
 def _skin_torso(obj, arm_obj, t):
     a, b, c, d, e, f = t
     _parent_with_armature(obj, arm_obj)
@@ -997,11 +1189,13 @@ def _skin_skirt(obj, arm_obj, t):
                 groups[bone].add([v.index], weight, 'REPLACE')
 
 
-def bind_parts(arm_obj, parts, skin=None):
-    """parts: {key: (obj, role)}. role: torso | cape | skirt | head | pelvis | upperarm_l | ... | bone:<BoneName>."""
+def bind_parts(arm_obj, parts, skin=None, scale=1.0):
+    """A role is a standard part name, bone:<name> or a bind-position weight function."""
     skin = {**DEFAULT_SKIN, **(skin or {})}
     for key, (obj, role) in parts.items():
-        if role == "torso":
+        if callable(role):
+            _skin_by_position(obj, arm_obj, role, scale)
+        elif role == "torso":
             _skin_torso(obj, arm_obj, skin["torso"])
         elif role == "cape":
             _skin_cape(obj, arm_obj, skin["cape"])
@@ -1015,6 +1209,18 @@ def bind_parts(arm_obj, parts, skin=None):
                 raise ValueError(f"Unknown role '{role}' for part '{key}'")
             bone = _RIGID_ROLES[base] + (f"_{side.upper()}" if side else "")
             assign_single_bone(obj, arm_obj, bone)
+
+
+def group_skin(parts, groups):
+    """Combine skinned pieces that move together. Keep swappable equipment independent."""
+    for name, keys in groups.items():
+        objects = [parts[key][0] for key in keys]
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in objects:
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = objects[0]
+        bpy.ops.object.join()
+        objects[0].name = objects[0].data.name = name
 
 
 class Prop:
@@ -1033,6 +1239,28 @@ def attach_props(arm_obj, props):
         p.obj.rotation_euler = Euler([math.radians(a) for a in p.rotation_deg], 'XYZ')
         bpy.context.view_layer.update()
         assign_single_bone(p.obj, arm_obj, p.socket)
+
+
+def blade_trails(rig, props, clips):
+    """Put a marker at each fitted blade's tip, parented to its grip. The
+    client can trace the actual blade even during a moving or blended attack.
+    """
+    trails = {}
+    for clip, cue in clips.items():
+        socket = cue["socket"]
+        if not 0 <= cue.get("charge", 0) <= cue["start"] < cue["end"]:
+            raise ValueError(f"Invalid blade trail timing for {clip}")
+        prop = next(p for p in props if p.socket == socket)
+        marker = "Tip_" + prop.obj.name
+        if marker not in rig:
+            basis = Euler(tuple(map(math.radians, prop.rotation_deg)), 'XYZ').to_matrix()
+            grip = Vector(rig[socket][0])
+            tip = max((Vector(prop.location) + basis @ v.co for v in prop.obj.data.vertices),
+                      key=lambda point: (point - grip).length_squared)
+            rig[marker] = (tip, tip + (tip - grip).normalized() * .04, socket, False, False)
+        trails[clip] = {k: v for k, v in cue.items() if k != "socket"}
+        trails[clip]["tip"] = marker
+    return trails
 
 
 # ---------------------------------------------------------------------------
@@ -1117,6 +1345,659 @@ class Poser:
                 self.pose(rots, locs)
                 self.key_all(frame)
         return self.push_action(name, 1, keys[-1][0], fn)
+
+
+class ModelPose:
+    """Build a pose in model space, then bake local rotations into the standard kit actions.
+
+    A rotation describes the change from the mesh's rest orientation. Author parents
+    before children. Unspecified bones follow their parent with the bind offset.
+    """
+    def __init__(self, poser, pelvis_offset=(0, 0, 0)):
+        self.poser = poser
+        self.bones = poser.arm.data.bones
+        self.offset = Vector(pelvis_offset) * poser.scale
+        self.rotations = {}
+        self.targets = {}
+        self.sizes = {}
+
+    def rotation(self, bone):
+        if bone is None:
+            return Matrix.Identity(3)
+        if bone.name in self.rotations:
+            return self.rotations[bone.name]
+        return self.rotation(bone.parent)
+
+    def head(self, name):
+        bone = self.bones[name]
+        parent = bone.parent
+        if parent is None:
+            return bone.head_local.copy()
+        delta = self.rotation(parent) @ (bone.head_local - parent.head_local)
+        if name == 'Pelvis':
+            delta += self.offset
+        return self.head(parent.name) + delta
+
+    def aim(self, name, direction):
+        bone = self.bones[name]
+        axis = bone.tail_local - bone.head_local
+        self.rotations[name] = axis.rotation_difference(Vector(direction)).to_matrix()
+
+    def reach(self, upper, lower, target, pole, *, softness=0.0):
+        """Two-bone IK. Optional softness in bind metres eases the joint into extension.
+
+        Leave it at zero for hard contacts such as planted feet. For a swinging
+        weapon, ease out over the last part of the reach and keep a small bend
+        even as the target travels outside the arm's range.
+        """
+        origin = self.head(upper)
+        a, b = self.bones[upper].length, self.bones[lower].length
+        axis = Vector(target) * self.poser.scale - origin
+        margin = 1e-5 * self.poser.scale
+        length = axis.length
+        soft = min(softness * self.poser.scale, min(a, b))
+        if soft > 0:
+            limit = a + b - soft / 8
+            start = limit - soft
+            if length > start:
+                length = limit - soft * math.exp((start - length) / soft)
+        length = min(a + b - margin, max(abs(a - b) + margin, length))
+        axis.normalize()
+        bend = Vector(pole) - axis * axis.dot(Vector(pole))
+        if not axis.length or bend.length < 1e-5:
+            raise ValueError(f"Singular IK target or pole on {upper}")
+        along = (a * a + length * length - b * b) / (2 * length)
+        elbow = axis * along + bend.normalized() * math.sqrt(max(0, a * a - along * along))
+        self.aim(upper, elbow)
+        self.aim(lower, axis * length - elbow)
+
+    def key(self, frame):
+        """Keep the Euler representation continuous through an overhead swing."""
+        for name in self.poser.anim_bones:
+            bone = self.bones[name]
+            pose = self.poser.arm.pose.bones[name]
+            basis = bone.matrix_local.to_3x3()
+            local = basis.transposed() @ self.rotation(bone.parent).transposed() @ self.rotation(bone) @ basis
+            pose.rotation_euler = local.to_euler('XYZ', pose.rotation_euler)
+            pose.location = basis.transposed() @ self.offset if name == 'Pelvis' else (0, 0, 0)
+            # Unconnected accessory bones can move to a model-space point
+            # (e.g. the archer's nock) independently of the hand carrying them.
+            if name in self.targets:
+                delta = self.targets[name] - self.head(name)
+                pose.location = basis.transposed() @ self.rotation(bone.parent).transposed() @ delta
+            if name in self.sizes:
+                pose.scale = (self.sizes[name],) * 3
+                pose.keyframe_insert(data_path="scale", frame=frame)
+        self.poser.key_all(frame)
+
+
+def smooth_rotations(poses, names, passes=1):
+    """Soften quick changes of direction after solving IK, in model space.
+
+    Only filter the requested joints. Preserve the opening and closing
+    poses, root path and contacts. Use quaternion midpoints across angle wraps.
+    """
+    for name in names:
+        curve = [p.rotations[name].to_quaternion() for p in poses]
+        for _ in range(passes):
+            middle = [b.slerp(a.slerp(c, .5), .5) for a, b, c in zip(curve, curve[1:], curve[2:])]
+            curve[1:-1] = middle
+        for pose, q in zip(poses, curve):
+            pose.rotations[name] = q.to_matrix()
+
+
+def sample_targets(keys, frame):
+    """Interpolate equally shaped tuples of IK targets. Stop at each extremum to
+    avoid overshooting planted feet or pushing a prop through its contact point.
+    """
+    if frame <= keys[0][0]:
+        return keys[0][1]
+    if frame >= keys[-1][0]:
+        return keys[-1][1]
+    i = next(k for k in range(len(keys) - 1) if frame <= keys[k + 1][0])
+    left, a = keys[i]
+    right, b = keys[i + 1]
+    prev, before = keys[max(0, i - 1)]
+    after, following = keys[min(i + 2, len(keys) - 1)]
+    span = right - left
+    t = (frame - left) / span
+
+    def tangent(x, y):
+        return 2 * x * y / (x + y) if x * y > 0 else 0.
+
+    def blend(w, x, y, z):
+        if isinstance(x, tuple):
+            return tuple(blend(*values) for values in zip(w, x, y, z, strict=True))
+        speed = (y - x) / span
+        m = tangent((x - w) / (left - prev), speed) if prev < left else 0.
+        n = tangent((z - y) / (after - right), speed) if right < after else 0.
+        return x + (y - x) * t*t*(3 - 2*t) + span * t*(1 - t) * ((1 - t)*m - t*n)
+
+    return blend(before, a, b, following)
+
+
+# One complete right-boot arc. First four frames travel backward at 6.5 m/s
+# to hold contact, then the toe rolls off and the heel folds behind the knee.
+STEP = (
+    (-.375, .132, -7), (-.1583, .116, 0), (.0583, .116, 0), (.275, .146, 8),
+    (.457, .224, 28), (.563, .345, 52), (.616, .459, 69), (.582, .538, 79),
+    (.502, .565, 80), (.374, .542, 74), (.222, .493, 63), (.063, .438, 51),
+    (-.115, .384, 37), (-.296, .342, 21), (-.444, .309, 5), (-.523, .276, -7),
+    (-.534, .242, -13), (-.489, .193, -13),
+)
+BOUNCE = (-.063, -.089, -.096, -.083, -.054, -.022, -.006, -.008, -.03)
+
+
+def fitted_rig(*, spine, arms, legs, cape, back):
+    """Anatomical landmarks measured on the painted bind. Sockets sit inside the grips."""
+    rig = {}
+
+    def chain(names, points, parent, *, connect=False):
+        for name, (head, tail) in zip(names, pairwise(points), strict=True):
+            rig[name] = (head, tail, parent, connect, not name.startswith(("Foot_", "Clavicle_")))
+            parent, connect = name, True
+
+    chain(("Pelvis", "Spine", "Chest", "Neck", "Head"), spine, "Root")
+    chain(("Cape_01", "Cape_02", "Cape_03"), cape, "Chest")
+    top = Vector(spine[-1])
+    rig["Socket_Head"] = (top, top + Vector((0, -.15, 0)), "Head", False, False)
+    rig["Socket_Back"] = (back, Vector(back) + Vector((0, .13, 0)), "Chest", False, False)
+    for side, sign in mirror_sides():
+        shoulder, elbow, wrist, grip = arms[side]
+        origin = (sign * .04, 0, shoulder[2] + .035)
+        tip = Vector(wrist).lerp(Vector(grip), 1.62)
+        chain([f"{bone}_{side}" for bone in ("Clavicle", "UpperArm", "Forearm", "Hand")],
+              [origin, shoulder, elbow, wrist, tip], "Chest")
+        rig["Socket_Hand_" + side] = (grip, Vector(grip) + Vector((0, -.16, 0)), "Hand_" + side, False, False)
+        chain([f"{bone}_{side}" for bone in ("Thigh", "Shin", "Foot")], legs[side], "Pelvis")
+    return rig
+
+
+def ease(start, end, value):
+    t = min(1., max(0., (value - start) / (end - start)))
+    return t * t * (3 - 2 * t)
+
+
+def mix_bones(a, b, t):
+    return {a: 1. - t, b: t}
+
+
+def fitted_limbs(rig):
+    """Project onto each joint bisector so pre-bent arms keep the grip on the hand."""
+    def arm(side):
+        clav, upper, fore, palm = [bone + "_" + side for bone in ("Clavicle", "UpperArm", "Forearm", "Hand")]
+        shoulder, elbow, wrist = (Vector(rig[b][0]) for b in (upper, fore, palm))
+        grip = Vector(rig["Socket_Hand_" + side][0])
+        above, below = (elbow - shoulder).normalized(), (wrist - elbow).normalized()
+        bend = (above + below).normalized()
+        cuff = (below + (grip - wrist).normalized()).normalized()
+
+        def weights(point):
+            hand = ease(-.026, .031, (point - wrist).dot(cuff))
+            if hand and (point - wrist).length < (point - elbow).length:
+                return mix_bones(fore, palm, hand)
+            lift = .78 * ease(.084, -.039, (point - shoulder).dot(above))
+            if lift and (point - shoulder).length < (point - elbow).length:
+                return mix_bones(upper, clav, lift)
+            return mix_bones(upper, fore, ease(-.062, .062, (point - elbow).dot(bend)))
+        return weights
+
+    def leg(side):
+        thigh, shin, boot = [bone + "_" + side for bone in ("Thigh", "Shin", "Foot")]
+        knee, ankle = Vector(rig[shin][0]), Vector(rig[boot][0])
+
+        def weights(point):
+            if point.z < (knee.z + ankle.z) * .5:
+                height = point.z - ankle.z + .18 * (point.y - ankle.y)
+                return mix_bones(boot, shin, ease(-.024, .062, height))
+            return mix_bones(shin, thigh, ease(-.069, .081, point.z - knee.z + .13 * (point.y - knee.y)))
+        return weights
+
+    return {part + "_" + side: factory(side) for part, factory in (("Arm", arm), ("Leg", leg))
+            for side in ("L", "R")}
+
+
+def fitted_torso(rig, *, skirt=0.):
+    waist, ribs, collar = (rig[n][0][2] for n in ("Spine", "Chest", "Neck"))
+
+    def weights(point):
+        x, _, z = point
+        if z <= waist - .048:
+            lift = skirt * ease(waist - .052, waist - .386, z)
+            left = ease(-.092, .092, x)
+            return {"Pelvis": 1 - lift, "Thigh_L": lift * left, "Thigh_R": lift * (1 - left)}
+        if z <= waist + .044:
+            return mix_bones("Pelvis", "Spine", ease(waist - .048, waist + .044, z))
+        if z < ribs:
+            return mix_bones("Spine", "Chest", ease(waist + .044, ribs, z))
+        side = "L" if x > 0 else "R"
+        spread = abs(rig["UpperArm_" + side][0][0])
+        shoulder = .59 * ease(.54 * spread, spread * 1.26, abs(x)) * ease(ribs, collar - .066, z)
+        neck = .42 * ease(collar - .05, collar + .067, z) * ease(.153, .072, abs(x))
+        return {"Chest": 1. - shoulder - neck, "Clavicle_" + side: shoulder, "Neck": neck}
+    return weights
+
+
+def cloak_chain(top, middle, bottom, hem):
+    def weights(point):
+        z = point.z
+        if z > middle:
+            return mix_bones("Chest", "Cape_01", ease(top, middle, z))
+        if z > bottom:
+            return mix_bones("Cape_01", "Cape_02", ease(middle, bottom, z))
+        return mix_bones("Cape_02", "Cape_03", ease(bottom, hem, z))
+    return weights
+
+
+def body_rotation(yaw=0, pitch=0, roll=0):
+    return (Matrix.Rotation(math.radians(yaw), 3, "Z")
+            @ Matrix.Rotation(math.radians(pitch), 3, "X")
+            @ Matrix.Rotation(math.radians(roll), 3, "Y"))
+
+
+def read_motion(path):
+    """Retimed Meshy performance for the trunk and shoulders, in millimetres and degrees."""
+    tracks = {}
+    with path.open(newline="") as source:
+        rows = csv.reader(source)
+        channels = namedtuple("Channels", next(rows)[2:])
+        for name, frame, *values in rows:
+            tracks.setdefault(name, []).append((int(frame), tuple(map(float, values))))
+
+    def sample(keys, frame):
+        return channels(*sample_targets(keys, frame))
+    return {name: partial(sample, keys) for name, keys in tracks.items()}
+
+
+def running_stride(frame, *, width=.129, toe=12., stride=1., lift=1.):
+    """Heel strike, loaded sole, toe roll and recovery over one 18-frame running cycle."""
+    i = frame % len(STEP)
+    phase = math.tau * i / len(STEP)
+    feet = ()
+    for sign, step in ((-1, i), (1, (i + 9) % 18)):
+        y, z, pitch = STEP[step]
+        arc = math.sin(math.pi * max(0, step - 3) / 15) ** 2
+        feet += (sign * (width + .026 * arc), y * stride, .092 + (z - .116) * lift,
+                 -sign * (toe - 6 * arc), pitch * lift)
+    return phase, (-.024 * math.cos(phase - .46), .008 * math.cos(2 * phase - 1.36), BOUNCE[i % 9]), feet
+
+
+class HeroMotion:
+    """Retarget a performance to a fitted rig. Root, gaze, hands, cloth and boots
+    are keyed in model space, independent of the stance in the source sculpture.
+    """
+
+    knee_spread = .31
+
+    def __init__(self, poser, source, *, extra=(), foot_mesh="Leg"):
+        self.poser = poser
+        poser.anim_bones.extend(("Clavicle_R", "Clavicle_L", "Neck", *extra))
+        self.tracks = read_motion(source)
+        self.soles = {}
+        self.grips = {}
+        bones = poser.arm.data.bones
+        for side in ("R", "L"):
+            ankle = bones["Foot_" + side].head_local
+            leg = next(o for o in poser.arm.children if o.name == foot_mesh + "_" + side)
+            self.soles[side] = [(v.co - ankle) / poser.scale for v in leg.data.vertices if v.co.z < ankle.z]
+            self.grips[side] = (bones["Hand_" + side].head_local -
+                                bones["Socket_Hand_" + side].head_local) / poser.scale
+
+    def body(self, m, root, body, feet):
+        hip, yaw, lean, bank, look, nod = body
+        hip += m.hip_yaw
+        yaw += m.chest_yaw
+        lean += m.chest_pitch
+        bank += m.chest_roll
+        look += m.look
+        nod += m.nod
+        p = ModelPose(self.poser, (root[0] + m.shift * .001, root[1], root[2] + m.lift * .001))
+        p.rotations["Pelvis"] = body_rotation(hip, m.hip_pitch, m.hip_roll)
+        p.rotations["Spine"] = body_rotation(.55 * yaw + .45 * hip, .56 * lean + .44 * m.hip_pitch,
+                                            .62 * bank + .38 * m.hip_roll)
+        p.rotations["Chest"] = body_rotation(yaw, lean, bank)
+        p.rotations["Neck"] = body_rotation(.45 * yaw + .55 * look, .46 * lean + .54 * nod, .57 * bank)
+        p.rotations["Head"] = body_rotation(look, nod, .28 * bank + m.tilt)
+        for i, side in enumerate(("R", "L")):
+            x, y, z, toe, tilt = feet[i*5:i*5+5]
+            boot = body_rotation(0, tilt) @ body_rotation(toe)
+            z = max(z, -min(boot[2].dot(point) for point in self.soles[side]))
+            pole = (math.sin(math.radians(toe)) + self.knee_spread * (2*i-1), -1, 0)
+            p.reach("Thigh_" + side, "Shin_" + side, (x, y, z), pole)
+            p.rotations["Foot_" + side] = boot
+        return p
+
+    def reach(self, p, m, side, grip, hand, *, pole=None, softness=.05):
+        """Lead the reach with the clavicle. Distribute forearm twist without
+        changing where the edge, bow or staff points in the character's hands.
+        """
+        sign = -1 if side == "R" else 1
+        advance, raise_arm = ((m.right_forward, m.right_up) if sign == -1 else
+                              (m.left_forward, m.left_up))
+        upper, lower = "UpperArm_" + side, "Forearm_" + side
+        raised = ease(1.08, 1.715, grip[2])
+        forward = ease(.1, .724, p.offset.y / self.poser.scale - grip[1])
+        collar = body_rotation(-sign * (advance + 14 * forward), 0, -sign * (raise_arm + 16 * raised))
+        p.rotations["Clavicle_" + side] = p.rotations["Chest"] @ collar
+        wrist = Vector(grip) + hand @ self.grips[side]
+        if pole is None:
+            pole = (sign, .54 - 1.24 * raised, -.93)
+        p.reach(upper, lower, wrist, pole, softness=softness)
+        rest = p.bones[lower].tail_local - p.bones[lower].head_local
+        axis = (p.head("Hand_" + side) - p.head(lower)).normalized()
+
+        def roll(frame):
+            return (frame @ rest).rotation_difference(axis) @ frame.to_quaternion()
+
+        p.rotations[lower] = roll(p.rotations[upper]).slerp(roll(hand), .57).to_matrix()
+        p.rotations["Hand_" + side] = hand
+
+    def pose(self, m, root, body, right, left, cloth, feet):
+        p = self.body(m, root, body, feet)
+        self.arms(p, m, right, left)
+        top, middle, hem, sway = cloth
+        for i, (pitch, damping) in enumerate(((top, .66), (middle, .32), (hem, .13)), 1):
+            p.rotations[f"Cape_{i:02}"] = body_rotation((body[1] + m.chest_yaw) * damping, pitch,
+                                                       sway * (1.16 - damping))
+        return p
+
+    def secondary(self, poses, clip, looping):
+        """Override for hair, strings, independent sleeves or floating accessories."""
+
+    def trail(self, poses, bone, parent, delay, strength, looping, wind=0):
+        """Drag a loose section behind its attachment. Wrap the history at loop boundaries."""
+        points = [p.head(bone) / self.poser.scale for p in poses]
+        end = len(poses) - 1
+        for t, p in enumerate(poses):
+            frame = p.rotations[parent]
+            past = (t - delay) % end if looping else max(0, t - delay)
+            lag = frame.transposed() @ (points[past] - points[t])
+            gain = strength if looping else strength * ease(end, end - delay, t)
+            p.rotations[bone] = frame @ body_rotation(-gain * math.tanh(6 * lag.x),
+                                                       wind + gain * math.tanh(5 * lag.z + 3 * lag.y))
+
+    def bake(self, clip, length, controls, *, period=0, motion=None, smooth=1):
+        sample = self.tracks[motion or clip]
+
+        def record():
+            poses = [self.pose(sample(t % period if period else t), *controls(t))
+                     for t in range(length + 1)]
+            if smooth and not period:
+                smooth_rotations(poses, ("Spine", "Chest", "Neck", "Head", "Clavicle_R", "Clavicle_L",
+                                          "UpperArm_R", "Forearm_R", "Hand_R",
+                                          "UpperArm_L", "Forearm_L", "Hand_L"), passes=smooth)
+            self.secondary(poses, clip, bool(period))
+            for t, pose in enumerate(poses):
+                pose.key(t)
+        self.poser.push_action(clip, 0, length, record)
+
+    def action(self, clip, keys, **options):
+        def controls(t):
+            root, body, right, left, cloth, feet = sample_targets(keys, t)
+            delay = ease(keys[-1][0], keys[-1][0] - 5, t)
+            mid = sample_targets(keys, t - delay)[4]
+            hem = sample_targets(keys, t - 2 * delay)[4]
+            return root, body, right, left, (cloth[0], mid[1], hem[2], mid[3]), feet
+        self.bake(clip, keys[-1][0], controls, **options)
+
+
+HEM = ("Hem_Front_R", "Hem_Back_R", "Hem_Front_L", "Hem_Back_L")
+SLEEVES = ("Sleeve_R", "Sleeve_L")
+CASTER_CHANNELS = (*HEM, *SLEEVES, "Wisp")
+
+
+def hem_rig(rig, width):
+    for i, name in enumerate(HEM):
+        side = -1 if i < 2 else 1
+        back = -1 if i % 2 == 0 else 1
+        rig[name] = ((side * width * .46, back * .069, .941), (side * width, back * .178, .206),
+                     "Pelvis", False, True)
+
+
+def follow_hem(p, phase, running):
+    # Let the panels span the two boots. The leading knee pushes
+    # forward while the opposite heel lifts the back of the hem.
+    for i, name in enumerate(HEM):
+        side = "R" if i < 2 else "L"
+        front = i % 2 == 0
+        foot = p.head("Foot_" + side) / p.poser.scale
+        knee = p.head("Shin_" + side) / p.poser.scale
+        lift = max(0., foot.z - .111)
+        origin = p.offset / p.poser.scale
+        reach = min(0., min(foot.y + .039, knee.y) - origin.y + .068)
+        back = max(0., foot.y - origin.y - .106)
+        ripple = math.sin(phase * (1 if running else 2) - i * 1.47)
+        motion = reach if front else back
+        billow = (.093 * abs(motion) + .08 * lift) if front else -.032 * lift
+        spread = (.086 * abs(motion) + .057 * lift) * (-1 if i < 2 else 1)
+        offset = Vector((.012 * ripple + spread, motion * (.89 if front else .42),
+                         -.96 * origin.z + billow + .011 * ripple))
+        sweep = motion * (13 if front else 48)
+        if running:
+            # Extend the lower edge ahead of the toe on the swing, then
+            # carry the train clear of the heel as it leaves the ground.
+            sweep += (-13 * ease(-.10, -.34, foot.y) if front else
+                      8 * ease(.13, .42, foot.y))
+        p.rotations[name] = body_rotation(yaw=4 * ripple, pitch=sweep)
+        p.targets[name] = p.head(name) + offset * p.poser.scale
+
+
+def drape_rig(rig, *, palm, hover, width):
+    """Add loose sleeves, four overlapping skirt panels and a focus over the free hand."""
+    hem_rig(rig, width)
+    for side in ("R", "L"):
+        fore = "Forearm_" + side
+        pivot = Vector(rig[fore][0]).lerp(Vector(rig[fore][1]), .69)
+        rig["Sleeve_" + side] = (pivot, pivot + Vector((0, 0, -.34)), fore, False, True)
+    center = Vector(rig["Socket_Hand_" + palm][0]) + Vector((0, 0, hover))
+    rig["Wisp"] = (center, center + Vector((0, 0, .107)), "Hand_" + palm, False, False)
+
+
+def robe_weights(rig, span):
+    torso = fitted_torso(rig)
+
+    def weights(point):
+        if point.z >= .985:
+            return torso(point)
+        free = ease(.985, .595, point.z)
+        left = ease(-span * .67, span * .67, point.x)
+        back = ease(-span * .7, span * .7, point.y)
+        result = {"Pelvis": 1 - free, HEM[0]: free * (1 - left) * (1 - back),
+                  HEM[1]: free * (1 - left) * back, HEM[2]: free * left * (1 - back),
+                  HEM[3]: free * left * back}
+        del result[min(result, key=result.get)]
+        return result
+    return weights
+
+
+def caster_limbs(rig, *, hanging):
+    parts = fitted_limbs(rig)
+
+    def sleeve(side, base, drop):
+        fore, loose = "Forearm_" + side, "Sleeve_" + side
+        elbow = Vector(rig[fore][0])
+        grip = Vector(rig["Socket_Hand_" + side][0])
+        wrist = Vector(rig["Hand_" + side][0])
+        direction = (grip - wrist).normalized()
+
+        def weights(point):
+            fabric = ease(drop + .091, drop - .081, point.z)
+            if fabric >= 1:
+                return {loose: 1.}
+            if point.z > drop and (point - grip).length < (point - elbow).length * .64:
+                hand = ease(-.061, .014, (point - wrist).dot(direction))
+                return mix_bones(fore, "Hand_" + side, hand)
+            w = base(point)
+            return {**{bone: value * (1 - fabric) for bone, value in w.items()}, loose: fabric}
+        return weights
+
+    for side, drop in hanging.items():
+        key = "Arm_" + side
+        parts[key] = sleeve(side, parts[key], drop)
+    return parts
+
+
+def radiant_focus(name, center, *, radius, rays, color, accent, depth=.44):
+    """A cut jewel or a small sunburst with alternating lit and shaded facets."""
+    bm = bmesh.new()
+    origin = Vector(center)
+    front = bm.verts.new(origin + Vector((0, -radius * depth, 0)))
+    rear = bm.verts.new(origin + Vector((0, radius * depth, 0)))
+    rim = []
+    for i in range(rays * 2):
+        a = math.tau * i / (2 * rays)
+        r = radius * (1. if i % 2 == 0 else .387)
+        rim.append(bm.verts.new(origin + Vector((r * math.sin(a), 0, r * math.cos(a)))))
+    for i, v in enumerate(rim):
+        nxt = rim[(i + 1) % len(rim)]
+        bm.faces.new([front, v, nxt]).material_index = i % 2
+        bm.faces.new([rear, nxt, v]).material_index = (i + 1) % 2
+    return build_mesh_obj(name, bm, [
+        make_material(name + "_Core", color, roughness=.28, emission=color, emission_strength=1.65),
+        make_material(name + "_Edge", accent, metallic=.34, roughness=.26, emission=accent, emission_strength=.52),
+    ], smooth_angle=1.)
+
+
+class CasterMotion(HeroMotion):
+    """Grip-led staff motions. A mirrored caster still performs with their own measured limbs."""
+
+    def __init__(self, poser, source, rig, *, staff, extra=()):
+        super().__init__(poser, source, extra=(*CASTER_CHANNELS, *extra))
+        self.sign = -1 if staff == "R" else 1
+        self.staff, self.palm = staff, "L" if staff == "R" else "R"
+        self.length = rig["Socket_Hand_" + staff][0][2]
+        self.hover = rig["Wisp"][0].z - rig["Socket_Hand_" + self.palm][0][2]
+
+    def breathe(self, t, length, guard, spread, gaze):
+        root, body, staff, hand, cloth, feet = guard
+        phase = math.tau * t / length
+        sway, breath = math.sin(phase), .5 - .5 * math.cos(2 * phase)
+        lag = math.sin(2 * phase - .63)
+        look = ease(.14, .36, t / length) * ease(.75, .56, t / length)
+
+        def add(values, *delta):
+            return tuple(v + spread * d for v, d in zip(values, delta, strict=True))
+
+        return (
+            add(root, .023 * sway, -.014 * breath, .012 * lag),
+            add(body, 2 * sway, 3 * sway, 1.7 * breath, -1.8 * sway, gaze * look - 2 * sway, 2 * lag),
+            add(staff, .013 * sway, -.026 * breath, .019 * breath, 2 * lag, 3 * sway, 3 * lag),
+            add(hand, .026 * sway, -.044 * breath, .048 * lag, 6 * sway, 7 * lag, -6 * breath),
+            add(cloth, 3 * breath, 4 * lag, 6 * lag, 4 * sway), feet,
+        )
+
+    def running(self, t, *, width, toe, lift, staff, hand, lean, stride=1.):
+        phase, root, boots = running_stride(t, width=width, toe=toe, lift=lift, stride=stride)
+        swing = -self.sign * math.cos(phase + .27)
+        trail = -self.sign * math.cos(phase - .35)
+        load = math.cos(2 * phase - 1.38)
+        x, y, z, slope, twist, roll = staff
+        a, b, c, turn, pitch, bank = hand
+        return (
+            (-self.sign * root[0], root[1], root[2]), (0, -3, lean, 0, 1, 5),
+            (x + .047 * swing, y + .157 * swing, z - .051 * trail, slope - 13 * trail, twist - 4 * swing, roll),
+            (a - .043 * swing, b - .201 * swing, c + .128 * trail, turn + 8 * trail, pitch + 13 * trail, bank),
+            (17 + 4 * swing, 32 + 5 * load, 47 - 8 * trail, 9 * swing), boots,
+        )
+
+    def reactions(self, guard, *, width, weight):
+        """Recoil, recover and settle on the staff-side knee. Brace against the staff on the way down."""
+        feet = guard[-1]
+        ws, wh = guard[2][0], guard[3][0]
+        high = self.length + .07
+        self.action("Hit", [
+            (0, guard),
+            (4, ((-.05, .064, -.094), (-9, -21, -12, -7, 9, -19),
+                 (ws + .052, -.112, high, -19, 7, 4), (wh + .043, -.194, 1.437, 12, -8, 7),
+                 (0, 19, 28, -8), feet)),
+            (9, ((.032, -.049, -.131), (6, 11, 21, 6, -9, 17),
+                 (ws + .044, -.423, high - .084, 24, -3, -4), (wh - .044, -.494, 1.153, 42, 25, 6),
+                 (22, 31, 42, 7), feet)), (17, guard),
+        ])
+        back = (width, .352, .196, -self.sign * 16, 71)
+        lead = (width, -.327, .095, self.sign * 18, 0)
+        r, l = (back, lead) if self.sign < 0 else (lead, back)
+        kneel = (-r[0], *r[1:], *l)
+        fallen = ((-.033, .049, -.398 * weight), (-3, -8, 44, -7, -10, 63),
+                  (ws + .018, -.412, .441, 76, -11, 5), (wh, -.49, .426, 32, 66, 19),
+                  (28, 44, 59, -6), kneel)
+        self.action("Death", [
+            (0, guard),
+            (6, ((.022, .073, -.059), (4, 17, -15, 4, 13, -28),
+                 (ws + .087, -.126, high + .093, -25, 11, 7), (wh + .089, -.161, 1.446, 29, -13, 14),
+                 (4, 22, 27, 6), feet)),
+            (13, ((-.054, -.026, -.171), (9, 21, 15, -7, 1, 8),
+                  (ws + .017, -.446, high - .14, 37, -8, -5), (wh + .04, -.306, 1.039, 9, 22, 8),
+                  (24, 34, 38, -4), feet)),
+            (23, ((-.041, .016, -.4 * weight), (5, 8, 23, -6, 4, 31),
+                  (ws - .013, -.506, .666, 63, -9, -2), (wh, -.424, .667, 32, 41, 9),
+                  (41, 63, 68, -3), kneel)),
+            (30, ((-.027, .066, -.346 * weight), (2, -3, 21, 0, -3, 27),
+                  (ws + .027, -.414, .726, 61, -10, 2), (wh, -.362, .738, 29, 51, 14),
+                  (32, 52, 70, 0), kneel)), (47, fallen), (56, fallen),
+        ])
+
+    def pose(self, m, root, body, staff, hand, cloth, feet):
+        # Author towards the staff or free hand. Shoulder motion from each
+        # performance is already in the source character's own handedness.
+        flip = -self.sign
+        hip, yaw, pitch, bank, gaze, nod = body
+        pose = super().pose(m, (flip * root[0], *root[1:]),
+                            (flip * hip, flip * yaw, pitch, flip * bank, flip * gaze, nod),
+                            staff, hand, cloth, feet)
+        pose.lift = hand[4]
+        return pose
+
+    def arms(self, p, m, staff, palm):
+        s = self.sign
+        x, y, z, lean, slope, twist = staff
+        grip = (s * x, y, z)
+        self.reach(p, m, self.staff, grip, body_rotation(s * twist, lean, s * slope),
+                   pole=(s, .72, -.87), softness=.036)
+        x, y, z, turn, pitch, bank = palm
+        self.reach(p, m, self.palm, (-s * x, y, z), body_rotation(s * turn, pitch, -s * bank),
+                   pole=(-s, .52 - .92 * ease(1.17, 1.74, z), -1.04), softness=.048)
+
+    def secondary(self, poses, clip, looping):
+        running = clip == "Run"
+        end = len(poses) - 1
+        if not looping:
+            smooth_rotations(poses, ("Forearm_L", "Forearm_R"), passes=2)
+        for t, p in enumerate(poses):
+            phase = math.tau * t / end
+            # Roll the staff away from the feet if the solved hand is low.
+            # Clamp in model space after the IK smoothing pass.
+            wrist = "Hand_" + self.staff
+            direction = p.rotations[wrist]
+            grip = p.head("Socket_Hand_" + self.staff) / self.poser.scale
+            clearance = grip.z - self.length * direction[2][2]
+            if clearance < .007:
+                down = Vector((0, 0, -1))
+                axis = down.cross(direction @ down)
+                if axis.length < .05:
+                    axis = Vector((1, 0, 0))
+                angle = math.acos(max(-1., min(1., (grip.z - .007) / self.length)))
+                tilting = angle - math.acos(max(-1., min(1., direction[2][2])))
+                p.rotations[wrist] = Matrix.Rotation(tilting, 3, axis) @ direction
+
+            # Lag the sleeve ends behind the wrist instead of rotating them
+            # through the caster's face when the palms turn up.
+            for side, sign in mirror_sides():
+                bone = "Sleeve_" + side
+                prev = (t - 3) % end if looping else max(0, t - 3)
+                lag = (poses[prev].head(bone) - p.head(bone)) / self.poser.scale
+                amount = 1. if looping else ease(end, end - 4, t)
+                trail = amount * 29 * math.tanh(3.2 * lag.y)
+                swing = amount * 19 * math.tanh(4.2 * lag.x)
+                p.rotations[bone] = body_rotation(0, trail + (24 if running else 2), -sign * 7 - swing)
+
+            follow_hem(p, phase, running)
+
+            palm = p.head("Socket_Hand_" + self.palm)
+            height = self.hover + .016 * math.sin(phase * 2)
+            horizon = min(75., max(0., p.lift * .88))
+            p.targets["Wisp"] = palm + body_rotation(0, horizon) @ Vector((0, 0, height * self.poser.scale))
+            p.rotations["Wisp"] = body_rotation(16 * math.sin(phase), 3, 12 * math.sin(phase * 2))
 
 
 def default_animations(P, style="one_hand"):
@@ -1506,7 +2387,8 @@ def setup_studio_and_render(arm_obj, studio, renders_dir, prefix, quick=False):
     scene.collection.children.link(studio_col)
 
     bm = bmesh.new()
-    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=28, radius1=0.95, radius2=0.88, depth=0.08,
+    radius = studio.get("plinth_radius", .88)
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=28, radius1=radius+.07, radius2=radius, depth=0.08,
                           matrix=Matrix.Translation((0.0, 0.0, -0.04)))
     plinth = build_mesh_obj("Studio_Plinth", bm,
                             [make_material("Mat_StonePlinth", studio["plinth_color"], metallic=0.06, roughness=0.84)],
@@ -1614,19 +2496,36 @@ def _flatten_gradients_for_gltf():
     return restore
 
 
-def export_glb(studio_col, glb_out, *, export_extras=False):
+def export_glb(studio_col, glb_out, *, export_extras=False, baked_paint=False):
     restore_gradients = _flatten_gradients_for_gltf()
     bpy.ops.object.select_all(action='DESELECT')
     studio_objs = set(studio_col.objects)
     for obj in bpy.context.scene.objects:
         if obj not in studio_objs:
             obj.select_set(True)
-    bpy.ops.export_scene.gltf(
-        filepath=glb_out, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
-        export_materials='EXPORT', export_animations=True, export_animation_mode='NLA_TRACKS',
-        export_def_bones=False, export_extras=export_extras,
-    )
-    restore_gradients()
+    meshes = [o for o in bpy.context.selected_objects if o.type == 'MESH']
+    # glTF ignores parent transforms on skinned meshes. The armature modifier
+    # supplies the skin on its own. Keep the editor hierarchy in the .blend.
+    parents = {o: o.parent for o in meshes
+               if o.parent and o.parent.type == 'ARMATURE' and o.parent.matrix_world.is_identity
+               and any(m.type == 'ARMATURE' and m.object == o.parent for m in o.modifiers)}
+    try:
+        for obj in parents:
+            obj.parent = None
+        bpy.ops.export_scene.gltf(
+            filepath=glb_out, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
+            export_materials='EXPORT', export_animations=True, export_animation_mode='NLA_TRACKS',
+            # The source Tint layers and brush UVs are editable in the .blend.
+            # A baked diffuse atlas needs only UVs and normals at runtime.
+            export_tangents=not baked_paint and any(o.data.uv_layers for o in meshes),
+            export_vertex_color='NONE' if baked_paint else 'MATERIAL',
+            export_all_vertex_colors=not baked_paint,
+            export_def_bones=False, export_extras=export_extras,
+        )
+    finally:
+        for obj, parent in parents.items():
+            obj.parent = parent
+        restore_gradients()
 
 
 def count_tris():
@@ -1636,6 +2535,65 @@ def count_tris():
             obj.data.calc_loop_triangles()
             total += len(obj.data.loop_triangles)
     return total
+
+
+def _setup_playback(arm_obj, studio):
+    """Open the saved source on an editable action with the hero framed in the viewport."""
+    action = bpy.data.actions[studio["playback_action"]]
+    arm_obj.animation_data.action = action
+    if action.slots:
+        arm_obj.animation_data.action_slot = action.slots[0]
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = map(int, action.frame_range)
+    scene.frame_set(scene.frame_start)
+    scene.render.filepath = "//renders/playback/"
+    bpy.ops.object.select_all(action='DESELECT')
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    arm_obj.show_in_front = True
+    arm_obj.data.display_type = 'STICK'
+
+    # Select the color map for Workbench's textured view, even on a machine
+    # without material-preview shaders. Other maps stay linked to the shader.
+    for mat in bpy.data.materials:
+        shader = mat.node_tree.nodes.get("Principled BSDF") if mat.node_tree else None
+        if shader and shader.inputs["Base Color"].is_linked:
+            source = shader.inputs["Base Color"].links[0].from_node
+            if source.type == 'TEX_IMAGE':
+                mat.node_tree.nodes.active = source
+        elif shader:
+            mat.diffuse_color = shader.inputs["Base Color"].default_value
+
+    views = studio["views"]
+    _, eye, target, lens, _ = next((v for v in views if v[0] == "hero_34"), views[0])
+    direction = Vector(target) - Vector(eye)
+    scene.camera.location = eye
+    scene.camera.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
+    scene.camera.data.lens = lens or 50
+    for screen in bpy.data.screens:
+        if screen.name not in {"Layout", "Animation"}:
+            continue
+        for area in screen.areas:
+            if screen.name == "Animation" and area.type == 'DOPESHEET_EDITOR' and area.ui_type == 'DOPESHEET':
+                area.spaces.active.mode = 'ACTION'
+                area.spaces.active.dopesheet.show_only_selected = False
+            if area.type != 'VIEW_3D':
+                continue
+            space = area.spaces.active
+            space.shading.type = 'SOLID'
+            space.shading.light = 'FLAT'
+            space.shading.color_type = 'TEXTURE'
+            view = space.region_3d
+            editing = screen.name == "Animation" and view.view_perspective != 'CAMERA'
+            space.overlay.show_overlays = editing
+            space.overlay.show_extras = space.overlay.show_relationship_lines = False
+            if view.view_perspective == 'CAMERA':
+                view.view_camera_zoom = 14
+                continue
+            view.view_perspective = 'ORTHO'
+            view.view_rotation = Vector((0, 1, 0)).to_track_quat('-Z', 'Y') if editing else scene.camera.rotation_euler.to_quaternion()
+            view.view_location = Vector(target)
+            view.view_distance = direction.length * .72
 
 
 # ---------------------------------------------------------------------------
@@ -1662,6 +2620,8 @@ def build_character(spec, char_dir, quick=False, out_dir=None):
     mats = spec.materials(kit)
     built = spec.build(kit, mats)
     parts, props = built["parts"], built.get("props", [])
+    if built.get("paint_atlas"):
+        pack_paint(parts, built["paint_atlas"], bake=not quick)
 
     rig = default_rig()
     rig.update(getattr(spec, "RIG", {}))
@@ -1682,20 +2642,42 @@ def build_character(spec, char_dir, quick=False, out_dir=None):
         skin = {k: tuple(v * scale for v in vals) for k, vals in skin.items()}
         studio["views"] = [(tag_, tuple(c * scale for c in loc), tuple(c * scale for c in tgt), lens, fov)
                            for tag_, loc, tgt, lens, fov in studio["views"]]
+    trails = blade_trails(rig, props, getattr(spec, "BLADE_TRAILS", {}))
     arm_obj = create_armature(getattr(spec, "RIG_NAME", f"Rig_{name}"), rig)
-    bind_parts(arm_obj, parts, skin)
+    bind_parts(arm_obj, parts, skin, scale)
     attach_props(arm_obj, props)
 
     animate = getattr(spec, "animate", None) or (lambda P: default_animations(P, getattr(spec, "ANIM_STYLE", "one_hand")))
     run_animations(arm_obj, animate, scale)
-    # Opt-in visual recovery cues travel with the armature across engine imports.
-    recovery = getattr(spec, "LOCOMOTION_AFTER_SECONDS", {})
-    if recovery:
-        for clip, seconds in recovery.items():
+    if built.get("groups"):
+        group_skin(parts, built["groups"])
+    # Contact and recovery are animation cues. The server owns combat timing.
+    for field in ("IMPACT_SECONDS", "LOCOMOTION_AFTER_SECONDS"):
+        cues = getattr(spec, field, {})
+        for clip, seconds in cues.items():
             action = bpy.data.actions.get(clip)
             if action is None or not 0 < seconds < action.frame_range[1] / bpy.context.scene.render.fps:
-                raise ValueError(f"Invalid locomotion cue for {clip}: {seconds}")
-        arm_obj["locomotion_after_seconds"] = recovery
+                raise ValueError(f"Invalid {field} cue for {clip}: {seconds}")
+        if cues:
+            arm_obj[field.lower()] = cues
+    if trails:
+        for clip, trail in trails.items():
+            if not 0 <= trail["start"] < spec.IMPACT_SECONDS[clip] < trail["end"] <= (
+                    bpy.data.actions[clip].frame_range[1] / bpy.context.scene.render.fps):
+                raise ValueError(f"Blade trail must span the hit within {clip}")
+        arm_obj["blade_trails"] = trails
+    projectile = getattr(spec, "PROJECTILE", {})
+    if projectile:
+        if projectile.get("socket") not in arm_obj.data.bones:
+            raise ValueError(f"Unknown projectile socket: {projectile}")
+        if "mesh" in projectile and projectile["mesh"] not in parts:
+            raise ValueError(f"Unknown projectile mesh: {projectile}")
+        arm_obj["projectile"] = projectile
+    run_under_actions = getattr(spec, "RUN_UNDER_ACTIONS", {})
+    if run_under_actions:
+        if bpy.data.actions.get("Run") is None:
+            raise ValueError("Layered actions require a Run clip")
+        arm_obj["run_under_actions"] = {**run_under_actions, "scale": scale}
     print(f"[{tag}] Total character + gear triangles: {count_tris()}")
 
     studio_col, paths = setup_studio_and_render(arm_obj, studio, renders_dir, prefix, quick=quick)
@@ -1703,7 +2685,9 @@ def build_character(spec, char_dir, quick=False, out_dir=None):
         print(f"[{tag}] QUICK preview: {paths[0]}  ({time.time() - t0:.1f}s)")
         return
     stitch_composite(paths, preview_out)
-    export_glb(studio_col, glb_out, export_extras=bool(recovery))
+    export_glb(studio_col, glb_out, export_extras=bool(arm_obj.keys()), baked_paint=bool(built.get("paint_atlas")))
+    if studio.get("playback_action"):
+        _setup_playback(arm_obj, studio)
     bpy.ops.wm.save_as_mainfile(filepath=blend_out)
     print(f"[{tag}] Saved .blend: {blend_out}")
     print(f"[{tag}] Exported .glb: {glb_out}")

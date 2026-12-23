@@ -1,0 +1,18 @@
+[
+  [
+    "grovewarden_cudgel", "grovewarden_barkmail", "grovewarden_hood", "grovewarden_treads",
+    "rootwood_buckler", "amber_signet", "mossheart_amulet", "cinderborn_talon",
+    "cinderborn_mantle", "cinderborn_greaves", "plumed_pyre_crown", "phoenix_heart_pendant"
+  ],
+  [
+    "ashwing_band", "tidecaller_hook", "tideworn_vestment", "tideworn_sandals",
+    "bellhelm_of_the_deep", "echoing_chime", "drowned_signet", "adamantium_greatsword",
+    "adamantium_cuirass", "adamantium_helm", "adamantium_greaves", "@gold"
+  ],
+  [
+    "mat_adamantium_ingot", "mat_titan_core_shard", "mat_obsidian_hilt", "mat_phoenix_ash",
+    "mat_runed_whetstone", "mat_quicksilver_vial", "stone_kronos_echo", "mat_living_bark",
+    "mat_amber_resin", "mat_mossheart_core", "draught_minor_healing", "draught_healing",
+    "draught_restoration", "elixir_of_the_grove", "@backpack", "@bank"
+  ]
+]

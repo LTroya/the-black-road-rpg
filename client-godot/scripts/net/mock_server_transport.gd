@@ -8,13 +8,14 @@ extends GameTransport
 
 const TICK_RATE_HZ := 30.0
 const TICK_DT := 1.0 / TICK_RATE_HZ
-const ARENA_HALF_EXTENT := 18.0
+var _half_extent := 24.0
 const HERO_ID := 2
 ## Mirrors `game-server`'s `ATTACK_MOVE_ACQUIRE_RADIUS`.
 const MOCK_ATTACK_MOVE_RADIUS := 9.0
-## Matches `sanctuary_town.waypoint_pos` in `data/zones.toml`.
+## Fallback for a fresh checkout before the first data bake.
 const MOCK_WAYPOINT_POS := Vector3(-8.5, 0.0, -1.0)
 ## Baked server obstacles per zone (`scripts/bake-client-data.py`).
+const BAKED_LAYOUT_PATH := "res://data/zones.json"
 const BAKED_OBSTACLES_PATH := "res://data/obstacles.json"
 const DUMMY_STANDARD_ID := 1
 const DUMMY_ARMORED_ID := 3
@@ -92,6 +93,14 @@ func connect_to_endpoint(
 	var class_range := float(hello_options.get("attack_range", 0.0))
 	_hero_attack_range = class_range if class_range > 0.0 else HERO_ATTACK_RANGE
 	_reset_world()
+	var layout := baked_layout()
+	var town: Dictionary = layout.get("sanctuary_town", {})
+	var road: Dictionary = layout.get("ashen_road", {})
+	_half_extent = float(town.get("half_extent", 24.0))
+	var sites := Protocol.normalize_sites(town.get("sites", []))
+	for site in sites:
+		if site.service == "training":
+			_dummies[DUMMY_STANDARD_ID].pos = site.pos
 	_running = true
 	connected.emit("local://mock-30hz")
 
@@ -144,16 +153,27 @@ func connect_to_endpoint(
 		"your_entity_id": HERO_ID,
 		"tick_rate_hz": int(TICK_RATE_HZ),
 		"zone_id": "sanctuary_town",
+		"half_extent": _half_extent,
+		"zone_name": town.get("display_name", "Sanctuary Outpost"),
+		"sites": sites,
 		"room_id": "00000000-0000-0000-0000-000000000001",
 		"entities": descriptors,
 		"waypoint": {
-			"pos": MOCK_WAYPOINT_POS,
+			"pos": Protocol.vec2_from_dict(town.waypoint_pos) if town.has("waypoint_pos") else MOCK_WAYPOINT_POS,
 			"use_radius": 4.5,
-			"destinations": [{"zone_id": "ashen_road", "display_name": "The Ashen Road", "route": "road", "recommended_level_min": 1, "recommended_level_max": 25}],
+			"destinations": [{"zone_id": "ashen_road", "display_name": "The Ashen Road", "route": "road", "recommended_level_min": 1, "recommended_level_max": int(road.get("recommended_level_max", 12))}],
 		},
 		"obstacles": baked_zone_obstacles("sanctuary_town"),
 	})
 	_emit_snapshot()
+
+
+static func baked_layout() -> Dictionary:
+	if FileAccess.file_exists(BAKED_LAYOUT_PATH):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(BAKED_LAYOUT_PATH))
+		if parsed is Dictionary:
+			return parsed
+	return {}
 
 
 ## The zone's server obstacles as baked by `scripts/bake-client-data.py` (raw `ObstacleDef`s, the
@@ -677,7 +697,7 @@ func _reset_world() -> void:
 
 func _clamp_arena(p: Vector3) -> Vector3:
 	return Vector3(
-		clampf(p.x, -ARENA_HALF_EXTENT, ARENA_HALF_EXTENT),
+		clampf(p.x, -_half_extent, _half_extent),
 		0.0,
-		clampf(p.z, -ARENA_HALF_EXTENT, ARENA_HALF_EXTENT)
+		clampf(p.z, -_half_extent, _half_extent)
 	)

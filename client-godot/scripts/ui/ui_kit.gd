@@ -41,7 +41,7 @@ static func window(title_text: String, size: Vector2) -> Dictionary:
 	var title := label(title_text, 18, GOLD)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
-	var close := button("✕")
+	var close := button("×")
 	close.custom_minimum_size = Vector2(32, 28)
 	header.add_child(close)
 	return {"panel": panel, "body": vbox, "close": close}

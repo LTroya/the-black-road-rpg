@@ -1,0 +1,220 @@
+{
+    "ashen-road": {
+        "chapter": "01",
+        "family": "The Inkcap Choir",
+        "intro": "Leave the watchfires for the western ruins or hunt the Ashblight among the eastern caps. The broken causeway leads straight to the Mossback Golem.",
+        "span": 178,
+        "gate": {
+            "x": 0,
+            "z": -77
+        },
+        "landmarks": [
+            {
+                "id": "gate",
+                "name": "Ruined gate",
+                "kind": "Valley edge",
+                "note": "The ruined gate marks the upper end of the causeway. Follow the flagstones back to the crossroads to travel."
+            },
+            {
+                "id": "crossroads",
+                "name": "The crossroads",
+                "kind": "Waypoint",
+                "note": "Your party arrives beside the blue stone. Press T to return to Sanctuary, or follow the paving down the map to the choir floor."
+            },
+            {
+                "id": "west-ruins",
+                "label": { "x": -21, "z": -21.5 },
+                "name": "West ruins",
+                "kind": "Camp",
+                "note": "Start just up and left of the waypoint. The broken walls frame a small group without an elite. A path leads down to the fallen bell."
+            },
+            {
+                "id": "fallen-bell",
+                "name": "Fallen bell",
+                "kind": "Camp",
+                "note": "The bell lies on its side beside the western trail. Clear this camp and the west ruins for enough Grovekin to finish Thin the Grove."
+            },
+            {
+                "id": "east-ruins",
+                "name": "East ruins",
+                "kind": "Camp",
+                "note": "Head up and right from the crossroads. Watch for a Gillblade behind the smaller caps, then follow the trail down to the grove."
+            },
+            {
+                "id": "inkcap-grove",
+                "name": "Inkcap grove",
+                "kind": "Camp",
+                "note": "The second elite on the inner loop guards the clearing under the violet caps. Fight in the open to keep the blades in sight."
+            },
+            {
+                "id": "charcoal-kilns",
+                "name": "Charcoal kilns",
+                "kind": "Camp",
+                "note": "Grovekin gather by the burning ovens. The winding path to the upper left leads to the Cinder Watch."
+            },
+            {
+                "id": "cinder-watch",
+                "name": "Cinder Watch",
+                "kind": "Camp",
+                "note": "Follow the ash drifts to the far corner. A Gillblade guards the last wall beside the black spires."
+            },
+            {
+                "id": "broken-cart",
+                "name": "Broken caravan",
+                "kind": "Camp",
+                "note": "Two abandoned carts mark a broad bend. Leave room on the trail to pull the pack away from the wreckage."
+            },
+            {
+                "id": "bone-garden",
+                "name": "Bone garden",
+                "kind": "Camp",
+                "note": "Follow the trail above the east ruins. Great ribs rise out of the ground on either side of a mixed pack."
+            },
+            {
+                "id": "split-crown",
+                "name": "Split crown",
+                "kind": "Camp",
+                "note": "Look for the fractured basalt above the eastern path. Take the long bend down the map toward the giant caps."
+            },
+            {
+                "id": "violet-spring",
+                "name": "Violet spring",
+                "kind": "Camp",
+                "note": "The largest purple cap marks the eastern hollow. Draw the elite into the clearing for a better view of its attacks."
+            },
+            {
+                "id": "pilgrim-fall",
+                "name": "Pilgrim’s fall",
+                "kind": "Camp",
+                "note": "The cart and the fallen bell mark the bend toward the final watchfires. The path west returns to the inkcap grove."
+            },
+            {
+                "id": "last-vigil",
+                "name": "Last vigil",
+                "kind": "Camp",
+                "note": "The easternmost watchfire below the pilgrim trail belongs to an elite pack. Return to the causeway to approach the boss from the open side."
+            },
+            {
+                "id": "ash-orchard",
+                "name": "Ash orchard",
+                "kind": "Camp",
+                "note": "On the lower western trail, a crown of violet caps rises above a stand of dead trees. Follow the path right to rejoin the causeway."
+            },
+            {
+                "id": "old-aqueduct",
+                "name": "Old aqueduct",
+                "kind": "Camp",
+                "note": "The long stone wall stands at the western bend. A short trail leads back to the fallen bell, while the outer path winds toward the orchard."
+            },
+            {
+                "id": "choir",
+                "name": "The choir floor",
+                "kind": "Boss",
+                "note": "Enter between the watchfires. Eight standing stones frame the open floor. Keep room behind you to dodge the first slam."
+            }
+        ],
+        "creatures": {
+            "rig_cap_stalker": {
+                "name": "Cap Stalker",
+                "note": "The pointed red caps give a pack away among the trees. Draw them onto a clear trail so you have room to move."
+            },
+            "rig_gillblade": {
+                "name": "Gillblade",
+                "note": "The pale hooked blades reach farther than a Grovekin’s claws. Look for the amber markers on the map before pulling a pack."
+            },
+            "rig_cathedral_morel": {
+                "name": "Cathedral Morel",
+                "note": "Layers of purple caps shelter the glowing heart. When both fists rise, watch the floor for the next impact."
+            }
+        },
+        "tactics": {
+            "Stirring": "When the fists rise, step out of the red circle in front of the golem. Move back in after the impact while it staggers.",
+            "Rootbound": "Move off your marked position for Boulder Toss. For Rootquake, clear the area around the golem itself. Take care of the newcomers between attacks.",
+            "Earthshatter": "Keep moving through three slams. Each strike aims again, so wait for the last circle to clear before turning back."
+        }
+    },
+    "sanctuary-outpost": {
+        "chapter": "00",
+        "family": "Lantern Court",
+        "intro": "Practise at the training yard, stock up under the striped awnings and meet your party at the blue waypoint before taking the Ashen Road.",
+        "span": 56,
+        "gate": {
+            "x": 0,
+            "z": -23.25
+        },
+        "landmarks": [
+            {
+                "id": "quests",
+                "kind": "Quest log",
+                "note": "Look for teal banners beneath the high tower.",
+                "label": {
+                    "x": -8,
+                    "z": -13.75
+                }
+            },
+            {
+                "id": "merchant",
+                "kind": "Supplies",
+                "note": "Find the striped awning between the waypoint and the hall.",
+                "label": {
+                    "x": -12,
+                    "z": -6.62
+                }
+            },
+            {
+                "id": "bank",
+                "kind": "Storage",
+                "note": "The bronze sun on the blue door marks the treasury.",
+                "label": {
+                    "x": 4.1,
+                    "z": -13.34
+                }
+            },
+            {
+                "id": "professions",
+                "kind": "Crafting",
+                "note": "Follow the glow of the furnace to the anvil beside the practice ring.",
+                "label": {
+                    "x": 13.3,
+                    "z": -6.56
+                }
+            },
+            {
+                "id": "orders",
+                "kind": "Crafting",
+                "note": "Look for the wax seals on the board beyond the weapon rack.",
+                "label": {
+                    "x": 12.8,
+                    "z": 12.8
+                }
+            },
+            {
+                "id": "training",
+                "kind": "Practice",
+                "note": "The timber circle lies just right of the sun mosaic. Press F nearby or right-click the target.",
+                "label": {
+                    "x": 7.5,
+                    "z": 1.02
+                }
+            },
+            {
+                "id": "crossroads",
+                "kind": "Travel",
+                "note": "Press T to walk to the blue stone. Select the Ashen Road when the travel menu opens. Parties travel together.",
+                "name": "The waypoint",
+                "label": {
+                    "x": -12.9,
+                    "z": 2.18
+                }
+            },
+            {
+                "id": "gate",
+                "kind": "Town wall",
+                "note": "Follow the paving between the two braziers to see the bridge. To leave town, use the blue waypoint in the square.",
+                "name": "The gatehouse"
+            }
+        ],
+        "creatures": {},
+        "tactics": {}
+    }
+}

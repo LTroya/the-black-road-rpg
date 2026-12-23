@@ -243,7 +243,11 @@ impl RoomSim {
             TargetType::GroundAoe => self
                 .entities
                 .values()
-                .filter(|e| e.is_alive() && e.is_attackable_by_player())
+                .filter(|e| {
+                    e.is_alive()
+                        && ((e.is_attackable_by_player() && !ability.effects.is_empty())
+                            || (e.is_player() && ability.ally_heal.is_some()))
+                })
                 .filter(|e| e.pos.distance_to(center) <= ability.radius)
                 .map(|e| e.id)
                 .collect(),
@@ -275,8 +279,17 @@ impl RoomSim {
             TargetType::Passive => Vec::new(),
         };
 
+        let ally_heal = ability
+            .ally_heal
+            .map(|formula| formula.evaluate(DEFAULT_ABILITY_RANK, &caster.stats));
         for &target_id in &targets {
-            self.apply_ability_to(caster_id, ability, target_id);
+            if let Some(amount) = ally_heal
+                && self.entities[&target_id].is_player()
+            {
+                self.heal(caster_id, target_id, amount);
+            } else {
+                self.apply_ability_to(caster_id, ability, target_id);
+            }
         }
 
         self.pending_events.push(CombatEvent::AbilityResolved {
@@ -1065,26 +1078,180 @@ mod tests {
     }
 
     #[test]
-    fn marked_holy_mend_chains_to_nearby_allies() {
-        let (mut sim, _) = room();
+    fn sanctuary_separates_living_allies_from_marked_foes_and_light_refunds_once() {
+        let (mut sim, dummy) = room();
         let cleric = spawn(&mut sim, "cleric");
         let ally = spawn(&mut sim, "spartan_warlord");
-        cast(&mut sim, cleric, HotkeySlot::Q, CastTarget::SelfTarget).unwrap();
-        run(&mut sim, 1);
-        cast(&mut sim, cleric, HotkeySlot::W, CastTarget::SelfTarget).unwrap();
-        let events = run(&mut sim, 30);
-        let healed: Vec<_> = events
-            .iter()
-            .filter_map(|e| match e {
-                CombatEvent::HealingDone { target, .. } => Some(*target),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            healed,
-            [cleric, ally],
-            "self heal, then the chain jumps to the ally"
+        let far = spawn(&mut sim, "ranger");
+        let dead = spawn(&mut sim, "magician");
+        let center = Vec2::ZERO;
+        let second = sim
+            .spawn_training_dummy("In".into(), Vec2::new(-4.0, 0.0))
+            .id;
+        let outside = sim
+            .spawn_training_dummy("Out".into(), Vec2::new(-5.1, 0.0))
+            .id;
+        sim.entities.get_mut(&dummy).unwrap().pos = center;
+        for (id, distance) in [(cleric, 1.0), (ally, 5.0), (far, 5.1), (dead, 2.0)] {
+            let player = sim.entities.get_mut(&id).unwrap();
+            player.pos = Vec2::new(distance, 0.0);
+            player.hp = if id == dead { 0.0 } else { 50.0 };
+        }
+        let mark = "sanctuary_mark".into();
+        cast(
+            &mut sim,
+            cleric,
+            HotkeySlot::Q,
+            CastTarget::Point { pos: center },
+        )
+        .unwrap();
+        let pulse = run(&mut sim, 1);
+        for id in [cleric, ally] {
+            let target = &sim.entities[&id];
+            assert!(target.hp > 50.0 && target.statuses.is_empty());
+            assert!(damage_to(&pulse, id).is_empty());
+        }
+        for id in [dummy, second] {
+            assert_eq!(damage_to(&pulse, id).len(), 1);
+            assert_eq!(status_stacks(&sim.entities[&id].statuses, &mark), 1);
+        }
+        assert_eq!(sim.entities[&far].hp, 50.0);
+        assert_eq!(sim.entities[&dead].hp, 0.0);
+        assert!(damage_to(&pulse, outside).is_empty());
+        let mut expected = vec![cleric, ally, dummy, second];
+        expected.sort();
+        assert!(pulse.iter().any(|event| matches!(event,
+            CombatEvent::AbilityResolved { targets, pos, radius, .. }
+            if *targets == expected && *pos == center && *radius == 5.0
+        )));
+
+        let mana = sim.entities[&cleric].resource;
+        let aim = CastTarget::Entity { entity_id: dummy };
+        cast(&mut sim, cleric, HotkeySlot::E, aim.clone()).unwrap();
+        let flash = run(&mut sim, 1);
+        assert_eq!(sim.entities[&cleric].resource, mana);
+        assert_eq!(status_stacks(&sim.entities[&dummy].statuses, &mark), 0);
+        assert_eq!(status_stacks(&sim.entities[&second].statuses, &mark), 1);
+        assert_eq!(damage_to(&flash, dummy).len(), 1);
+        assert!(damage_to(&flash, second).is_empty());
+        run(&mut sim, 91);
+        cast(&mut sim, cleric, HotkeySlot::E, aim).unwrap();
+        assert_eq!(sim.entities[&cleric].resource, mana - 20.0);
+    }
+
+    #[test]
+    fn single_heal_defaults_to_self_and_never_chains() {
+        let (mut sim, dummy) = room();
+        let cleric = spawn(&mut sim, "cleric");
+        let ally = spawn(&mut sim, "spartan_warlord");
+        for id in [cleric, ally] {
+            sim.entities.get_mut(&id).unwrap().hp = 40.0;
+        }
+        cast(
+            &mut sim,
+            cleric,
+            HotkeySlot::W,
+            CastTarget::Entity { entity_id: dummy },
+        )
+        .unwrap();
+        run(&mut sim, 20);
+        assert_eq!(sim.entities[&cleric].hp, 40.0, "no premature heal");
+        run(&mut sim, 10);
+        assert!(sim.entities[&cleric].hp > 40.0);
+        assert_eq!(sim.entities[&ally].hp, 40.0);
+    }
+
+    /// Use only player intents, with one input opportunity every two thirds of a second.
+    /// No teleports, consumables, bonus gear, stat allocation, or free practice casts.
+    fn solo_cleric_run(seed: u64, seconds: u32, stop_at_level_two: bool) {
+        let registry = Arc::new(GameRegistry::load_from_dir(&resolve_default_data_dir()).unwrap());
+        let mut sim = RoomSim::new(
+            LobbyId::new_v4(),
+            ZoneId::from("ashen_road"),
+            LobbyConfig::default(),
+            registry,
+            seed,
+        )
+        .unwrap();
+        let hero = spawn(&mut sim, "cleric");
+        let mut casts = [0; 3];
+        let mut minimum_mana = 1.0_f32;
+        let mut first_level = None;
+
+        for tick in 0..seconds * 30 {
+            let player = &sim.entities[&hero];
+            assert!(player.is_alive(), "Cleric died on tick {tick}, seed {seed}");
+            minimum_mana = minimum_mana.min(player.resource / player.stats.max_resource);
+            if tick % 20 == 0 && player.casting.is_none() {
+                let pos = player.pos;
+                let wounded = player.hp < player.stats.max_hp * 0.55;
+                let nearest = sim
+                    .entities
+                    .values()
+                    .filter(|e| e.is_enemy() && e.is_alive())
+                    .min_by(|a, b| pos.distance_sq(a.pos).total_cmp(&pos.distance_sq(b.pos)));
+                if let Some(enemy) = nearest {
+                    let (id, at) = (enemy.id, enemy.pos);
+                    if player.attack_target != Some(id) {
+                        sim.apply_intent(hero, ClientIntent::AttackEntity { target: id })
+                            .unwrap();
+                    }
+                    // Aim between both combatants so the same pulse can heal and burn.
+                    let field = CastTarget::Point {
+                        pos: pos + (at - pos).scale(0.53),
+                    };
+                    let target = CastTarget::Entity { entity_id: id };
+                    if wounded
+                        && cast(&mut sim, hero, HotkeySlot::W, CastTarget::SelfTarget).is_ok()
+                    {
+                        casts[1] += 1;
+                    } else if pos.distance_to(at) <= 8.0 {
+                        if cast(&mut sim, hero, HotkeySlot::Q, field).is_ok() {
+                            casts[0] += 1;
+                        } else if cast(&mut sim, hero, HotkeySlot::E, target).is_ok() {
+                            casts[2] += 1;
+                        }
+                    }
+                }
+            }
+            let events = sim.step(DT).events;
+            if first_level.is_none()
+                && events.iter().any(|event| {
+                    matches!(
+                        event, CombatEvent::LevelUp { entity, level: 2, .. } if *entity == hero
+                    )
+                })
+            {
+                first_level = Some(tick as f32 * DT);
+                if stop_at_level_two {
+                    break;
+                }
+            }
+        }
+        let player = &sim.entities[&hero];
+        let xp = player.xp_progress().unwrap();
+        assert!(player.is_alive() && casts[0] > 0 && casts[2] > 0);
+        assert!(xp.total_xp >= rpg_core::progression::xp_to_next_level(1));
+        let first = first_level.expect("a solo Cleric can reach level two");
+        println!(
+            "Seed {seed}: level 2 after {first:.1}s, finished L{} with {} XP, minimum mana {:.0}%, Q/W/E {casts:?}",
+            xp.level,
+            xp.total_xp,
+            minimum_mana * 100.0
         );
+    }
+
+    #[test]
+    fn solo_cleric_earns_a_level_from_normal_ashen_road_combat() {
+        solo_cleric_run(42, 90, true);
+    }
+
+    #[test]
+    #[ignore = "ten four-minute field runs for balancing the healer"]
+    fn solo_cleric_field_probe() {
+        for run in 1..=10 {
+            solo_cleric_run(run * 41 + 1, 240, false);
+        }
     }
 
     #[test]
@@ -1341,15 +1508,37 @@ mod tests {
     }
 
     #[test]
+    fn cleric_solo_rotation_beats_basics_but_leaves_a_damage_specialist_a_lead() {
+        for level in [10, 20, 40, 100] {
+            let solo = class_dps_with("cleric", level, 90.0, &[HotkeySlot::Q, HotkeySlot::E]);
+            let basics = class_dps_with("cleric", level, 90.0, &[]);
+            let specialist = class_dps("magician", level, 90.0);
+            assert!(
+                solo > 2.0 * basics && (0.35..0.85).contains(&(solo / specialist)),
+                "L{level} Cleric: {solo:.0} vs basics {basics:.0} and Magician {specialist:.0}"
+            );
+        }
+    }
+
+    #[test]
     #[ignore]
     fn balance_probe() {
-        for level in [1u8, 10, 20, 30, 40] {
-            let row: Vec<String> = ["spartan_warlord", "cleric", "assassin", "magician", "ranger", "warlock"]
+        for level in [1u8, 6, 10, 20, 30, 40, 100] {
+            let classes = [
+                "spartan_warlord",
+                "cleric",
+                "assassin",
+                "magician",
+                "ranger",
+                "warlock",
+            ];
+            let row: Vec<String> = classes
                 .iter()
                 .map(|c| format!("{c}={:.0}", class_dps(c, level, 120.0)))
                 .collect();
-            println!("L{level}: {}", row.join("  "));
-            let autos: Vec<String> = ["spartan_warlord", "assassin", "magician", "ranger", "warlock"]
+            let solo = class_dps_with("cleric", level, 120.0, &[HotkeySlot::Q, HotkeySlot::E]);
+            println!("L{level}: {}  cleric_solo={solo:.0}", row.join("  "));
+            let autos: Vec<String> = classes
                 .iter()
                 .map(|c| format!("{c}={:.0}", class_dps_with(c, level, 120.0, &[])))
                 .collect();

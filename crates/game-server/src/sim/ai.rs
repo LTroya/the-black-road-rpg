@@ -1245,22 +1245,28 @@ mod tests {
                 .iter()
                 .filter(|e| e.2 == MonsterRank::Normal)
                 .count(),
-            11
+            43
         );
         assert_eq!(
             enemies.iter().filter(|e| e.2 == MonsterRank::Elite).count(),
-            2
+            6
         );
         let boss = enemies
             .iter()
             .find(|e| e.2 == MonsterRank::Boss)
             .expect("boss spawned");
-        assert_eq!(boss.1, "rig_mossback_golem");
+        for (id, rig, rank, _) in &enemies {
+            let expected = match rank {
+                MonsterRank::Normal => ("grovekin", "rig_cap_stalker"),
+                MonsterRank::Elite => ("grovekin_elite", "rig_gillblade"),
+                MonsterRank::Boss => ("mossback_golem", "rig_cathedral_morel"),
+            };
+            assert_eq!((id.as_str(), rig.as_str()), expected);
+        }
         assert_eq!(
             boss.3.as_ref().map(|b| b.as_str()),
             Some("boss_mossback_golem")
         );
-        assert!(enemies.iter().all(|e| e.1.starts_with("rig_")));
         // Solo scaling: 4000 * 0.45.
         let boss_hp = descs
             .iter()
@@ -1290,11 +1296,45 @@ mod tests {
     }
 
     #[test]
+    fn each_ashen_camp_can_be_pulled_on_its_own() {
+        let template = ashen_room();
+        let zone = &template.registry.zones[&template.zone_id];
+        for camp in zone.spawns.iter().filter(|s| s.count > 1) {
+            let mut sim = RoomSim::open_zone(
+                LobbyId::new_v4(),
+                zone.id.clone(),
+                LobbyConfig::default(),
+                Arc::clone(&template.registry),
+                9,
+                None,
+            )
+            .unwrap();
+            let player = hero(&mut sim, "spartan_warlord");
+            teleport(&mut sim, player, camp.pos);
+            run(&mut sim, 0.5);
+            let expected = zone
+                .spawns
+                .iter()
+                .filter(|s| s.camp == camp.camp)
+                .map(|s| usize::from(s.count))
+                .sum::<usize>();
+            let fighting: Vec<_> = sim
+                .entities
+                .values()
+                .filter_map(|e| e.enemy())
+                .filter(|enemy| enemy.in_combat)
+                .collect();
+            assert_eq!(fighting.len(), expected, "pull at {:?}", camp.camp);
+            assert!(fighting.iter().all(|s| s.home.distance_to(camp.pos) < 5.0));
+        }
+    }
+
+    #[test]
     fn walking_into_aggro_pulls_the_whole_pack_and_they_hit_the_player() {
         let mut sim = ashen_room();
         let p = hero(&mut sim, "spartan_warlord");
-        let pack_center = Vec2::new(-11.0, 12.0);
-        teleport(&mut sim, p, Vec2::new(-11.0, 12.0 - 6.0));
+        let pack_center = sim.registry.zones[&sim.zone_id].spawns[0].pos;
+        teleport(&mut sim, p, pack_center - Vec2::new(0.0, 6.0));
         let events = run(&mut sim, 4.0);
 
         let pack: Vec<_> = sim

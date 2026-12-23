@@ -1,592 +1,249 @@
-"""Forest warden with an antler crown, a mantle of cut leaves and a recurved yew bow."""
+"""Trail Trapper. The bow, two limbs, cord and arrow form a single draw mechanism."""
 
 import math
+from pathlib import Path
 
-import bmesh
-from brkit import (
-    Prop,
-    add_facet,
-    add_hood,
-    add_jewel,
-    add_medallion,
-    add_profile,
-    add_rivet,
-    add_tube,
-    add_visor_eyes,
-    add_wrap,
-    archer_draw_pose,
-    build_palette_mesh,
-    cloth_panel,
-    color_fade,
-    fitted_animations,
-    fitted_limbs,
-    hero_palette,
-    mirror_sides,
-    planted_pose,
-    raised_plate,
-)
-from mathutils import Vector
+from mathutils import Matrix, Vector
+
+from brkit import (HeroMotion, body_rotation, cloak_chain, ease, fitted_limbs, fitted_rig,
+                   fitted_torso, mix_bones, running_stride, smooth_rotations)
 
 NAME = "ranger"
-ANIM_STYLE = "archer"
-
-VOID, SHADE, PINE, MOSS, LEAF, BUFF, LEATHER, UMBER, RED, BONE, BRONZE, GOLD, LIME, STRING = range(14)
+RIG_NAME = "Rig_TrailTrapper"
+REFS = Path(__file__).parent / "refs"
+BOW = Vector((.343, -.341, 1.123))
+HAND = Vector((-.251, -.038, .763))
+BRACE = Vector((-.03, .18, .072))
+RIG = fitted_rig(
+    spine=[(0, 0, .896), (0, -.009, 1.047), (0, -.008, 1.213), (0, .009, 1.419),
+           (0, .017, 1.51), (0, .014, 1.716)],
+    arms={
+        "R": [(-.174, .025, 1.347), (-.199, .046, 1.06), (-.238, -.019, .837), HAND],
+        "L": [(.174, .025, 1.347), (.237, -.009, 1.112), (.404, -.24, 1.114), BOW],
+    },
+    legs={
+        "R": [(-.093, 0, .884), (-.149, -.024, .48), (-.23, .016, .1), (-.29, -.136, .034)],
+        "L": [(.093, 0, .884), (.121, -.031, .481), (.152, .039, .1), (.244, -.116, .035)],
+    },
+    cape=[(0, .153, 1.242), (-.04, .221, .944), (-.118, .263, .605), (-.27, .332, .236)],
+    back=(0, .183, 1.269),
+)
+LIMBS = (("Bow_Top", 1), ("Bow_Bottom", -1))
+for bone, sign in LIMBS:
+    pivot = BOW + Vector((0, 0, .082 * sign))
+    end = BOW + Vector((0, .171, .722 * sign))
+    RIG[bone] = (pivot, end, "Hand_L", False, False)
+RIG["Nock"] = (BOW + BRACE, BOW + BRACE + Vector((0, -.09, 0)), "Hand_L", False, False)
+RIG["Arrow"] = (HAND, HAND + Vector((0, -.776, 0)), "Hand_R", False, False)
+STUDIO = {"playback_action": "Idle", "world_color": (.044, .053, .064), "world_strength": .86}
+RUN_UNDER_ACTIONS = {"cape_lift_degrees": 5.}
+IMPACT_SECONDS = {"Attack_Cast": 12/30, "Attack_Slash": 8/30, "Piercing_Arrow": 15/30,
+                  "Hunters_Mark": 12/30, "Snare_Volley": 17/30, "Heartseeker": 30/30}
+LOCOMOTION_AFTER_SECONDS = {"Attack_Cast": 16/30, "Attack_Slash": 12/30}
+# The base of the upper limb lies at the height of the arrow rest.
+PROJECTILE = {"socket": "Bow_Top", "color": "ffbd52", "mesh": "Arrow"}
 
 
 def materials(kit):
-    return hero_palette(
-        "Warden",
-        {
-            VOID: (0.005, 0.011, 0.012),
-            SHADE: (0.014, 0.05, 0.042),
-            PINE: color_fade((0.008, 0.038, 0.027), (0.041, 0.211, 0.112), 0.51, 1.85),
-            MOSS: (0.091, 0.246, 0.072),
-            LEAF: (0.29, 0.46, 0.079),
-            BUFF: (0.44, 0.208, 0.075),
-            LEATHER: (0.175, 0.058, 0.026),
-            UMBER: (0.05, 0.024, 0.021),
-            RED: (0.667, 0.108, 0.027),
-            BONE: (0.677, 0.514, 0.301),
-        },
-        {BRONZE: (0.335, 0.137, 0.039), GOLD: (0.796, 0.464, 0.137)},
-        {LIME: ((0.64, 1, 0.135), 2.25), STRING: ((0.25, 0.68, 0.066), 0.75)},
-    )
+    return {}
 
 
-def hood(pal):
-    bm = bmesh.new()
-    add_hood(bm, PINE, MOSS, SHADE, VOID, width=0.177, peak=0.004, fold=0.016)
-    # Two forked antlers, darker at the root and pale along the tines.
-    for _, s in mirror_sides():
-        add_tube(
-            bm,
-            [
-                (s * 0.124, 0.015, 1.709),
-                (s * 0.183, 0.025, 1.756),
-                (s * 0.218, 0.033, 1.821),
-                (s * 0.249, 0.063, 1.921),
-                (s * 0.242, 0.123, 1.988),
-            ],
-            [0.038, 0.034, 0.026, 0.015, 0.002],
-            [BRONZE, BUFF, BONE, BONE],
-            8,
-        )
-        add_tube(
-            bm,
-            [(s * 0.219, 0.039, 1.833), (s * 0.291, 0.055, 1.86), (s * 0.336, 0.081, 1.929)],
-            [0.021, 0.016, 0.001],
-            BONE,
-        )
-        add_tube(
-            bm,
-            [(s * 0.181, 0.022, 1.748), (s * 0.256, 0.021, 1.77), (s * 0.301, 0.01, 1.799)],
-            [0.023, 0.012, 0.002],
-            [BUFF, BONE],
-        )
-        # Yellow-green edge follows the hood above each eye.
-        add_facet(
-            bm,
-            [
-                (s * 0.131, -0.102, 1.657, 0.003),
-                (s * 0.128, -0.134, 1.726, 0.017),
-                (s * 0.074, -0.174, 1.784, 0.015),
-                (0.012, -0.227, 1.824, 0.002),
-            ],
-            (s * 0.8, 0, 0.6),
-            (0, -1, 0.25),
-            (LEAF, MOSS, GOLD),
-        )
-    add_visor_eyes(bm, LIME, y=-0.13, z=1.689, size=0.039, rise=0.006)
-    add_wrap(
-        bm,
-        [
-            (1.498, 0.118, 0.123, 0.021, 0),
-            (1.58, 0.145, 0.157, 0.02, 0.015),
-            (1.638, 0.12, 0.158, 0.013, -0.012),
-            (1.662, 0.092, 0.143, 0.014, -0.004),
-        ],
-        [PINE, SHADE, PINE],
-    )
-    add_facet(
-        bm,
-        [(0.012, -0.222, 1.781, 0.002), (0.016, -0.225, 1.835, 0.026), (0.014, -0.151, 1.867, 0.002)],
-        (1, 0, 0),
-        (0, -1, 1),
-        (GOLD, BRONZE, GOLD),
-    )
-    return build_palette_mesh("Mesh_StagHood", bm, pal, 31)
+def bow_weights(point):
+    h = point.z - BOW.z
+    return mix_bones("Hand_L", "Bow_Top" if h > 0 else "Bow_Bottom", ease(.072, .319, abs(h)))
 
 
-def mantle(pal):
-    bm = bmesh.new()
-    add_wrap(
-        bm,
-        [
-            (1.304, 0.339, 0.163, 0.073, -0.008),
-            (1.384, 0.326, 0.181, 0.039, 0),
-            (1.471, 0.185, 0.155, 0.02, 0),
-            (1.501, 0.144, 0.126, 0, 0),
-        ],
-        [SHADE, PINE, PINE],
-    )
-    # Layered sprays of leaf armor wrap around both shoulders.
-    for _, s in mirror_sides():
-        for row in range(2):
-            for i in range(7):
-                a = math.radians(-82 + i * 27 + row * 8)
-                n = Vector((s * math.cos(a), math.sin(a), 0))
-                u = (s * -math.sin(a), math.cos(a), 0)
-                root = Vector((s * (0.224 - 0.057 * row), 0, 1.409 + row * 0.049))
-                length = 0.204 + 0.014 * math.cos(i * 3.1) - 0.012 * row
-                path = []
-                for dist, down, w in [
-                    (0.008, 0, 0.023),
-                    (0.094, 0.024, 0.069),
-                    (0.154, 0.071, 0.058),
-                    (0.205, 0.153, 0.002),
-                ]:
-                    p = root + n * (dist * length / 0.205) + Vector((s * dist * 0.145, 0, -down))
-                    path.append((*p, w))
-                green = [MOSS, LEAF, MOSS, PINE, LEAF, MOSS, LEAF][(i + row * 3) % 7]
-                add_facet(bm, path, u, (*n[:2], 1.3), (green, PINE if row == 0 else MOSS, LEAF), 0.027)
-    add_wrap(
-        bm,
-        [
-            (1.354, 0.182, 0.175, 0.095, 0.04),
-            (1.405, 0.238, 0.21, 0.104, 0.025),
-            (1.451, 0.214, 0.206, 0.079, 0.006),
-            (1.47, 0.192, 0.19, 0.054, -0.02),
-            (1.482, 0.222, 0.193, 0.036, -0.023),
-            (1.535, 0.195, 0.164, 0.012, 0.021),
-            (1.556, 0.153, 0.148, 0.03, 0.026),
-        ],
-        [SHADE, PINE, MOSS, SHADE, PINE, MOSS],
-    )
-    add_medallion(bm, (-0.122, -0.182, 1.392), 0.044, (BRONZE, GOLD, RED), 8)
-    for i, s in enumerate([1, -1]):
-        add_facet(
-            bm,
-            [
-                (-0.126 + s * 0.004, -0.183, 1.393, 0.006),
-                (-0.13 + s * 0.018, -0.195, 1.345, 0.018),
-                (-0.14 + s * 0.037, -0.182, 1.26 + 0.049 * i, 0.002),
-            ],
-            (1, 0, 0),
-            (0, -1, 0),
-            (RED, LEATHER, BUFF),
-        )
-    return build_palette_mesh("Mesh_LeafMantle", bm, pal, 28)
+def cord_weights(point):
+    h = point.z - BOW.z
+    return {"Nock" if abs(h) < .28 else ("Bow_Top" if h > 0 else "Bow_Bottom"): 1.}
 
 
-def tunic(pal):
-    bm = bmesh.new()
-    add_profile(
-        bm,
-        [
-            (0.849, 0.182, 0.126),
-            (0.979, 0.163, 0.129),
-            (1.09, 0.172, 0.133),
-            (1.209, 0.21, 0.15),
-            (1.298, 0.228, 0.164),
-            (1.376, 0.217, 0.136),
-            (1.477, 0.103, 0.082),
-            (1.546, 0.084, 0.078),
-        ],
-        [UMBER, LEATHER, LEATHER, LEATHER, LEATHER, PINE, SHADE],
-        16,
-    )
-    # The warm leather breastplate carries a raised seed pattern.
-    for s in [-1, 1]:
-        for j in range(3):
-            z = 1.032 + 0.078 * j
-            x = 0.121 + j * 0.016
-            raised_plate(
-                bm,
-                [
-                    (0, -0.157 - j * 0.01, z),
-                    (0.036 * s, -0.145 - j * 0.01, z + 0.113),
-                    (s * x, -0.093, z + 0.14),
-                    (s * (x + 0.028), -0.066, z + 0.063),
-                    (0.046 * s, -0.148 - j * 0.01, z + 0.017),
-                ],
-                (0, -0.01, 0),
-                LEATHER,
-                BUFF,
-                0.088,
-            )
-            add_rivet(bm, (s * 0.124, -0.123, z + 0.059), 0.009, colors=(BRONZE, GOLD), sides=6)
-    path = [
-        (-0.214, -0.085, 1.401),
-        (-0.115, -0.189, 1.294),
-        (-0.022, -0.187, 1.173),
-        (0.089, -0.15, 1.05),
-        (0.147, -0.112, 0.971),
-    ]
-    add_facet(bm, [(*p, 0.041) for p in path], (0.78, 0, 0.61), (0, -1, 0), (UMBER, UMBER, BUFF))
-    add_medallion(bm, (-0.019, -0.205, 1.182), 0.042, (LEATHER, GOLD, MOSS), 6)
-    return build_palette_mesh("Mesh_LeatherTunic", bm, pal, 34)
-
-
-def belt(pal):
-    bm = bmesh.new()
-    add_profile(
-        bm,
-        [
-            (0.748, 0.207, 0.147),
-            (0.863, 0.206, 0.145),
-            (0.915, 0.193, 0.149),
-            (0.929, 0.204, 0.161),
-            (0.991, 0.202, 0.155),
-            (1.002, 0.194, 0.145),
-            (1.034, 0.175, 0.141),
-        ],
-        [PINE, MOSS, BRONZE, UMBER, BUFF, SHADE],
-        16,
-    )
-    for s in [-1, 1]:
-        for i in range(2):
-            x = 0.12 + 0.043 * i
-            add_facet(
-                bm,
-                [
-                    (x * s, -0.133 + 0.043 * i, 0.952, 0.061),
-                    (s * (x + 0.027), -0.159 + 0.052 * i, 0.826, 0.072),
-                    (s * (x + 0.046), -0.124 + 0.06 * i, 0.67, 0.062),
-                    (s * (x + 0.04), -0.105 + 0.054 * i, 0.555 + 0.095 * i, 0.003),
-                ],
-                (1, 0.38 * s, 0),
-                (0, -1, 0.2),
-                (MOSS, PINE, LEAF),
-            )
-    cloth_panel(
-        bm,
-        [
-            (0.946, -0.159, 0.097, 0.004, 0.012),
-            (0.82, -0.179, 0.112, 0.011, 0.015),
-            (0.671, -0.2, 0.091, 0.014, 0.014),
-            (0.541, -0.198, 0.07, 0.011, 0.014),
-            (0.521, -0.198, 0.067, 0.011, 0.014),
-        ],
-        cols=9,
-        fold_waves=1.3,
-        hem_tatters=[0.092, 0.072, 0.056, 0.032, 0, 0.035, 0.04, 0.068, 0.107],
-        tatter_prev_row=0.92,
-        mat_idx=PINE,
-        border_mat=MOSS,
-        hem_mat=LEAF,
-    )
-    add_medallion(bm, (0, -0.177, 0.96), 0.052, (BRONZE, GOLD, LEAF))
-    # Stitched belt case and two arrowhead studs.
-    add_profile(
-        bm,
-        [(0.812, 0.059, 0.032), (0.834, 0.073, 0.055), (0.914, 0.074, 0.054), (0.959, 0.07, 0.045)],
-        [UMBER, LEATHER, BUFF],
-        8,
-        (-0.186, -0.117),
-    )
-    add_facet(
-        bm,
-        [(-0.186, -0.177, 0.94, 0.057), (-0.186, -0.181, 0.897, 0.064), (-0.186, -0.18, 0.86, 0.006)],
-        (1, 0, 0),
-        (0, -1, 0),
-        (BUFF, LEATHER, UMBER),
-    )
-    add_rivet(bm, (-0.186, -0.193, 0.888), 0.012, colors=(BRONZE, GOLD))
-    return build_palette_mesh("Mesh_LeafSkirt", bm, pal)
-
-
-def cloak(pal):
-    bm = bmesh.new()
-    cloth_panel(
-        bm,
-        [
-            (1.452, 0.097, 0.218, 0.006, 0.072),
-            (1.277, 0.171, 0.282, 0.016, 0.066),
-            (1.083, 0.193, 0.294, 0.019, 0.064),
-            (0.747, 0.244, 0.329, 0.03, 0.062),
-            (0.601, 0.278, 0.357, 0.037, 0.053),
-            (0.57, 0.276, 0.355, 0.037, 0.052),
-        ],
-        cols=17,
-        hem_tatters=[
-            0.105,
-            0.052,
-            -0.058,
-            0.033,
-            0.012,
-            -0.099,
-            -0.047,
-            0.013,
-            -0.112,
-            -0.021,
-            0.014,
-            -0.081,
-            -0.031,
-            0.051,
-            -0.009,
-            0.044,
-            0.12,
-        ],
-        mat_idx=PINE,
-        border_mat=MOSS,
-        hem_mat=LEAF,
-        tatter_prev_row=0.94,
-        fold_waves=2.72,
-        x_skew=0.062,
-    )
-    return build_palette_mesh("Mesh_ForestCloak", bm, pal)
-
-
-def quiver(pal):
-    bm = bmesh.new()
-    start = Vector((0.114, 0.27, 0.891))
-    end = Vector((-0.227, 0.236, 1.486))
-    axis = (end - start).normalized()
-    add_tube(
-        bm,
-        [start.lerp(end, t) for t in [0, 0.046, 0.11, 0.66, 0.706, 0.921, 0.96, 1]],
-        [0.052, 0.078, 0.079, 0.086, 0.09, 0.087, 0.094, 0.091],
-        [GOLD, UMBER, LEATHER, BRONZE, LEATHER, GOLD, UMBER],
-        12,
-    )
-    across = Vector((axis.z, 0, -axis.x)).normalized()
-    # An embossed oak leaf, split leather wrapping and two brass ferrules.
-    outward = axis.cross(across).normalized()
-    for t in (0.109, 0.736):
-        add_tube(
-            bm,
-            [start.lerp(end, t + dt) for dt in (-0.023, -0.01, 0.039, 0.052)],
-            [0.094, 0.097, 0.097, 0.094],
-            [GOLD, UMBER, GOLD],
-            12,
-        )
-
-    def ridge(t, x=0):
-        return start.lerp(end, t) + outward * (0.083 + t * 0.01) + across * x
-
-    for s in (-1, 1):
-        for t in (0.228, 0.354, 0.48):
-            add_facet(
-                bm,
-                [(*ridge(t), 0.004), (*ridge(t + 0.063, s * 0.031), 0.016), (*ridge(t + 0.148, s * 0.061), 0.001)],
-                across,
-                outward,
-                (LEAF, MOSS, GOLD),
-                0.008,
-            )
-    add_facet(
-        bm,
-        [(*ridge(0.192), 0.006), (*ridge(0.524), 0.012), (*ridge(0.618), 0.03), (*ridge(0.71), 0.002)],
-        across,
-        outward,
-        (GOLD, BUFF, GOLD),
-        0.014,
-    )
-    for i in range(5):
-        offset = (i - 2) * 0.028
-        base = end + across * offset + Vector((0, 0.027 * (-1) ** i, 0))
-        shaft = axis + across * offset * 1.25
-        tip = base + shaft * (0.261 - 0.018 * (i % 3))
-        add_tube(
-            bm,
-            [base - shaft * 0.046, tip - shaft * 0.11, tip - shaft * 0.009, tip],
-            [0.008, 0.008, 0.007, 0.006],
-            [BUFF, UMBER, GOLD],
-            5,
-        )
-        for s in [-1, 1]:
-            add_facet(
-                bm,
-                [
-                    (*(tip - 0.133 * shaft), 0.002),
-                    (*(tip - 0.071 * shaft + across * s * 0.012), 0.012),
-                    (*(tip - 0.021 * shaft + across * s * 0.016), 0.013),
-                    (*(tip - 0.029 * shaft), 0.002),
-                ],
-                across,
-                (0, -1, 0),
-                (RED, RED, BUFF),
-                0.008,
-            )
-    return build_palette_mesh("Mesh_Quiver", bm, pal, 28)
-
-
-def bracer(bm, side, s):
-    add_facet(
-        bm,
-        [
-            (s * 0.381, -0.102, 0.86, 0.007),
-            (s * 0.364, -0.1, 0.926, 0.064),
-            (s * 0.345, -0.095, 1.021, 0.072),
-            (s * 0.329, -0.081, 1.082, 0.002),
-        ],
-        (1, 0, 0),
-        (0, -1, 0),
-        (PINE, SHADE, GOLD),
-        0.023,
-    )
-    if side == "L":
-        add_medallion(bm, (0.355, -0.126, 0.968), 0.027, (BRONZE, GOLD, LEAF), 6)
-
-
-def greave(bm, side, s):
-    for z in [0.207, 0.276, 0.396]:
-        width = 0.078 if z < 0.25 else 0.086
-        add_profile(bm, [(z, width, width + 0.008), (z + 0.021, width, width + 0.008)], BUFF, 10, (s * 0.165, 0.012))
-    add_facet(
-        bm,
-        [
-            (s * 0.175, -0.095, 0.172, 0.002),
-            (s * 0.163, -0.093, 0.379, 0.047),
-            (s * 0.156, -0.098, 0.481, 0.068),
-            (s * 0.154, -0.091, 0.545, 0.002),
-        ],
-        (1, 0, 0),
-        (0, -1, 0),
-        (LEATHER, UMBER, BRONZE),
-    )
-    add_rivet(bm, (s * 0.16, -0.114, 0.455), 0.015, colors=(BRONZE, GOLD))
-
-
-def bow(pal):
-    # Cant the bow in the hand so the string passes inside the bracer at full draw.
-    bm = bmesh.new()
-    for sign in (-1, 1):
-        curve = [
-            (0, 0.006, 0.029),
-            (0.076, 0, 0.033),
-            (0.112, -0.01, 0.044),
-            (0.156, -0.035, 0.037),
-            (0.239, -0.057, 0.033),
-            (0.363, -0.023, 0.031),
-            (0.513, 0.082, 0.025),
-            (0.625, 0.163, 0.021),
-            (0.705, 0.169, 0.016),
-            (0.767, 0.102, 0.003),
-        ]
-        path = [(0, sign * y, z) for y, z, _ in curve]
-        add_tube(bm, path, [r for _, _, r in curve], [UMBER, GOLD, BRONZE, LEATHER, BUFF, BUFF, LEATHER, GOLD, BONE], 9)
-        add_tube(bm, [(0.008, sign * y, z - 0.76 * r) for y, z, r in curve[2:9]], 0.008, GOLD, 6)
-        for a in [-1, 1]:
-            add_facet(
-                bm,
-                [
-                    (a * 0.022, sign * 0.081, -0.019, 0.004),
-                    (a * 0.033, sign * 0.165, -0.068, 0.044),
-                    (a * 0.018, sign * 0.25, -0.078, 0.039),
-                    (a * 0.008, sign * 0.379, -0.055, 0.002),
-                ],
-                (0, 0, 1),
-                (a, 0, -0.4),
-                (LEAF, PINE, GOLD),
-                0.015,
-            )
-        add_jewel(bm, (0, sign * 0.694, 0.164), (0.022, 0.022, 0.027), LIME)
-    add_tube(bm, [(0, -0.694, 0.164), (0, 0.694, 0.164)], 0.0045, STRING, 5)
-    return build_palette_mesh("Equip_WardenBow", bm, pal, 32)
+def outfit(kit, path):
+    roles = fitted_limbs(RIG)
+    roles.update(Head="bone:Head", Body=fitted_torso(RIG, skirt=.78),
+                 Cape=cloak_chain(1.13, .956, .705, .379), Bow=bow_weights,
+                 String=cord_weights, Arrow="bone:Arrow")
+    outfit = kit.fitted_outfit(path / "bind.glb", RIG, roles, {})
+    # Give the shaft and fletching enough width to survive the overhead
+    # camera. Keep the nock and point on the original draw axis.
+    arrow = outfit["parts"]["Arrow"][0]
+    arrow.data.transform(Matrix.Translation(HAND) @ Matrix.Diagonal((1.6, 1., 1.6, 1.))
+                         @ Matrix.Translation(-HAND))
+    return outfit
 
 
 def build(kit, mats):
-    parts = fitted_limbs(
-        mats,
-        sleeve=PINE,
-        bracer=LEATHER,
-        glove=UMBER,
-        trousers=SHADE,
-        boot=LEATHER,
-        sole=UMBER,
-        trim=BRONZE,
-        bulk=0.94,
-        cuffs=bracer,
-        greaves=greave,
-    )
-    parts.update(
-        Hood=(hood(mats), "head"),
-        Mantle=(mantle(mats), "chest"),
-        Tunic=(tunic(mats), "torso"),
-        Belt=(belt(mats), "pelvis"),
-        Cloak=(cloak(mats), "cape"),
-        Quiver=(quiver(mats), "chest"),
-    )
-    return {"parts": parts, "props": [Prop(bow(mats), "Socket_Hand_L", (0.398, -0.046, 0.758), (0, -49, 0))]}
+    return outfit(kit, REFS)
 
 
-def _aim_up(pose, degrees):
-    """Tilts a draw pose so the arrow leaves upward (volleys)."""
-    rots, locs = dict(pose[0]), dict(pose[1])
-    for bone in ("UpperArm_L", "UpperArm_R"):
-        rx, ry, rz = rots[bone]
-        rots[bone] = (rx + degrees, ry, rz)
-    # Pull the string hand away from the rising bow arm after release.
-    rx, ry, rz = rots["UpperArm_R"]
-    rots["UpperArm_R"] = (rx - 14, ry + 21, rz)
-    sx, sy, sz = rots["Spine"]
-    rots["Spine"] = (sx - degrees * 0.35, sy, sz)
-    hx, hy, hz = rots["Head"]
-    rots["Head"] = (hx - degrees * 0.4, hy, hz)
-    return rots, locs
+# For each bow limb, rotate its end back until the half string reaches the
+# archer's fingertips at its original length. Solve in the bow hand's frame.
+def flex(bone, sign, nock):
+    pivot, end = RIG[bone][:2]
+    length = (end - BOW - BRACE).length
+    low, high = -.12, .88
+    for _ in range(13):
+        mid = (low + high) * .5
+        delta = Matrix.Rotation(-sign * mid, 3, "X")
+        if (pivot - BOW + delta @ (end - pivot) - nock).length > length:
+            low = mid
+        else:
+            high = mid
+    return Matrix.Rotation(-sign * (low + high) * .5, 3, "X")
+
+
+class Archery(HeroMotion):
+    def arms(self, p, m, right, left):
+        bow = body_rotation(*left[3:])
+        self.reach(p, m, "L", left[:3], bow, pole=(1, .42, -.75), softness=.042)
+        x, y, z, yaw, elevation, engage, pull, show = right
+        pivot = p.head("Socket_Hand_L") / self.poser.scale
+        target = pivot + bow @ Vector((-.055, pull, .082))
+        anchor = ease(.265, .6, pull)
+        target.x = min(target.x, .049 - .258 * anchor)
+        target.y = min(target.y, -.228 + .012 * anchor)
+        target.z = min(target.z, 1.42 + .083 * anchor)
+        lift = max(engage, ease(1.03, 1.529, z))
+        hand = body_rotation(25 * lift, -73 * lift, 14 * lift)
+        self.reach(p, m, "R", Vector((x, y, z)).lerp(target, engage), hand,
+                   pole=(-1.64, .81 + .19 * lift, -.83 + .55 * lift), softness=.027)
+        p.draw = (engage, body_rotation(yaw, -elevation), show)
+
+    def secondary(self, poses, clip, looping):
+        # Solve after filtering the arm motion. The draw point always meets
+        # the fingertips, even in the few frames between nocking and release.
+        if clip in IMPACT_SECONDS:
+            release = round(IMPACT_SECONDS[clip] * 30)
+            smooth_rotations(poses[release:], ("UpperArm_R", "Forearm_R"), passes=3)
+        for p in poses:
+            weight, low, visible = p.draw
+            grip = p.head("Socket_Hand_L")
+            fingers = p.head("Socket_Hand_R")
+            bow = p.rotations["Hand_L"]
+            relative = bow.transposed() @ (fingers - grip) / self.poser.scale
+            nock = BRACE.lerp(relative, weight)
+            for bone, sign in LIMBS:
+                p.rotations[bone] = bow @ flex(bone, sign, nock)
+            p.targets["Nock"] = grip + bow @ nock * self.poser.scale
+            shelf = grip + bow @ Vector((-.055, -.01, .082)) * self.poser.scale
+            aim = Vector((0, -1, 0)).rotation_difference((shelf - fingers).normalized())
+            p.rotations["Arrow"] = low.to_quaternion().slerp(aim, weight).to_matrix()
+            p.sizes["Arrow"] = max(.0001, visible)
+
+
+# The arrow control carries free-hand position and direction, engagement with
+# the cord, draw distance and visibility. Each shot releases on its own cue.
+FEET = (-.226, .171, .099, 5, 0, .196, -.134, .099, -25, 0)
+LOOSE = (-.293, -.19, .827, 19, -48, 0, .178, 1)
+STAVE = (.423, -.41, 1.081, 32, -4, -13)
+READY = ((0, 0, -.039), (-9, -11, 5, -1, 3, 1), LOOSE, STAVE, (4, 8, 5, 2), FEET)
+NOCK = ((-.017, -.053, -.092), (-18, -33, 13, -5, -1, 12),
+        (-.063, -.313, 1.21, 0, 0, 1, .215, 1), (.068, -.632, 1.22, 20, -6, -9),
+        (17, 29, 24, 5), FEET)
+
+
+def idle(t):
+    a = math.tau * t / 108
+    weight = math.sin(a)
+    breath = .5 * (1 - math.cos(a * 2))
+    glance = ease(16, 39, t) * ease(79, 56, t)
+    return (
+        (.022 * weight, -.012 * breath, -.039 - .014 * breath),
+        (-9 + 3 * weight, -11 + 3 * weight, 5 + 2 * breath, -1 - 1.5 * weight, 3 + 12 * glance, 1 + 3 * breath),
+        (-.293 + .022 * weight, -.19 - .041 * breath, .827 + .028 * breath, 19 + 5 * weight, -48 + 6 * breath, 0, .178, 1),
+        (.423 + .033 * weight, -.41 - .027 * breath, 1.081 + .042 * breath, 32 + 5 * weight, -4 - 5 * breath, -13 + 5 * weight),
+        (4 + 3 * breath, 8 + 5 * breath, 5 + 7 * math.sin(2 * a), 2 + 6 * weight), FEET,
+    )
+
+
+def run(t):
+    a, root, feet = running_stride(t, width=.101, toe=17., lift=.87)
+    arc, lag = math.cos(a + .28), math.cos(a - .42)
+    return (
+        root, (0, -9, 18, 0, 0, 5),
+        (-.365 - .068 * arc, -.214 + .235 * arc, .959 - .118 * lag, -9 - 18 * lag, -25 - 9 * arc, 0, .178, 1),
+        (.404 - .033 * arc, -.461 - .15 * arc, 1.146 + .076 * lag, 36, 9 - 11 * lag, -19 - 7 * arc),
+        (22 + 4 * lag, 37 + 7 * arc, 52 + 9 * lag, 8 * arc), feet,
+    )
+
+
+def shoot(rig, name, cue, end, lift=0., cant=6., pull=.706):
+    # Rise through the release. The elbow continues past the jaw while the
+    # bow hand stays on target. The arrow disappears as the projectile takes over.
+    deep = name == "Heartseeker"
+    rest = ((-.02, -.074, -.092), (-32, -69, 9, -7, -4, 4),
+            (-.13, -.117, 1.475, 0, 0, 1, pull - .117, 1), (-.052, -.827, 1.376 + lift, 11, -63 * lift, cant + 4),
+            (15, 28, 41, -8), FEET)
+    anchor = ((-.022, -.065, -.041), (-36, -79, 5, -4, -4, 3 - 58 * lift),
+              (-.106, -.114, 1.535, 0, 0, 1, pull, 1), (-.056, -.894, 1.452 + lift, 7, -60 * lift, cant),
+              (10, 19, 33, -7), FEET)
+    release = ((-.019, -.067, -.036), (-36, -80, 3, -4, -3, 2 - 57 * lift),
+               (-.132, -.054, 1.576, -3, 3, 0, .178, 0), (-.055, -.899, 1.461 + lift, 7, -58 * lift, cant - 2),
+               (9, 16, 24, -7), FEET)
+    after = ((-.011, -.039, -.046), (-29, -72, 3, -9, 1, 1 - 51 * lift),
+             (-.196, .166, 1.565, 0, 1, 0, .178, 0), (-.03, -.834, 1.419 + lift, 13, 4 - 51 * lift, cant - 6),
+             (6, 18, 26, -4), FEET)
+    lower = ((.006, -.026, -.061), (-16, -39, 11, -6, 3, 5),
+             (-.395, -.063, 1.074, -19, -28, 0, .178, 0), (.292, -.641, 1.251, 29, 2, -6),
+             (12, 21, 26, 0), FEET)
+    keys = [
+        (0, READY), (min(7, cue // 2), NOCK), (cue - (12 if deep else 4), rest),
+        (cue - (7 if deep else 2), anchor), (cue - 1, anchor), (cue, release),
+        (cue + 3, after),
+    ]
+    if name == "Attack_Cast":
+        # Reach back for the next arrow. Bring it into view beside the hip
+        # while lowering the bow, so another shot can start straight away.
+        keys.append((cue + 6, ((0, -.03, -.063), (-24, -56, 8, -6, 3, 4),
+                              (-.42, .078, 1.197, -28, -45, 0, .178, 0),
+                              (.119, -.756, 1.342, 22, 3, -6), (9, 17, 25, 0), FEET)))
+        lower = (*lower[:2], (-.429, -.105, .966, -14, -37, 0, .178, 1), *lower[3:])
+    rig.action(name, keys + [(end - 5, lower), (end, READY)])
 
 
 def animate(P):
-    def guard(breath):
-        return {
-            "UpperArm_L": (34 - breath, -18, 5),
-            "Forearm_L": (27, -20, -4),
-            "Hand_L": (24, -14, -6),
-            "UpperArm_R": (-9 + breath, 5, -2),
-            "Forearm_R": (21, -4, 4),
-        }
-
-    rest = fitted_animations(P, ANIM_STYLE, guard)
-
-    def draw(amount, release=0, lean=0, elevation=0, stance="lean"):
-        pose = archer_draw_pose(amount, release, lean)
-        if elevation:
-            pose = _aim_up(pose, elevation)
-        return planted_pose(pose[0], stance)
-
-    P.keyframes(
-        "Piercing_Arrow",
-        [
-            (1, *rest),
-            (8, *draw(1, lean=6)),
-            (11, *draw(1, 0.5, 8)),
-            (14, *draw(0.95, 1, 10)),
-            (24, *draw(0.85, 1, 6)),
-            (34, *rest),
-        ],
-    )
-    # Indicate the quarry while keeping the bow out of the way.
-    point = {
-        **guard(0),
-        "Spine": (4, -10, 0),
-        "Chest": (2, -8, 0),
-        "Head": (-6, 16, 0),
-        "UpperArm_R": (84, 0, -4),
-        "Forearm_R": (4, 0, 0),
-        "Hand_R": (-10, 0, 0),
-    }
-    P.keyframes("Hunters_Mark", [(1, *rest), (8, *planted_pose(point)), (20, *planted_pose(point)), (30, *rest)])
-    P.keyframes(
-        "Snare_Volley",
-        [
-            (1, *rest),
-            (8, *draw(1, elevation=38)),
-            (11, *draw(1, 0.5, elevation=40)),
-            (14, *draw(0.95, 1, elevation=40)),
-            (24, *draw(0.85, 1, elevation=30)),
-            (34, *rest),
-        ],
-    )
-    # Heartseeker holds a lower stance for the full one-second wind-up.
-    P.keyframes(
-        "Heartseeker",
-        [
-            (1, *rest),
-            (10, *draw(0.7, lean=4)),
-            (26, *draw(1, lean=10, stance="brace")),
-            (30, *draw(1, 0.5, 12, stance="brace")),
-            (34, *draw(0.95, 1, 12, stance="brace")),
-            (48, *rest),
-        ],
-    )
+    rig = Archery(P, REFS / "motion.csv", extra=("Bow_Top", "Bow_Bottom", "Nock", "Arrow"))
+    rig.bake("Idle", 108, idle, period=108)
+    rig.bake("Run", 18, run, period=18)
+    shoot(rig, "Attack_Cast", 12, 26)
+    shoot(rig, "Piercing_Arrow", 15, 32, cant=19., pull=.746)
+    shoot(rig, "Snare_Volley", 17, 35, lift=.242, cant=-7., pull=.662)
+    shoot(rig, "Heartseeker", 30, 46, cant=2., pull=.774)
+    # A close-range sweep with the grip and a deliberate sighting gesture.
+    rig.action("Attack_Slash", [
+        (0, READY),
+        (4, ((.034, .016, -.113), (12, 19, 13, 5, 8, 6), LOOSE, (.638, -.187, 1.253, 33, -12, -7), (14, 21, 29, 8), FEET)),
+        (8, ((-.026, -.171, -.131), (-19, -58, 20, -4, -1, 9),
+             (-.433, .035, .94, -34, -31, 0, .178, 1), (.035, -.926, 1.194, 13, -8, 12), (21, 32, 43, -13), FEET)),
+        (13, NOCK), (22, READY),
+    ])
+    rig.action("Hunters_Mark", [
+        (0, READY), (5, NOCK),
+        (12, ((-.023, -.067, -.045), (-24, -59, 4, 2, -12, 3),
+              (-.151, -.347, 1.342, -7, 7, 1, .457, 1), (.017, -.795, 1.332, 10, -2, 11), (14, 21, 31, 9), FEET)),
+        (18, ((-.029, -.069, -.052), (-24, -64, 8, 4, 6, 8),
+              (-.134, -.334, 1.292, 0, 0, 1, .491, 1), (.037, -.807, 1.271, 14, 5, 12), (11, 24, 35, -4), FEET)),
+        (23, NOCK), (29, READY),
+    ])
+    rig.action("Hit", [
+        (0, READY),
+        (4, ((.059, .062, -.092), (10, 24, -14, 9, 18, -12),
+             (-.37, -.066, 1.087, -23, -28, 0, .178, 1), (.553, -.138, 1.276, 36, -7, -9), (1, 24, 27, 13), FEET)),
+        (9, ((-.024, -.07, -.147), (-18, -27, 23, -7, -8, 17), LOOSE,
+             (.327, -.459, .943, 21, -8, -11), (27, 32, 41, -9), FEET)), (15, READY),
+    ])
+    kneel = (-.236, .389, .181, 17, 74, .236, -.326, .101, -24, 0)
+    down = ((-.039, .047, -.421), (-2, -14, 48, 8, -11, 63),
+            (-.355, -.391, .291, -24, -13, 0, .178, 0), (.325, -.512, .342, 12, 79, -10), (35, 60, 71, -6), kneel)
+    rig.action("Death", [
+        (0, READY),
+        (6, ((-.045, .068, -.076), (12, 20, -18, 5, 1, -27),
+             (-.406, -.005, 1.167, -49, -21, 0, .178, 1), (.582, -.301, 1.281, 36, -6, -17), (6, 22, 29, 9), FEET)),
+        (13, ((.032, .014, -.215), (-3, -13, 12, -5, -6, 8),
+              (-.402, -.067, .762, -49, -41, 0, .178, 0), (.532, -.314, .936, 27, 22, -16), (21, 35, 49, -8), FEET)),
+        (22, ((-.024, .014, -.428), (-8, -20, 26, -5, -17, 37),
+              (-.371, -.265, .431, -19, -26, 0, .178, 0), (.427, -.409, .652, 26, 45, -13), (47, 63, 75, -8), kneel)),
+        (27, ((-.023, .054, -.403), (-4, -15, 19, -1, -9, 21),
+              (-.431, -.304, .48, -28, -26, 0, .178, 0), (.446, -.371, .637, 19, 56, -11), (35, 53, 78, 6), kneel)),
+        (43, down), (52, down),
+    ])

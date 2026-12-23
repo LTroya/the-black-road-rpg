@@ -34,6 +34,7 @@ var character: Dictionary = {}
 var sandbox_bag: Dictionary = {}
 ## True while playing a sandbox hero (no saved character in the world).
 var sandbox_mode: bool = false
+var _run_inventory := false
 ## Last `stat_points_updated` budget for the local hero (`stat_points`, `allocated`, `stats`).
 var live_points: Dictionary = {}
 ## True while this client is inside the room its hero plays in (points go through the room).
@@ -149,8 +150,21 @@ func refresh() -> void:
 
 
 func show_quests() -> void:
-	open()
-	_tabs.current_tab = 4
+	open_service("quests")
+
+
+## Reuse the same tabs and account-backed actions as the character menu.
+func open_service(service: String) -> void:
+	var pages := {"bank": _inv_tab, "professions": _prof_tab, "orders": _craft_tab,
+			"quests": _quest_tab, "merchant": _shop_tab}
+	var page: Control = pages.get(service)
+	if page == null or _run_inventory:
+		return
+	visible = true
+	if _tabs.get_current_tab_control() == page:
+		refresh()
+	else:
+		_tabs.current_tab = page.get_index()
 
 
 # --- Inventory / Paper-Doll ----------------------------------------------------------------------
@@ -898,6 +912,13 @@ func _rerender_points() -> void:
 				refresh())
 
 
+func show_run_inventory() -> void:
+	_run_inventory = true
+	_tabs.current_tab = 0
+	for i in range(1, _tabs.get_tab_count()):
+		_tabs.set_tab_hidden(i, true)
+
+
 func set_sandbox_mode(on: bool) -> void:
 	if sandbox_mode == on:
 		return
@@ -945,8 +966,11 @@ func _render_sandbox_inventory() -> void:
 	var doll := VBoxContainer.new()
 	doll.custom_minimum_size = Vector2(320, 0)
 	_inv_tab.add_child(doll)
-	doll.add_child(UiKit.label("Sandbox hero", 15, UiKit.GOLD))
-	doll.add_child(UiKit.wrap_prose(UiKit.label("Loot and stat points can be used right away, but nothing is saved: they are gone when you leave. Log in (L) to keep them.", 12, UiKit.MUTED)))
+	doll.add_child(UiKit.label("Solo hero" if _run_inventory else "Sandbox hero", 15, UiKit.GOLD))
+	var note := "Equipment and stat points last until you leave this run."
+	if not _run_inventory:
+		note += " Log in (L) to play a saved hero."
+	doll.add_child(UiKit.wrap_prose(UiKit.label(note, 12, UiKit.MUTED)))
 	if not live_points.is_empty():
 		var allocated: Dictionary = live_points.get("allocated", {}) if live_points.get("allocated", null) is Dictionary else {}
 		doll.add_child(_points_row(int(live_points.get("stat_points", 0)), allocated, _spend_live))
@@ -992,7 +1016,8 @@ func _render_sandbox_inventory() -> void:
 	bags.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inv_tab.add_child(bags)
 	var backpack: Array = sandbox_bag.get("backpack", [])
-	bags.add_child(UiKit.label("Sandbox bag %d/%d  (not saved)" % [backpack.size(), SANDBOX_BAG_SLOTS], 13, UiKit.MUTED))
+	var bag_name := "Backpack" if _run_inventory else "Sandbox bag"
+	bags.add_child(UiKit.label("%s %d/%d  (not saved)" % [bag_name, backpack.size(), SANDBOX_BAG_SLOTS], 13, UiKit.MUTED))
 	var pack := UiKit.scroll_list(420)
 	bags.add_child(pack.scroll)
 	if backpack.is_empty():

@@ -11,7 +11,7 @@ use rpg_core::protocol::{CombatEvent, ServerMessage, WaypointView};
 use rpg_core::world::{STARTING_WAYPOINT, WAYPOINT_USE_RADIUS, travel_options, validate_travel};
 
 use super::entity::EntityArchetype;
-use super::{DUMMY_DEFAULT_POS, PersonalLoot, RoomSim, SimError};
+use super::{DUMMY_DEFAULT_POS, PersonalLoot, RoomSim, SimError, training_yard};
 
 impl RoomSim {
     /// The current zone's stone as `entity` sees it (`None` when the zone has no waypoint).
@@ -30,6 +30,7 @@ impl RoomSim {
 
     /// The `Welcome` a client needs after joining or after the party changed zone.
     pub fn welcome_for(&self, entity: EntityId, tick_rate_hz: u16) -> ServerMessage {
+        let zone = self.registry.zones.get(&self.zone_id);
         ServerMessage::Welcome {
             your_entity_id: entity,
             playground: self.playground.clone(),
@@ -40,6 +41,9 @@ impl RoomSim {
             waypoint: self.waypoint_view(entity),
             quests: self.quest_views(entity),
             altars: self.altar_views(entity),
+            zone_name: zone.map(|z| z.display_name.clone()).unwrap_or_default(),
+            half_extent: self.nav.half_extent(),
+            sites: zone.map(|z| z.sites.clone()).unwrap_or_default(),
             obstacles: self.nav.obstacles().to_vec(),
         }
     }
@@ -157,7 +161,8 @@ impl RoomSim {
         let destination_zone = &registry.zones[&destination];
         self.nav = NavMap::for_zone(destination_zone);
         if destination_zone.is_safe_town {
-            self.spawn_training_dummy("Training Dummy".into(), DUMMY_DEFAULT_POS);
+            let pos = training_yard(destination_zone).unwrap_or(DUMMY_DEFAULT_POS);
+            self.spawn_training_dummy("Training Dummy".into(), pos);
         }
         self.populate_zone_spawns();
 

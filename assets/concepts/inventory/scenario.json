@@ -1,0 +1,32 @@
+{
+  "hero": "Vanguard",
+  "class": "spartan_warlord",
+  "level": 21,
+  "xp_into_level": 2810,
+  "allocated": { "strength": 61, "agility": 24, "intelligence": 12 },
+  "gold": 1264,
+  "zone": "ashen_road",
+  "source": "mossback_golem",
+  "warning": "mossback_ground_slam",
+  "vitals": [0.84, 0.62],
+  "crowd": ["grovekin", "grovekin_elite", "grovekin"],
+  "recipe": "forge_adamantium_greatsword",
+  "worn": [
+    "grovewarden_cudgel", "rootwood_buckler", "plumed_pyre_crown", "grovewarden_barkmail",
+    "grovewarden_treads", "mossheart_amulet", "amber_signet", "ashwing_band"
+  ],
+  "backpack": [
+    ["grovewarden_hood", 1], ["mat_mossheart_core", 1], ["mat_amber_resin", 14],
+    ["mat_living_bark", 26], ["draught_minor_healing", 12], ["draught_restoration", 7],
+    ["cinderborn_talon", 1], ["cinderborn_mantle", 1], ["cinderborn_greaves", 1],
+    ["mat_phoenix_ash", 5], ["draught_healing", 4], ["elixir_of_the_grove", 3],
+    ["phoenix_heart_pendant", 1], ["tidecaller_hook", 1], ["drowned_signet", 1],
+    ["stone_kronos_echo", 2], ["mat_runed_whetstone", 2], ["mat_quicksilver_vial", 3]
+  ],
+  "bank": [
+    ["adamantium_greatsword", 1], ["adamantium_helm", 1], ["adamantium_cuirass", 1],
+    ["adamantium_greaves", 1], ["mat_adamantium_ingot", 6], ["mat_titan_core_shard", 1],
+    ["bellhelm_of_the_deep", 1], ["tideworn_vestment", 1], ["tideworn_sandals", 1],
+    ["echoing_chime", 1], ["mat_obsidian_hilt", 1]
+  ]
+}

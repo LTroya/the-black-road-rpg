@@ -1,6 +1,6 @@
 //! Authoritative walkable space of a zone (shared rules for Layer 2 movement).
 //!
-//! A zone is the ±[`ARENA_HALF_EXTENT`] square minus its solid scenery from `data/zones.toml`:
+//! A zone is the square defined by [`ZoneDef::half_extent`] minus its solid scenery from `data/zones.toml`:
 //! hand-placed `obstacles` plus deterministic `obstacle_scatter`, both expanded by
 //! [`zone_obstacles`] into one explicit list. The game server collides against that list and
 //! sends it to clients in `Welcome`, where each obstacle `kind` becomes a prop, so what blocks
@@ -17,8 +17,10 @@ use crate::monsters::spawn_group_positions;
 use crate::protocol::Vec2;
 use crate::world::ZoneDef;
 
-/// Half the side of every zone's square play area (m).
-pub const ARENA_HALF_EXTENT: f32 = 40.0;
+/// Zones without an explicit size keep the original 80 m square.
+pub const fn default_half_extent() -> f32 {
+    40.0
+}
 /// Collision radius of every walking entity (m).
 pub const AGENT_RADIUS: f32 = 0.45;
 /// Pathfinding grid resolution (m).
@@ -116,6 +118,20 @@ impl ObstacleDef {
         match self.shape {
             ObstacleShape::Circle => self.radius,
             ObstacleShape::Rect => self.half_x.hypot(self.half_z),
+        }
+    }
+
+    /// Axis-aligned bounds after rotation, including long walls near an edge.
+    pub fn half_extents(&self) -> Vec2 {
+        match self.shape {
+            ObstacleShape::Circle => Vec2::new(self.radius, self.radius),
+            ObstacleShape::Rect => {
+                let (s, c) = self.rotation_deg.to_radians().sin_cos();
+                Vec2::new(
+                    c.abs() * self.half_x + s.abs() * self.half_z,
+                    s.abs() * self.half_x + c.abs() * self.half_z,
+                )
+            }
         }
     }
 
@@ -223,6 +239,7 @@ pub struct ClearLaneDef {
 /// every camp, boss and Titan altar.
 pub fn zone_keep_out(zone: &ZoneDef) -> Vec<(Vec2, f32)> {
     let mut out = vec![(Vec2::ZERO, ENTRANCE_CLEARING)];
+    out.extend(zone.sites.iter().map(|site| (site.pos, 2.0)));
     if zone.has_waypoint {
         out.push((zone.waypoint_pos, 4.5));
     }
@@ -243,6 +260,11 @@ pub fn zone_keep_out(zone: &ZoneDef) -> Vec<(Vec2, f32)> {
 /// Points that must stay walkable and reachable from the entrance (registry validation).
 pub fn zone_key_points(zone: &ZoneDef) -> Vec<(String, Vec2)> {
     let mut out = vec![("the entrance".to_owned(), Vec2::ZERO)];
+    out.extend(
+        zone.sites
+            .iter()
+            .map(|site| (site.display_name.clone(), site.pos)),
+    );
     if zone.has_waypoint {
         out.push(("the waypoint".to_owned(), zone.waypoint_pos));
     }
@@ -276,7 +298,7 @@ pub fn zone_obstacles(zone: &ZoneDef) -> Vec<ObstacleDef> {
         while placed < scatter.count && attempts < u32::from(scatter.count) * 80 {
             attempts += 1;
             let r = scatter.radius_min + (scatter.radius_max - scatter.radius_min) * rng.unit();
-            let limit = ARENA_HALF_EXTENT - r - 1.5;
+            let limit = zone.half_extent - r - 1.5;
             let p = Vec2::new(rng.range(-limit, limit), rng.range(-limit, limit));
             let blocked = keep_out.iter().any(|&(c, kr)| p.distance_to(c) < kr + r)
                 || zone
@@ -321,9 +343,10 @@ impl NavMap {
         };
         // Rasterize each obstacle over the cells its inflated bounds cover.
         for o in &map.obstacles {
-            let reach = o.bounding_radius() + AGENT_RADIUS + NAV_CELL_SIZE;
-            let lo = map.cell_of(o.pos - Vec2::new(reach, reach));
-            let hi = map.cell_of(o.pos + Vec2::new(reach, reach));
+            let margin = AGENT_RADIUS + NAV_CELL_SIZE;
+            let reach = o.half_extents() + Vec2::new(margin, margin);
+            let lo = map.cell_of(o.pos - reach);
+            let hi = map.cell_of(o.pos + reach);
             for iz in lo / cols..=hi / cols {
                 for ix in lo % cols..=hi % cols {
                     let cell = iz * cols + ix;
@@ -334,9 +357,10 @@ impl NavMap {
             }
         }
         for o in &map.obstacles {
-            let reach = o.bounding_radius() + AGENT_RADIUS + 2.0 * NAV_CELL_SIZE;
-            let lo = map.cell_of(o.pos - Vec2::new(reach, reach));
-            let hi = map.cell_of(o.pos + Vec2::new(reach, reach));
+            let margin = AGENT_RADIUS + 2.0 * NAV_CELL_SIZE;
+            let reach = o.half_extents() + Vec2::new(margin, margin);
+            let lo = map.cell_of(o.pos - reach);
+            let hi = map.cell_of(o.pos + reach);
             for iz in lo / cols..=hi / cols {
                 for ix in lo % cols..=hi % cols {
                     let cell = iz * cols + ix;
@@ -366,7 +390,7 @@ impl NavMap {
     }
 
     pub fn for_zone(zone: &ZoneDef) -> Self {
-        Self::new(ARENA_HALF_EXTENT, zone_obstacles(zone))
+        Self::new(zone.half_extent, zone_obstacles(zone))
     }
 
     pub fn half_extent(&self) -> f32 {

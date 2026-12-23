@@ -48,7 +48,7 @@ rank = 2
 [[classes]]
 id = "cleric"
 display_name = "Cleric"
-description = "Essential raid healer wielding chain-healing marks, barriers, dispels, and Rebirth."
+description = "A healer who blesses the ground to mend allies and burn enemies. Strike marked foes to recover mana, cleanse a companion or revive the fallen."
 role = "healer"
 resource_type = "mana"
 attack_range = 8.0

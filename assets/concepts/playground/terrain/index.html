@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Black Road · Playground terrain studies</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --edge: var(--border, light-dark(#d7d6d1, #454748));
+    --dim: var(--muted-foreground, light-dark(#545b62, #b1b5bc));
+    --ink: var(--foreground, CanvasText);
+    --chip: var(--secondary, light-dark(#ecebe7, #303235));
+    --curve: var(--radius, 9px);
+  }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0; color: var(--ink); font: 14px/1.35 var(--font-sans, system-ui, sans-serif) }
+  main { max-width: 1350px; margin: auto }
+  svg { display: block; flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+  button, select { font: inherit; font-size: 13px; color: inherit; cursor: pointer; background: transparent; border: 0; padding: 0 }
+  button, select, .tools, .switch, .group, .caption, .choose { display: flex; align-items: center; gap: 7px }
+  button, select { justify-content: center }
+  button:focus-visible, select:focus-visible, .frame:has(:focus-visible) { outline: 2px solid var(--ring, Highlight); outline-offset: 2px }
+  .tools { justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px }
+  .switch { gap: 2px; padding: 3px; border: 1px solid var(--edge); border-radius: var(--curve) }
+  .switch button { padding: 7px 10px; color: var(--dim); border-radius: calc(var(--curve) * 0.7); font-weight: 550 }
+  .switch button[aria-pressed=true], .tools button:hover, .choose button:hover, .group button[aria-pressed=true] { color: var(--ink); background: var(--chip) }
+  .group button, select, #zoom { min-height: 38px; border: 1px solid var(--edge); border-radius: var(--curve); padding: 7px 11px }
+  select { padding-inline: 9px 5px; max-width: 100% }
+  option { color: CanvasText; background: Canvas }
+  #slam[aria-pressed=true] { border-color: var(--destructive, #eb6251) }
+  #slam svg { color: var(--destructive, #f46250); width: 18px; height: 18px }
+  #grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 17px 14px }
+  .study { display: block; text-align: left; min-width: 0; border-radius: var(--curve) }
+  .frame { position: relative; display: block; isolation: isolate; overflow: hidden; border-radius: var(--curve); aspect-ratio: 1586/992; width: 100% }
+  .painting { width: 100%; height: 100%; object-fit: cover; display: block }
+  .caption { padding-top: 8px; gap: 9px }
+  .key { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border: 1px solid var(--edge); border-radius: 6px; font: 600 13px var(--font-mono, monospace) }
+  .name { display: block; font: 600 17px/1.2 Georgia, 'Times New Roman', serif; letter-spacing: -.015em }
+  .material { display: block; margin-top: 2px; color: var(--dim); font-size: 12px }
+  .caption svg { margin-left: auto; margin-right: 3px; color: var(--dim) }
+  .study:is(:hover, :focus-visible) .key { color: var(--background, Canvas); background: var(--ink); border-color: transparent }
+  .study:hover .caption svg { color: var(--ink) }
+  .choose { margin-top: 9px; gap: 9px }
+  .choose select { flex: 1; min-width: 0 }
+  .choose svg { color: var(--dim) }
+  .note { color: var(--dim); font-size: 12px; margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--edge) }
+  #scene, #rightPlane, #divider, #wipe, #place { position: absolute; inset: 0 }
+  #scene.close { transform: scale(1.65); transform-origin: var(--pivot-x) var(--pivot-y) }
+  #rightPlane { clip-path: inset(0 0 0 var(--split)) }
+  .close #rightPlane { clip-path: inset(0 0 0 calc(var(--pivot-x) + (var(--split) - var(--pivot-x)) / 1.65)) }
+  #divider { left: var(--split); width: 2px; transform: translateX(-50%); background: white; box-shadow: 0 0 3px #0008 }
+  #divider svg { position: absolute; left: 50%; top: 54%; transform: translate(-50%, -50%); padding: 5px; height: 33px; width: 33px; background: #1a1c1fc9; color: white; border: 2px solid white; border-radius: 50% }
+  #wipe { opacity: 0; width: 100%; height: 100%; margin: 0; cursor: ew-resize; touch-action: pan-y }
+  #place { width: 100%; height: 100%; cursor: crosshair }
+  /* Floor projection from the playground camera. The 2D cutouts are scale references. */
+  .actor { position: absolute; height: 10.6%; width: max-content; left: var(--hero-x); top: var(--hero-y); transform: translate(-50%, -97%); pointer-events: none }
+  .actor img { display: block; height: 100%; position: relative; filter: drop-shadow(.6px 1px .7px #130d1a6b) }
+  .actor::before { content: ''; position: absolute; bottom: -3%; left: 3%; width: 116%; height: 13%; background: radial-gradient(ellipse, #170e14ad, transparent 70%); transform: rotate(-5deg) }
+  .warning { position: absolute; top: 36.8%; left: 34.8%; width: 30.4%; height: 33.42%; stroke: none; pointer-events: none }
+  .warning .fill { transform-origin: 50% 50%; animation: fill 1.6s linear }
+  @keyframes fill { from { transform: scale(.05) } }
+  @media (prefers-reduced-motion: reduce) { .warning .fill { animation: none } }
+  @media (max-width: 610px) {
+    .tools > * { width: 100% }
+    .tools button, .tools select { flex: 1 }
+    .switch button { padding-inline: 4px }
+    .switch, .group { gap: 3px }
+    .choose { gap: 5px }
+    .choose select { font-size: 12px; padding-inline: 4px 0 }
+    #zoom { padding: 6px; min-width: 39px }
+    #zoom span { display: none }
+    .caption { gap: 6px }
+    .caption svg { display: none }
+    .material { font-size: 11px }
+    .name { font-size: 15px }
+    .key { height: 22px; width: 22px; font-size: 12px }
+    #grid { gap: 13px 9px }
+  }
+  @media (max-width: 475px) {
+    #grid { grid-template-columns: 1fr; gap: 17px }
+    .caption svg { display: block }
+    .caption { gap: 8px; padding-top: 6px }
+    .key { height: 26px; width: 26px }
+    .name { font-size: 16px }
+    .material { font-size: 12px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="tools">
+    <div class="switch" role="group" aria-label="View">
+      <button type="button" data-mode="grid" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>All four</button>
+      <button type="button" data-mode="detail" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M8 21H3v-5m13 5h5v-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>Inspect</button>
+      <button type="button" data-mode="compare" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M8 5H3v14h5m8 0h5V5h-5"/></svg>Compare</button>
+    </div>
+    <div class="group">
+      <select id="hero" aria-label="Hero for scale"><option value="">Terrain only</option></select>
+      <button id="slam" type="button" aria-pressed="false" title="Preview the Golem’s 4 m Ground Slam"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="6.5"/><ellipse cx="12" cy="12" rx="6" ry="4" fill="currentColor" stroke="none" opacity=".38"/></svg>Ground Slam</button>
+    </div>
+  </div>
+  <div id="grid">
+    <button class="study" type="button" aria-label="Inspect A · Lion Court">
+      <span class="frame"><img class="painting" src="a_lion_court.png" alt="A bronze octagon frames the worn pavers under a carved lion and two red standards."></span>
+      <span class="caption"><span class="key">A</span>
+        <span><span class="name">Lion Court</span><span class="material">Worn slate · brass inlay</span></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+      </span>
+    </button>
+    <button class="study" type="button" aria-label="Inspect B · The Old Road">
+      <span class="frame"><img class="painting" src="b_the_old_road.png" alt="An old forest road crosses a clearing between mossy pillars."></span>
+      <span class="caption"><span class="key">B</span>
+        <span><span class="name">The Old Road</span><span class="material">Packed earth · broken pavers</span></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+      </span>
+    </button>
+    <button class="study" type="button" aria-label="Inspect C · Cinder Foundry">
+      <span class="frame"><img class="painting" src="c_cinder_foundry.png" alt="A great anvil is set in a dark metal floor suspended over a volcanic cleft."></span>
+      <span class="caption"><span class="key">C</span>
+        <span><span class="name">Cinder Foundry</span><span class="material">Black iron · basalt</span></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+      </span>
+    </button>
+    <button class="study" type="button" aria-label="Inspect D · Tideglass Terrace">
+      <span class="frame"><img class="painting" src="d_tideglass_terrace.png" alt="Broad shell-shaped slabs sweep between turquoise mosaics by the sea."></span>
+      <span class="caption"><span class="key">D</span>
+        <span><span class="name">Tideglass Terrace</span><span class="material">Pale limestone · sea glass</span></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+      </span>
+    </button>
+  </div>
+  <div id="focusView" hidden>
+    <div class="frame" id="stage" style="--split:50%">
+      <div id="scene">
+        <img id="leftPlane" class="painting" alt="">
+        <img id="rightPlane" class="painting" alt="">
+      </div>
+      <span id="divider"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5"/></svg></span>
+      <input id="wipe" type="range" min="0" max="100" value="50" aria-label="Comparison divider">
+      <button id="place" type="button" hidden aria-label="Click or use arrow keys to position the hero. Press Enter to reset."></button>
+    </div>
+    <div class="choose">
+      <select id="left" aria-label="Left terrain"></select>
+      <svg id="sides" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M7 8l-4 4 4 4m10-8 4 4-4 4"/></svg>
+      <select id="right" aria-label="Selected terrain"></select>
+      <button id="zoom" type="button" aria-pressed="false" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6"/><path id="plus" d="M10 7v6"/></svg><span>Zoom</span></button>
+    </div>
+  </div>
+  <p class="note" id="help" aria-live="polite">Select a terrain for a closer look. Compare it with the current playground or another study.</p>
+  <div hidden>
+    <img id="current" src="current.png" alt="Current playground">
+    <div id="heroes">
+      <img src="../../../../crates/control-plane/resources/images/codex/rig_spartan_warlord/hero.webp" alt="Spartan">
+      <img src="../../../../crates/control-plane/resources/images/codex/rig_cleric/hero.webp" alt="Cleric">
+      <img src="../../../../crates/control-plane/resources/images/codex/rig_magician/hero.webp" alt="Mage">
+      <img src="../../../../crates/control-plane/resources/images/codex/rig_ranger/hero.webp" alt="Archer">
+      <img src="../../../../crates/control-plane/resources/images/codex/rig_assassin/hero.webp" alt="Assassin">
+      <img src="../../../../crates/control-plane/resources/images/codex/rig_warlock/hero.webp" alt="Warlock">
+    </div>
+  </div>
+</main>
+<template id="ring">
+  <svg class="warning" viewBox="0 0 200 200" preserveAspectRatio="none" aria-hidden="true">
+    <circle class="fill" cx="100" cy="100" r="100" fill="#f22e24" fill-opacity=".28"/>
+    <circle cx="100" cy="100" r="98.5" stroke="#ff382e" stroke-width="3" stroke-opacity=".9"/>
+  </svg>
+</template>
+<script>
+  const byId = id => document.getElementById(id)
+  const views = [...document.querySelectorAll('[data-mode]')]
+  const cards = [...document.querySelectorAll('.study')]
+  const paintings = [byId('current'), ...cards.map(card => card.querySelector('img'))]
+  const names = ['Current playground', ...cards.map(card =>
+    card.querySelector('.key').textContent + ' · ' + card.querySelector('.name').textContent
+  )]
+  const heroes = [...byId('heroes').children]
+  const hero = byId('hero'), slam = byId('slam'), left = byId('left'), right = byId('right')
+  const scene = byId('scene'), wipe = byId('wipe'), zoom = byId('zoom')
+  const help = {
+    grid: 'Select a terrain to inspect it. Compare it with the current playground or another study.',
+    detail: 'Choose a hero above to check the silhouette. Zoom in to inspect the surface.',
+    compare: 'Drag the divider or use the arrow keys. Choose either surface below.'
+  }
+  let mode = 'grid'
+  const isOn = button => button.getAttribute('aria-pressed') === 'true'
+  const press = (button, value) => button.setAttribute('aria-pressed', String(value))
+
+  heroes.forEach((img, i) => hero.add(new Option(img.alt, i)))
+  names.forEach((name, i) => {
+    left.add(new Option(name, i))
+    right.add(new Option(name, i))
+  })
+  right.value = '1'
+
+  const place = byId('place')
+  let x, y
+  function moveHero(nextX = 39.74, nextY = 48.53) {
+    x = Math.max(6, Math.min(94, nextX))
+    y = Math.max(21, Math.min(95, nextY))
+    document.documentElement.style.setProperty('--hero-x', x + '%')
+    document.documentElement.style.setProperty('--hero-y', y + '%')
+  }
+  moveHero()
+  place.onclick = event => {
+    if (!event.detail) return moveHero()
+    const floor = scene.getBoundingClientRect()
+    moveHero(100 * (event.clientX - floor.left) / floor.width, 100 * (event.clientY - floor.top) / floor.height)
+  }
+  place.onkeydown = event => {
+    const step = { ArrowLeft: [-2,0], ArrowRight: [2,0], ArrowUp: [0,-2], ArrowDown: [0,2] }[event.key]
+    if (!step) return
+    event.preventDefault()
+    moveHero(x + step[0], y + step[1])
+  }
+
+  function references() {
+    const frames = mode === 'grid' ? cards.map(card => card.querySelector('.frame')) : [scene]
+    document.querySelectorAll('.actor, .warning').forEach(el => el.remove())
+    for (const frame of frames) {
+      if (isOn(slam)) frame.append(byId('ring').content.cloneNode(true))
+      if (hero.value !== '') {
+        const actor = document.createElement('span')
+        actor.className = 'actor'
+        actor.append(heroes[hero.value].cloneNode())
+        frame.append(actor)
+      }
+    }
+    place.hidden = mode !== 'detail' || hero.value === ''
+    const hint = place.hidden ? help[mode] : 'Click the ground to move the hero. The position carries over to all four studies.'
+    byId('help').textContent = hint + (isOn(slam) ? ' Ground Slam · 4 m radius · 1.6 s windup.' : '')
+  }
+
+  function show(modeName) {
+    mode = modeName
+    const comparing = mode === 'compare'
+    views.forEach(view => press(view, view.dataset.mode === mode))
+    byId('grid').hidden = mode !== 'grid'
+    byId('focusView').hidden = mode === 'grid'
+    for (const el of [left, byId('sides'), byId('rightPlane'), byId('divider'), wipe]) {
+      el.toggleAttribute('hidden', !comparing)
+    }
+    if (comparing && left.value === right.value) left.value = right.value === '0' ? '1' : '0'
+    if (mode !== 'grid') {
+      const a = paintings[comparing ? left.value : right.value]
+      const b = paintings[right.value]
+      byId('leftPlane').src = a.src
+      byId('leftPlane').alt = a.alt
+      if (comparing) {
+        byId('rightPlane').src = b.src
+        byId('rightPlane').alt = b.alt
+      }
+      right.setAttribute('aria-label', comparing ? 'Right terrain' : 'Selected terrain')
+    }
+    references()
+  }
+
+  views.forEach(button => button.onclick = () => show(button.dataset.mode))
+  cards.forEach((card, i) => card.onclick = () => {
+    right.value = i + 1
+    show('detail')
+    views[1].focus({ preventScroll: true })
+  })
+  for (const select of [left, right]) {
+    select.onchange = () => {
+      if (mode === 'compare' && left.value === right.value) {
+        const other = select === left ? right : left
+        other.value = select.value === '0' ? '1' : '0'
+      }
+      show(mode)
+    }
+  }
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && mode !== 'grid') {
+      show('grid')
+      views[0].focus()
+    }
+  })
+  wipe.oninput = () => byId('stage').style.setProperty('--split', wipe.value + '%')
+  hero.onchange = references
+  slam.onclick = () => {
+    press(slam, !isOn(slam))
+    references()
+  }
+  zoom.onclick = () => {
+    const close = scene.classList.toggle('close')
+    scene.style.setProperty('--pivot-x', (hero.value ? x : 50) + '%')
+    scene.style.setProperty('--pivot-y', (hero.value ? y : 51) + '%')
+    press(zoom, close)
+    byId('plus').toggleAttribute('hidden', close)
+    zoom.title = close ? 'Zoom out' : 'Zoom in'
+    zoom.setAttribute('aria-label', zoom.title)
+    zoom.querySelector('span').textContent = close ? 'Fit' : 'Zoom'
+  }
+  show('grid')
+</script>
+</body>
+</html>

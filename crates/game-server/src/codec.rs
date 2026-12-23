@@ -93,6 +93,9 @@ mod tests {
             waypoint: None,
             quests: vec![],
             altars: vec![],
+            zone_name: "Sanctuary Outpost".into(),
+            half_extent: 24.0,
+            sites: vec![],
             obstacles: vec![
                 rpg_core::navigation::ObstacleDef::circle("boulder", Vec2::new(4.0, -2.5), 1.25),
                 rpg_core::navigation::ObstacleDef::rect(

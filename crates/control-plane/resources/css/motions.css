@@ -1,0 +1,565 @@
+html:has(.motion-viewer[open]) {
+    overflow: hidden;
+}
+
+.codex .motion-viewer {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    overscroll-behavior: contain;
+    color: var(--parchment);
+    background: #0c0e12;
+
+    & .motion-layout {
+        height: 100%;
+        display: grid;
+        grid-template: 'heading heading' auto 'stage library' minmax(0, 1fr) 'timeline library' auto / minmax(
+                0,
+                1fr
+            ) clamp(19rem, 26vw, 26rem);
+    }
+    & button,
+    & .motion-heading,
+    & .form-switch,
+    & .motion-caption,
+    & .motion-angle,
+    & .motion-transport,
+    & .motion-note a {
+        display: flex;
+        align-items: center;
+    }
+    & button {
+        justify-content: center;
+        gap: 0.6rem;
+    }
+    & button:hover,
+    & [aria-pressed='true'] {
+        color: var(--gold);
+    }
+    & .motion-heading {
+        grid-area: heading;
+        padding: 0.85rem 3vw;
+        gap: 1.3rem;
+        border-bottom: 1px solid var(--rule);
+    }
+    & .motion-heading > div:first-child {
+        margin-right: auto;
+    }
+    & .motion-heading span {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.65rem;
+        text-transform: uppercase;
+        letter-spacing: 0.17em;
+        font-weight: 600;
+        color: var(--gold);
+    }
+    & h2 {
+        font: 400 clamp(1.7rem, 2.6vw, 2.25rem)/1.1 var(--font-serif);
+        margin-top: 0.17rem;
+    }
+    & .form-switch {
+        border: 1px solid var(--rule);
+        border-radius: 5px;
+        overflow: hidden;
+        color: var(--muted);
+        font-size: 0.875rem;
+    }
+    & .form-switch button {
+        height: 44px;
+        gap: 0.4rem;
+        padding-inline: 0.35rem 1.1rem;
+    }
+    & .form-switch img {
+        object-fit: cover;
+        height: 42px;
+    }
+    & .form-switch [aria-pressed='true'] {
+        background: linear-gradient(120deg, #76522c7d, #362c22);
+        box-shadow: inset 0 -2px var(--gold);
+    }
+    & .motion-close {
+        width: 42px;
+        height: 42px;
+    }
+    & .motion-stage {
+        grid-area: stage;
+        position: relative;
+        isolation: isolate;
+        background: radial-gradient(ellipse at 52% 40%, #544f46 0%, #252831 50%, #0d1119 100%);
+        overflow: hidden;
+    }
+    & .motion-stage::before {
+        content: '';
+        position: absolute;
+        inset: -8px;
+        z-index: -1;
+        background: url('../images/codex/courtyard.webp') center 77% / cover no-repeat;
+        filter: blur(4px) saturate(0.7);
+        opacity: 0.28;
+    }
+    & canvas {
+        width: 100%;
+        height: 100%;
+        cursor: grab;
+        touch-action: none;
+        outline-offset: -3px;
+    }
+    & canvas:active {
+        cursor: grabbing;
+    }
+    & .motion-status {
+        position: absolute;
+        inset: 5%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        text-align: center;
+    }
+    & .motion-status img {
+        height: 72%;
+        min-height: 0;
+        object-fit: contain;
+    }
+    & .motion-status button {
+        color: var(--gold);
+        text-decoration: underline;
+    }
+    & .motion-angle {
+        position: absolute;
+        inset: 1.15rem 1.5rem auto;
+        justify-content: space-between;
+        font-size: 0.8rem;
+        pointer-events: none;
+    }
+    & .motion-angle > * {
+        display: flex;
+        align-items: center;
+    }
+    & .motion-angle span {
+        gap: 0.4rem;
+        color: #dad6cf;
+        text-shadow: 0 1px 2px #000c;
+    }
+    & .motion-angle div {
+        pointer-events: auto;
+        background: #101117dc;
+        border-radius: 2rem;
+        border: 1px solid #ffffff26;
+        padding: 0.16rem;
+    }
+    & .motion-angle button {
+        padding: 0.38rem 0.82rem;
+        border-radius: 2rem;
+    }
+    & .motion-angle [aria-pressed='true'] {
+        background: #f0cc8926;
+    }
+    & .motion-angle .motion-effects {
+        margin-left: 0.35rem;
+        gap: 0.35rem;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+    }
+    & .motion-effects::before {
+        content: '';
+        width: 0.45rem;
+        height: 0.45rem;
+        border: 1px solid currentColor;
+        transform: rotate(45deg);
+    }
+    & .motion-effects[aria-pressed='true']::before {
+        background: currentColor;
+        box-shadow: 0 0 8px #efb95588;
+    }
+    & .motion-effects:disabled {
+        opacity: 0.5;
+    }
+    & .motion-library {
+        grid-area: library;
+        display: flex;
+        flex-direction: column;
+        gap: 1.4rem;
+        padding: clamp(1rem, 3.3vh, 2.5rem) clamp(1.25rem, 2vw, 2rem);
+        overflow-y: auto;
+        border-left: 1px solid var(--rule);
+        background: linear-gradient(165deg, #191b21, #0d0f13);
+        scrollbar-color: #665a49 #101319;
+    }
+    & .motion-groups {
+        display: grid;
+        gap: clamp(1rem, 2.8vh, 2.25rem);
+    }
+    & .motion-groups section {
+        display: grid;
+        gap: 0.3rem;
+    }
+    & .motion-groups h3 {
+        font: 600 0.68rem var(--font-sans);
+        margin-bottom: 0.32rem;
+    }
+    & .motion-common {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.4rem;
+    }
+    & .motion-groups button {
+        justify-content: flex-start;
+        gap: 0.8rem;
+        width: 100%;
+        min-height: clamp(38px, 5.1vh, 52px);
+        padding: 0.35rem 0.58rem;
+        border: 1px solid #ffffff13;
+        border-radius: 4px;
+        color: #e3dfdc;
+        background: #ffffff04;
+        font-size: 0.9rem;
+        font-weight: 500;
+        text-align: left;
+    }
+    & .motion-common button {
+        justify-content: center;
+    }
+    & .motion-groups button:hover {
+        border-color: #dcb1708c;
+        background-color: #f1b6600a;
+    }
+    & .motion-groups [aria-pressed='true'] {
+        color: var(--gold);
+        border-color: #eeb86d94;
+        background: linear-gradient(110deg, #8b5b2c55, #2c231b44);
+    }
+    & .motion-index {
+        color: var(--gold);
+        width: 2rem;
+        font-size: 0.78rem;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+    }
+    & .motion-groups img {
+        border-radius: 3px;
+        border: 1px solid var(--rule);
+    }
+    & .motion-groups kbd {
+        margin-left: auto;
+        width: 1.35rem;
+        height: 1.35rem;
+        display: grid;
+        place-items: center;
+        color: var(--gold);
+        border: 1px solid var(--rule);
+        font: 600 0.73rem var(--font-sans);
+        border-radius: 3px;
+        background: var(--ink);
+    }
+    & .motion-note {
+        margin-top: auto;
+        border-top: 1px solid var(--rule);
+        padding-top: 1rem;
+        font-size: 0.89rem;
+        line-height: 1.55;
+        color: var(--muted);
+    }
+    & .motion-note a {
+        color: var(--gold);
+        width: fit-content;
+        gap: 0.4rem;
+        font-weight: 550;
+        margin-top: 0.6rem;
+    }
+    & .motion-timeline {
+        grid-area: timeline;
+        padding: 1rem clamp(1.2rem, 3vw, 3rem) 1.25rem;
+        border-top: 1px solid var(--rule);
+    }
+    & .motion-caption {
+        gap: 1rem;
+        margin-bottom: 0.7rem;
+    }
+    & .motion-caption h3 {
+        font-size: clamp(1.45rem, 2vw, 1.85rem);
+    }
+    & .motion-cue {
+        font-size: 0.78rem;
+        color: var(--gold);
+        gap: 0.5rem;
+        padding: 0.2rem 0.3rem;
+    }
+    & .motion-cue:hover {
+        text-decoration: underline;
+    }
+    & .motion-cue::before,
+    & .motion-line b {
+        content: '';
+        width: 7px;
+        height: 7px;
+        background: var(--gold);
+        transform: rotate(45deg);
+    }
+    & .motion-transport {
+        gap: 0.85rem;
+    }
+    & .motion-transport button {
+        width: 34px;
+        height: 38px;
+        flex: none;
+    }
+    & .motion-transport .transport-toggle {
+        width: 38px;
+        color: #261f14;
+        background: var(--gold);
+        border-radius: 50%;
+    }
+    & .transport-toggle:hover {
+        background: var(--parchment);
+    }
+    & .motion-track {
+        position: relative;
+        display: flex;
+        align-items: center;
+        flex: 1;
+        min-width: 0;
+    }
+    & .motion-line {
+        position: absolute;
+        display: flex;
+        align-items: center;
+        inset-inline: 7px;
+        height: 3px;
+        background: #48474a;
+    }
+    & .motion-line i {
+        height: 100%;
+        background: var(--gold);
+    }
+    & .motion-line b {
+        position: absolute;
+        margin-left: -3.5px;
+        box-shadow: 0 0 0 1.5px #101217;
+    }
+    & .motion-track input {
+        position: relative;
+        appearance: none;
+        width: 100%;
+        height: 32px;
+        background: transparent;
+        cursor: pointer;
+        margin: 0;
+    }
+    & .motion-track input::-webkit-slider-thumb {
+        appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--parchment);
+    }
+    & .motion-track input::-moz-range-thumb {
+        width: 14px;
+        height: 14px;
+        border: 0;
+        border-radius: 50%;
+        background: var(--parchment);
+    }
+    & .motion-counter,
+    & select {
+        color: #d0cbc4;
+        font-size: 0.81rem;
+        font-variant-numeric: tabular-nums;
+    }
+    & .motion-counter {
+        text-align: center;
+        width: 4.9rem;
+    }
+    & select {
+        border-radius: 4px;
+        background: #191b21;
+        border: 1px solid #ffffff2b;
+        padding: 0.43rem;
+        cursor: pointer;
+    }
+}
+
+@media (max-height: 820px) {
+    .codex .motion-viewer {
+        & .motion-heading {
+            padding-block: 0.6rem;
+        }
+        & .motion-library,
+        & .motion-groups {
+            gap: 1rem;
+        }
+        & .motion-library {
+            padding-block: 1.15rem;
+        }
+        & .motion-groups section {
+            gap: 0.25rem;
+        }
+        & .motion-groups button {
+            padding-block: 0.18rem;
+            min-height: 35px;
+        }
+        & .motion-groups img {
+            width: 28px;
+        }
+        & .motion-note {
+            padding-top: 0.65rem;
+            font-size: 0.82rem;
+        }
+        & .motion-note a {
+            margin-top: 0.35rem;
+        }
+    }
+}
+
+@media (max-width: 940px), (max-height: 610px) {
+    .codex .motion-viewer {
+        & .motion-layout {
+            grid-template-columns: minmax(0, 1fr) 16rem;
+        }
+        & .motion-library {
+            padding: 1rem;
+        }
+        & .motion-heading {
+            padding: 0.6rem 0.85rem;
+            gap: 0.5rem;
+        }
+        & .form-switch button {
+            padding-inline: 0.75rem;
+            height: 36px;
+        }
+        & .form-switch img,
+        & .motion-heading span {
+            display: none;
+        }
+        & .motion-heading h2 {
+            margin: 0;
+            font-size: 1.55rem;
+        }
+        & .motion-close {
+            width: 32px;
+            height: 36px;
+        }
+        & .motion-angle {
+            top: 0.55rem;
+            inset-inline: 0.75rem;
+            font-size: 0.73rem;
+        }
+        & .motion-angle button {
+            padding: 0.28rem 0.6rem;
+        }
+        & .motion-angle span {
+            display: none;
+        }
+        & .motion-angle {
+            justify-content: flex-end;
+        }
+        & .motion-timeline {
+            padding: 0.6rem 0.9rem 0.7rem;
+        }
+        & .motion-caption {
+            margin-bottom: 0.25rem;
+            gap: 0.45rem;
+            justify-content: space-between;
+        }
+        & .motion-caption h3 {
+            font-size: 1.33rem;
+        }
+        & .motion-cue {
+            font-size: 0.73rem;
+            flex: none;
+        }
+        & .motion-transport {
+            gap: 0.35rem;
+        }
+        & .motion-transport .transport-toggle {
+            width: 34px;
+            height: 34px;
+        }
+        & .motion-counter {
+            width: 4.25rem;
+            font-size: 0.73rem;
+        }
+        & select {
+            padding: 0.35rem 0.12rem;
+            font-size: 0.75rem;
+        }
+    }
+}
+
+@media (max-width: 940px) and (orientation: portrait), (max-width: 580px) {
+    .codex .motion-viewer {
+        & .motion-layout {
+            grid-template: 'heading' auto 'stage' minmax(9rem, 1fr) 'timeline' auto 'library' min(
+                    41dvh,
+                    22rem
+                ) / minmax(0, 1fr);
+        }
+        & .motion-heading h2 {
+            font-size: clamp(1.15rem, 5.3vw, 1.55rem);
+            text-wrap: balance;
+        }
+        & .form-switch {
+            font-size: 0.78rem;
+            flex: none;
+        }
+        & .form-switch button {
+            padding-inline: 0.55rem;
+        }
+        & .motion-stage {
+            padding-top: 1.5rem;
+        }
+        & .motion-library {
+            border-top: 1px solid var(--rule);
+            border-left: 0;
+            gap: 0.9rem;
+            padding: 0.85rem;
+        }
+        & .motion-groups {
+            gap: 0.8rem;
+        }
+        & .motion-groups section {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.25rem;
+        }
+        & .motion-groups section:nth-child(2) {
+            grid-template-columns: repeat(auto-fit, minmax(28%, 1fr));
+        }
+        & .motion-groups h3 {
+            font-size: 0.6rem;
+            letter-spacing: 0.14em;
+            grid-column: 1/-1;
+            margin-bottom: 0.1rem;
+        }
+        & .motion-common {
+            grid-column: 1/-1;
+            grid-template-columns: 1fr 1fr 1.5fr 1fr;
+            gap: 0.25rem;
+        }
+        & .motion-groups button {
+            min-height: 38px;
+            font-size: clamp(0.72rem, 3.15vw, 0.88rem);
+            line-height: 1.24;
+            gap: 0.38rem;
+            padding: 0.3rem;
+        }
+        & .motion-index {
+            width: auto;
+            font-size: 0.67rem;
+        }
+        & .motion-groups img {
+            width: 27px;
+        }
+        & .motion-groups kbd {
+            display: none;
+        }
+        & .motion-note {
+            margin: 0;
+            font-size: 0.8rem;
+            padding-top: 0.6rem;
+        }
+    }
+}

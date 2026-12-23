@@ -1,0 +1,18 @@
+[
+    {
+        "image": "white-hunt.webp",
+        "chapter": "02",
+        "setting": "Forest",
+        "family": "The White Hunt",
+        "lineup": "Cinder Hound · Masked Alpha · The Old Hart",
+        "note": "Pale manes would stand out against dark trees. The hound and alpha would share a running gait, while the Old Hart would rear up before a two-paw slam."
+    },
+    {
+        "image": "hollow-legion.webp",
+        "chapter": "03",
+        "setting": "Coliseum",
+        "family": "The Hollow Legion",
+        "lineup": "Roadbound · Keywarden · The Gate That Walks",
+        "note": "A ruined arch would frame the entrance to the arena. The boss would carry a matching arch on its shoulders and swing its bell to warn of the next shockwave."
+    }
+]

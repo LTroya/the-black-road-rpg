@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::abilities::{AbilityDef, StatusEffectDef, StatusKind};
+use crate::abilities::{AbilityDef, StatusEffectDef, StatusKind, TargetType};
 use crate::classes::ClassDef;
 use crate::crafting::RecipeDef;
 use crate::economy::EconomyConfig;
@@ -14,11 +14,11 @@ use crate::ids::{
 };
 use crate::items::{ItemKind, ItemTemplate, SetDef};
 use crate::monsters::{MonsterDef, MonsterRank};
-use crate::navigation::{zone_key_points, NavMap, ObstacleDef, ARENA_HALF_EXTENT};
+use crate::navigation::{NavMap, ObstacleDef, zone_key_points};
 use crate::protocol::Vec2;
 use crate::quests::{QuestDef, QuestObjective};
 use crate::stats::StatModifier;
-use crate::world::{BossEncounterDef, ZoneDef};
+use crate::world::{BossEncounterDef, ZoneDef, ZoneGuideDef};
 
 /// Monsters may drop a boss's summoning stone only within this many levels of the boss.
 pub const MAX_STONE_SOURCE_LEVEL_GAP: u8 = 15;
@@ -180,6 +180,14 @@ impl GameRegistry {
         self.classes.get(self.class_aliases.get(id).unwrap_or(id))
     }
 
+    /// The wiki and private map sessions expose only published map slugs.
+    pub fn guided_zone(&self, slug: &str) -> Option<(&ZoneDef, &ZoneGuideDef)> {
+        self.zones.values().find_map(|zone| {
+            let guide = zone.guide.as_ref()?;
+            (guide.slug == slug).then_some((zone, guide))
+        })
+    }
+
     pub fn playground_boss(&self) -> Option<(&BossEncounterDef, &MonsterDef)> {
         let setup = self.playground.as_ref()?;
         let zone = self.zones.get(&setup.boss_zone)?;
@@ -213,6 +221,18 @@ impl GameRegistry {
 
     /// Verifies referential integrity across all data files at boot time.
     pub fn validate(&self) -> Result<(), RegistryError> {
+        for ability in self.abilities.values() {
+            if ability.ally_heal.is_some()
+                && (ability.target_type != TargetType::GroundAoe
+                    || !ability.radius.is_finite()
+                    || ability.radius <= 0.0)
+            {
+                return Err(RegistryError::InvalidData(format!(
+                    "ability '{}' needs a ground area with positive radius for ally_heal",
+                    ability.id
+                )));
+            }
+        }
         if let Some(setup) = &self.playground {
             if setup.obstacles.iter().any(|obstacle| !obstacle.is_valid()) {
                 return Err(RegistryError::InvalidData("invalid playground obstacle".into()));
@@ -335,7 +355,35 @@ impl GameRegistry {
             }
         }
 
+        let mut guide_slugs = std::collections::HashSet::new();
         for zone in self.zones.values() {
+            if let Some(guide) = &zone.guide {
+                if zone.recommended_level_min == 0
+                    || zone.recommended_level_min > zone.recommended_level_max
+                    || zone.recommended_level_max > crate::stats::MAX_CHARACTER_LEVEL
+                {
+                    return Err(RegistryError::InvalidData(format!(
+                        "invalid level range for published map '{}'", zone.id
+                    )));
+                }
+                let valid_slug = guide.slug.split('-').all(|word| {
+                    !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                });
+                if !valid_slug || !guide_slugs.insert(&guide.slug) {
+                    return Err(RegistryError::InvalidData(format!(
+                        "zone '{}' has an invalid or duplicate map slug '{}'", zone.id, guide.slug
+                    )));
+                }
+                for quest in &guide.quests {
+                    if !self.quests.contains_key(quest) {
+                        return Err(RegistryError::BrokenReference {
+                            context: format!("zone '{}' guide", zone.id),
+                            target_kind: "quest",
+                            target_id: quest.to_string(),
+                        });
+                    }
+                }
+            }
             for target_zone in &zone.connected_zones {
                 if !self.zones.contains_key(target_zone) {
                     return Err(RegistryError::BrokenReference {
@@ -525,9 +573,24 @@ impl GameRegistry {
                 zone.id
             )))
         };
+        // Bound the allocation for the 0.5 m navigation grid, even with an invalid catalog.
+        if !(1.0..=256.0).contains(&zone.half_extent) {
+            return bad("half_extent must be between 1 and 256 metres".to_owned());
+        }
+        let mut services = std::collections::HashSet::new();
+        for site in &zone.sites {
+            if !zone.is_safe_town
+                || !services.insert(site.service)
+                || site.display_name.trim().is_empty()
+                || site.hint.trim().is_empty()
+            {
+                return bad("sites need a safe town, unique service, name and hint".to_owned());
+            }
+        }
         for o in &zone.obstacles {
-            let inside = o.pos.x.abs() + o.bounding_radius() <= ARENA_HALF_EXTENT
-                && o.pos.z.abs() + o.bounding_radius() <= ARENA_HALF_EXTENT;
+            let bounds = o.half_extents();
+            let inside = o.pos.x.abs() + bounds.x <= zone.half_extent
+                && o.pos.z.abs() + bounds.z <= zone.half_extent;
             if !o.is_valid() || !inside || o.kind.trim().is_empty() {
                 return bad(format!(
                     "obstacle '{}' at {:?} needs a kind, a positive size and to fit the arena",
@@ -545,15 +608,13 @@ impl GameRegistry {
                 ));
             }
         }
-        if zone
-            .clear_lanes
-            .iter()
-            .any(|l| !(l.half_width > 0.0 && l.from.is_finite() && l.to.is_finite()))
-        {
-            return bad("clear lanes need a positive half_width".to_owned());
-        }
-        if zone.obstacles.is_empty() && zone.obstacle_scatter.is_empty() {
-            return Ok(());
+        let inside = |p: Vec2| p.x.abs() <= zone.half_extent && p.z.abs() <= zone.half_extent;
+        if zone.clear_lanes.iter().any(|l| {
+            !(l.half_width.is_finite() && l.half_width > 0.0 && inside(l.from) && inside(l.to))
+        }) {
+            return bad(
+                "clear lanes need a positive width and endpoints inside the zone".to_owned(),
+            );
         }
         let nav = NavMap::for_zone(zone);
         for (what, p) in zone_key_points(zone) {

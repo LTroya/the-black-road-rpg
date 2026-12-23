@@ -8,3 +8,5 @@ crates/control-plane/storage
 crates/control-plane/.env
 crates/control-plane/.env.*
 client-godot
+!client-godot/assets/models/characters/rig_*.glb
+!client-godot/assets/vfx/hero_effects.*

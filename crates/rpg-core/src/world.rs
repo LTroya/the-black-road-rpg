@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ids::{
-    AccountId, BossId, CharacterId, ClassId, ItemTemplateId, LobbyId, MonsterId, ZoneId,
+    AccountId, BossId, CharacterId, ClassId, ItemTemplateId, LobbyId, MonsterId, QuestId, ZoneId,
 };
 use crate::navigation::{ClearLaneDef, ObstacleDef, ObstacleScatterDef};
 use crate::protocol::Vec2;
@@ -185,6 +185,9 @@ impl AwakenError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MonsterSpawnDef {
     pub monster_id: MonsterId,
+    /// Groups the normal and elite packs that share a landmark on the map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camp: Option<String>,
     pub pos: Vec2,
     #[serde(default = "default_spawn_count")]
     pub count: u8,
@@ -222,13 +225,49 @@ impl BossEncounterDef {
     }
 }
 
+/// The published map chapter and its quest order, including the road to the next zone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ZoneGuideDef {
+    pub slug: String,
+    #[serde(default)]
+    pub quests: Vec<QuestId>,
+}
+
+/// Town squares where players can open a service. The control plane still
+/// handles every inventory, quest and merchant transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TownService {
+    Merchant,
+    Professions,
+    Quests,
+    Bank,
+    Orders,
+    Training,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TownSite {
+    pub service: TownService,
+    pub display_name: String,
+    pub pos: Vec2,
+    pub hint: String,
+}
+
 /// Modular zone definition for the Interconnected Zones + Waypoints world graph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ZoneDef {
     pub id: ZoneId,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<ZoneGuideDef>,
     pub is_safe_town: bool,
     pub has_waypoint: bool,
+    /// Distance in metres from the origin to each playable edge.
+    #[serde(default = "crate::navigation::default_half_extent")]
+    pub half_extent: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<TownSite>,
     pub recommended_level_min: u8,
     pub recommended_level_max: u8,
     /// Exported navmesh binary/JSON path loaded by Layer 2 (Pure Rust Game Server).

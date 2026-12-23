@@ -2,7 +2,7 @@
 
 [Open the lineup](cleric_lineup.png) · [View the Cleric in the gallery](https://blackroad.brokenbutfine.xyz/heroes?class=cleric)
 
-The selected hero is the Human Dawn Cleric with [option C, Wings of Mercy](drafts/staff_studies/c_wings_of_mercy.png). The Sun Hierophant is an evolution concept for the same woman. The [Cleric class](../../../data/classes.toml) keeps its current rig and abilities.
+The selected hero is the Human Dawn Cleric with [option C, Wings of Mercy](drafts/staff_studies/c_wings_of_mercy.png). The Sun Hierophant is her evolution. Both forms share the same [Cleric abilities](../../../data/classes.toml).
 
 ## Characters
 
@@ -10,13 +10,43 @@ The selected hero is the Human Dawn Cleric with [option C, Wings of Mercy](draft
 - **[Hollow Prelate](../../../crates/control-plane/resources/images/codex/rig_cleric/boss.webp)** retains the cracked bell, fractured halo and smoking censer from the [first lineup](drafts/first_lineup.png). The gallery uses the original boss image and portrait.
 - **[Sun Hierophant](sun_hierophant.png)** keeps the same height, face, hood, braid and staff crystal. The staff gains a gold ring, the embroidered half-sun becomes a full disc, and the palm light becomes an eight-pointed star. A trailing cobalt mantle changes her silhouette. Her complete halo echoes the Prelate’s broken one.
 
+## Playable forms
+
+[Dawn Cleric in 3D](../../characters/cleric/cleric_3d_preview.png) · [Sun Hierophant in 3D](../../characters/cleric_evolution/cleric_evolution_3d_preview.png) · [All animations and timing](../../characters/ANIMATIONS.md#cleric)
+
+The staff crystal gives healing its turquoise color. The half-sun on the robes supplies the gold rays for damage. Pause at **Skill cue**, step forward a few frames and toggle **VFX**. Compare forms with **V**.
+
+| Action | Cue at 30 fps | What to look for |
+| --- | ---: | --- |
+| [Q · Dawn Sanctuary](https://blackroad.brokenbutfine.xyz/heroes?class=cleric&animation=q) | 11 | A single gold sun opens on the ground. Mint light rises around living allies and gold strikes mark enemies. The caster can stand inside the same pulse. |
+| [W · Holy Mend](https://blackroad.brokenbutfine.xyz/heroes?class=cleric&animation=w) | 27 | A narrow upward spiral heals a single living hero and cleanses up to two debuffs. The casting sleeve follows the open hand. |
+| [E · Purifying Light](https://blackroad.brokenbutfine.xyz/heroes?class=cleric&animation=e) | 13 | A concentrated gold flash strikes one enemy. A Sanctuary Mark pays back the mana on that cast. |
+| [R · Rebirth](https://blackroad.brokenbutfine.xyz/heroes?class=cleric&form=evolution&animation=Rebirth) | 60 | The staff’s ivory wing motif unfolds over the fallen ally as they return to life. |
+
+[Practice the four spells together](https://blackroad.brokenbutfine.xyz/playground?class=cleric) in **Allies**. Switch off **Free casts** to see the mana refund. Cast **E** again on the same target after the cooldown to compare its unmarked cost. For solo play, aim **Q** between yourself and the pack, follow with **E** on a marked foe and keep up basic attacks. Save **W** for recovery or a cleanse. The two forms share the rules in [abilities.toml](../../../data/abilities.toml). The original `Sanctuary_Mark` and `Purify` clip names preserve source exports and old links.
+
+## Solo balance checks
+
+Run from the repository root after changing spell costs, scaling, enemy strength or the starting packs.
+
+```sh
+mise exec -- cargo test -p game-server --lib solo_cleric -- --include-ignored --nocapture
+mise exec -- cargo test -p game-server --lib balance_probe -- --ignored --nocapture
+```
+
+The short regression starts at level one and requires a level-up with both damaging spells. The longer test runs ten four-minute fights with different seeds. Every two thirds of a second the player can attack the nearest enemy, heal below 55% health or cast **Q** between the two combatants followed by **E** when ready. The simulation uses regular server movement, costs and cooldowns, without gear upgrades, stat spending, consumables or practice refills.
+
+In the first expanded Ashen Road test, all ten runs reached level six without dying. Time to level two ranged from 19.3 to 21.3 seconds. Player timing, equipment, navigation and future camp layouts can change those results.
+
+The dummy probe measures two minutes against one durable enemy. Read `cleric_solo` for basic attacks with **Q** and **E**. The separate `cleric` column also tries to cast heals on cooldown. At levels 10, 20, 40 and 100 the shorter regression checks that her solo damage more than doubles her basic attacks and stays between 35% and 85% of the Mage’s damage. Compare the healing drill separately before tuning offensive power.
+
 ## Gallery artwork
 
 The two transparent PNGs are the full-resolution sources for the gallery. Align the tops of the hoods and the soles, allowing the halo to extend above the hood. In the 2688 × 1520 lineup both women stand 1184 pixels from hood to ground. The larger boss stands between them.
 
 The [WebP assets](../../../crates/control-plane/resources/images/codex/rig_cleric/) include each figure, a portrait and the lineup. The [catalog](../../../crates/control-plane/resources/images/codex/catalog.json) controls the titles and art studies. The first two values of `focus` give the center of a close-up in percent. The optional third value sets the magnification, which defaults to 1.8.
 
-Review the evolution concept before starting another character. Earlier studies are in the [drafts folder](drafts/README.md).
+Earlier studies are in the [drafts folder](drafts/README.md).
 
 ## Image sources
 

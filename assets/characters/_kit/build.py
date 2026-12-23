@@ -8,7 +8,6 @@ Build one character with the shared kit.
   --out DIR write every output (renders, preview, .blend, .glb) to DIR instead of the repo
 """
 
-import importlib.util
 import os
 import sys
 
@@ -27,12 +26,7 @@ def main():
     out_dir = os.path.abspath(argv[argv.index("--out") + 1]) if "--out" in argv else None
 
     char_dir = os.path.join(brkit.CHARACTERS_DIR, name)
-    spec_path = os.path.join(char_dir, "character.py")
-    if not os.path.isfile(spec_path):
-        raise SystemExit(f"No character.py in {char_dir}")
-    spec_mod = importlib.util.spec_from_file_location(f"character_{name}", spec_path)
-    spec = importlib.util.module_from_spec(spec_mod)
-    spec_mod.loader.exec_module(spec)
+    spec = brkit.character_spec(name)
     brkit.build_character(spec, char_dir, quick=quick, out_dir=out_dir)
 
 

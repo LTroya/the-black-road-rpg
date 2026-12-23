@@ -35,7 +35,7 @@ value = -0.15
 id = "sanctuary_mark"
 display_name = "Sanctuary Mark"
 kind = "mark"
-duration_secs = 12.0
+duration_secs = 6.0
 max_stacks = 1
 dispellable = false
 
@@ -243,7 +243,7 @@ stacks = 1
 [[abilities]]
 id = "spartan_phalanx_strike"
 display_name = "Phalanx Strike"
-description = "Sweeping spear cleave. If target is Sundered, restores Rage and deals bonus damage."
+description = "Sweep your sword in a wide arc. Hitting Sundered enemies restores Rage and deals bonus damage."
 slot = "w"
 target_type = "cone"
 range = 3.2
@@ -300,7 +300,7 @@ bonus_threat = 600.0
 [[abilities]]
 id = "spartan_aegis_wall"
 display_name = "Aegis Wall"
-description = "Raises an impenetrable shield barrier scaled by Strength."
+description = "Raise a barrier that absorbs damage. Strength increases the amount it can absorb."
 slot = "r"
 target_type = "self_only"
 cooldown_secs = 28.0
@@ -336,16 +336,29 @@ value = 0.35
 # CLERIC ABILITIES
 # =============================================================================
 
+# The Q and E identifiers also bind the existing icons and animation channels.
 [[abilities]]
 id = "cleric_sanctuary_mark"
-display_name = "Sanctuary Mark"
-description = "Marks an ally with divine light, causing Holy Mend to chain-heal nearby party members."
+display_name = "Dawn Sanctuary"
+description = "Bless the ground. One pulse heals you and living allies within 5 m, damages enemies in the same area and marks them for 6 seconds."
 slot = "q"
-target_type = "single_ally"
-range = 12.0
+target_type = "ground_aoe"
+range = 10.0
+radius = 5.0
 cooldown_secs = 8.0
-resource_cost = 30.0
+resource_cost = 32.0
 vfx_id = "vfx_sanctuary_mark"
+
+[abilities.ally_heal]
+base = 55.0
+healing_power_scale = 0.85
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 12.0
+spell_power_scale = 0.85
 
 [[abilities.effects]]
 type = "apply_status"
@@ -355,7 +368,7 @@ stacks = 1
 [[abilities]]
 id = "cleric_holy_mend"
 display_name = "Holy Mend"
-description = "Restores health to an ally. If marked with Sanctuary Mark, chains to 3 nearby allies."
+description = "Heal one living ally and cleanse up to two dispellable debuffs. Cast without an ally to heal yourself."
 slot = "w"
 target_type = "single_ally"
 range = 12.0
@@ -372,40 +385,42 @@ base = 120.0
 per_rank = 45.0
 healing_power_scale = 1.6
 
-[[abilities.synergies]]
-[abilities.synergies.condition]
-type = "target_has_status"
-status_id = "sanctuary_mark"
-min_stacks = 1
-consume = false
-
-[[abilities.synergies.bonus_effects]]
-type = "heal"
-chain_targets = 3
-chain_radius = 8.0
-[abilities.synergies.bonus_effects.formula]
-base = 70.0
-healing_power_scale = 0.9
-
-[[abilities]]
-id = "cleric_purify"
-display_name = "Purify"
-description = "Cleanses up to 2 dispellable debuffs from an ally."
-slot = "e"
-target_type = "single_ally"
-range = 12.0
-cooldown_secs = 10.0
-resource_cost = 35.0
-vfx_id = "vfx_purify"
-
 [[abilities.effects]]
 type = "dispel"
 max_debuffs = 2
 
 [[abilities]]
+id = "cleric_purify"
+display_name = "Purifying Light"
+description = "Strike one enemy with holy light. Consume its Sanctuary Mark to refund the 20 mana cost."
+slot = "e"
+target_type = "single_enemy"
+range = 10.0
+cooldown_secs = 3.0
+resource_cost = 20.0
+vfx_id = "vfx_purify"
+
+[[abilities.effects]]
+type = "damage"
+school = "magical"
+[abilities.effects.formula]
+base = 7.0
+spell_power_scale = 1.35
+
+[[abilities.synergies]]
+[abilities.synergies.condition]
+type = "target_has_status"
+status_id = "sanctuary_mark"
+consume = true
+
+[[abilities.synergies.bonus_effects]]
+type = "restore_resource"
+flat = 20.0
+
+[[abilities]]
 id = "cleric_rebirth"
 display_name = "Rebirth"
-description = "Resurrects a fallen ally in the middle of a Titan encounter."
+description = "Return a fallen ally to life with 65% of their maximum health."
 slot = "r"
 target_type = "single_ally"
 range = 10.0
@@ -421,7 +436,7 @@ hp_percent = 0.65
 [[abilities]]
 id = "cleric_divine_grace"
 display_name = "Divine Grace"
-description = "Milestone passive: increases healing power and max mana."
+description = "Increases healing power by 15% per rank."
 slot = "passive"
 target_type = "passive"
 
@@ -437,7 +452,7 @@ value = 0.15
 [[abilities]]
 id = "assassin_shadowstep"
 display_name = "Shadowstep"
-description = "Blinks behind an enemy, dealing damage and priming Exposed."
+description = "Blink behind an enemy and leave it Exposed for Eviscerate."
 slot = "q"
 target_type = "single_enemy"
 range = 9.0

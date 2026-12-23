@@ -17,6 +17,8 @@ const TELEPORT_SNAP_DISTANCE := 8.0
 const MAX_SNAPSHOT_BUFFER := 16
 const DEFAULT_MODEL_HEIGHT := 2.1
 const DEFAULT_FOOTPRINT := 0.8
+const DUMMY_FACE_CENTER := Vector3(0.0, 1.21, 0.23)
+const DUMMY_FACE_PITCH := 1.15
 ## Presentation only. The server owns melee reach, attack timing and area radii.
 const BOSS_SCALE := 1.16
 const BAR_WIDTH := 1.4
@@ -38,7 +40,11 @@ var visual_role: VisualRole = VisualRole.HOSTILE
 var visual_rig_id: String = ""
 ## Monster rank from the server descriptor ("normal" / "elite" / "boss"; empty for players).
 var rank: String = ""
-var show_status_effects := true
+var show_status_effects := true:
+	set(enabled):
+		show_status_effects = enabled
+		if _rig != null:
+			_rig.show_weapon_effects(enabled)
 
 var hp: float = 100.0
 var max_hp: float = 100.0
@@ -63,6 +69,10 @@ var _clock_secs: float = 0.0
 ## Without it (tests, tools) samples are stamped with `_clock_secs`.
 var render_clock: SnapshotClock = null
 var show_nameplate := true
+var show_selection_ring := true:
+	set(shown):
+		show_selection_ring = shown
+		_update_ring_visual()
 var _is_selected: bool = false
 var _is_hovered: bool = false
 var _hit_flash_timer: float = 0.0
@@ -90,10 +100,12 @@ var _res_bg_mesh: MeshInstance3D = null
 var _bar_bg_mesh: MeshInstance3D = null
 ## Displayed bar ratios ease toward the server values; the trail shows recent damage.
 var _hp_shown: float = -1.0
+var _pending_damage := 0.0
 var _hp_trail: float = -1.0
 var _trail_hold: float = 0.0
 var _res_shown: float = -1.0
 var _name_label: Label3D = null
+var _preview_name := ""
 var _status_label: Label3D = null
 var _hit_flash_mat: StandardMaterial3D = null
 var _status_overlay: StandardMaterial3D = null
@@ -103,10 +115,10 @@ var _status_markers: Dictionary = {}
 
 func _ready() -> void:
 	_hit_flash_mat = StandardMaterial3D.new()
-	_hit_flash_mat.albedo_color = Color(1.0, 0.92, 0.82)
-	_hit_flash_mat.emission_enabled = true
-	_hit_flash_mat.emission = Color(1.0, 0.6, 0.4)
-	_hit_flash_mat.emission_energy_multiplier = 2.0
+	# Preserve the target's markings and the edge of the weapon at contact.
+	_hit_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hit_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hit_flash_mat.albedo_color = Color(1.0, 0.79, 0.53, 0.0)
 	_ensure_nodes()
 
 
@@ -119,9 +131,43 @@ func configure(id: int, role: VisualRole, label: String, rig_id: String = "", en
 	display_name = label if not label.is_empty() else _default_label(id, role)
 	_ensure_nodes()
 	if role_changed or not _visual_built:
+		_preview_name = ""
 		_rebuild_low_poly_mesh()
 	_update_overhead_ui()
 	_update_ring_visual()
+
+
+## Cosmetic playground preview. The descriptor, collision capsule, selection
+## ring, vitals and network identity always stay with the original character.
+func preview_evolution(evolved: bool) -> bool:
+	if visual_role != VisualRole.LOCAL_PLAYER or _rig == null:
+		return false
+	var id := visual_rig_id + ("_evolution" if evolved else "")
+	if id == _rig.rig_id:
+		return true
+	var next := CharacterRig.create(id)
+	if next == null:
+		return false
+	var previous := _rig
+	previous.hide()
+	previous.queue_free()
+	_rig = next
+	_model_root.add_child(_rig)
+	_rig.show_weapon_effects(show_status_effects)
+	_body_meshes.assign(_rig.meshes)
+	for mesh in _body_meshes:
+		mesh.material_overlay = _hit_flash_mat if _hit_flash_timer > 0.0 else _status_overlay
+	_rig.inherit_playback(previous)
+	return true
+
+
+## Keep gallery titles out of the network identity and combat log. Leave
+## room at the top of the silhouette for a raised staff or a floating focus.
+func set_preview_name(title: String) -> void:
+	_preview_name = title
+	var clearance := 0.78 if is_ranged_attacker() else 0.38
+	_overhead_root.position.y = maxf(_model_height, _rig.height() if _rig != null else 0.0) + clearance
+	_update_overhead_ui()
 
 
 ## `server_secs`: the snapshot's server time (see `SnapshotClock`); otherwise it is stamped
@@ -133,7 +179,14 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0, server_secs: float 
 	var next_pos: Vector3 = snap.get("pos", Vector3.ZERO)
 	var next_facing: float = float(snap.get("facing_radians", 0.0))
 
+	var was_alive := hp > 0.0
 	hp = float(snap.get("hp", hp))
+	# Let clicks reach the ground or a living enemy behind a finishing blow.
+	# Fallen allies still need their click body for resurrection.
+	if was_alive != (hp > 0.0) and is_hostile():
+		var body := get_node_or_null("ClickBody") as StaticBody3D
+		if body != null:
+			body.collision_layer = InputController.ENTITY_COLLISION_MASK if hp > 0.0 else 0
 	max_hp = maxf(1.0, float(snap.get("max_hp", max_hp)))
 	resource = float(snap.get("resource", resource))
 	max_resource = maxf(1.0, float(snap.get("max_resource", max_resource)))
@@ -173,6 +226,7 @@ func push_snapshot(snap: Dictionary, now_secs: float = -1.0, server_secs: float 
 			_snapshots.clear()
 			position = next_pos
 			_last_pos = next_pos
+			_move_speed = 0.0
 			rotation.y = next_facing
 		var newest: Dictionary = _snapshots[_snapshots.size() - 1] if not _snapshots.is_empty() else {}
 		if not newest.is_empty() and sample_time <= float(newest["time"]):
@@ -216,9 +270,44 @@ func set_hovered(hovered: bool) -> void:
 	_update_ring_visual()
 
 
+func is_hostile() -> bool:
+	return visual_role in [VisualRole.HOSTILE, VisualRole.DUMMY]
+
+
+## The latest snapshot already includes every confirmed hit. Mask only the
+## amounts still in flight, so a DoT tick can't reveal another attack early.
+## Targeting, player vitals and combat continue to use the original snapshot.
+func wait_for_impact(amount: float) -> void:
+	if is_hostile():
+		_pending_damage += amount
+		# The lethal snapshot arrived before this event. Keep the bar visible
+		# through the final swing, including the first frame of its wind-up.
+		if hp <= 0.0:
+			_update_overhead_ui()
+
+
+func displayed_hp() -> float:
+	return minf(hp + _pending_damage, max_hp)
+
+
+func at_impact(feedback: Callable) -> void:
+	if _rig != null:
+		_rig.at_impact(feedback)
+	else:
+		feedback.call()
+
+
 ## `flinch = false` (damage-over-time ticks) only flashes, so a cursed target keeps moving.
-func trigger_hit_feedback(is_crit: bool = false, flinch: bool = true) -> void:
+func trigger_hit_feedback(is_crit: bool = false, flinch: bool = true, arriving: float = 0.0) -> void:
+	_pending_damage = maxf(0.0, _pending_damage - arriving)
+	if is_zero_approx(_pending_damage):
+		_pending_damage = 0.0
+		if hp <= 0.0:
+			_update_overhead_ui()
 	_hit_flash_timer = 0.14 if is_crit else 0.09
+	_hit_flash_mat.albedo_color.a = _hit_flash_timer * 4.0
+	for mesh in _body_meshes:
+		mesh.material_overlay = _hit_flash_mat
 	if not flinch:
 		return
 	if _rig != null:
@@ -231,10 +320,80 @@ func is_ranged_attacker() -> bool:
 	return attack_range >= RANGED_ATTACK_MIN_RANGE
 
 
-## Where a ranged auto-attack bolt leaves from: in front of the chest, toward the facing.
+## Resolve the current rig on every sample so a form swap carries the cut.
+func blade_cut_weight(grip: StringName) -> float:
+	return _rig.blade_cut_weight(grip) if _rig != null else 0.0
+
+
+## Read the bow rest or the focus over the caster's hand at the release pose.
 func get_cast_origin() -> Vector3:
 	var forward := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
-	return global_position + Vector3.UP * (_model_height * 0.62) + forward * 0.55
+	var fallback := global_position + Vector3.UP * (_model_height * 0.62) + forward * 0.55
+	return _rig.projectile_origin(fallback) if _rig != null else fallback
+
+
+## Called at the authored contact pose, once per confirmed basic hit.
+func present_attack(parent: Node, target: WorldEntity, on_hit: Callable, effects_enabled: bool) -> void:
+	if not is_ranged_attacker():
+		if effects_enabled and _rig != null:
+			var edge := _rig.blade_color()
+			if edge.a > 0.0:
+				var point := target.melee_contact(global_position, _rig.blade_tip_at_contact())
+				AbilityVfx.spawn_clash(parent, point, edge)
+		on_hit.call()
+		return
+	# An in-flight arrow keeps its painted mesh even if the player switches forms.
+	var origin := get_cast_origin()
+	var mesh := _rig.projectile_mesh if _rig != null else null
+	var end := target.weapon_contact(origin) if mesh else target.get_head_world_position() - Vector3.UP * 0.5
+	if not effects_enabled:
+		get_tree().create_timer(AbilityVfx.bolt_duration(origin, end, mesh != null), false).timeout.connect(on_hit)
+		return
+	var color := _rig.projectile_color if _rig != null else AbilityVfx.DEFAULT_BOLT_COLOR
+	AbilityVfx.spawn_bolt(parent, origin, end, color, on_hit, mesh, target._model_root if mesh else target)
+
+
+## Project the active blade onto the visible paint. From the side the tip
+## often passes behind the tilted board, especially on a downward cut.
+func melee_contact(origin: Vector3, tip: Vector3) -> Vector3:
+	if visual_role != VisualRole.DUMMY or not tip.is_finite():
+		return weapon_contact(origin)
+	var camera := get_viewport().get_camera_3d()
+	if camera == null or camera.is_position_behind(tip):
+		return weapon_contact(origin)
+	var normal := Vector3.UP.rotated(Vector3.RIGHT, DUMMY_FACE_PITCH)
+	var face := _model_root.to_global(DUMMY_FACE_CENTER + normal * 0.218)
+	normal = (_model_root.global_basis * normal).normalized()
+	var pixel := camera.unproject_position(tip)
+	var ray := camera.project_ray_normal(pixel)
+	if ray.dot(normal) >= -0.05:
+		return weapon_contact(origin)
+	var point: Variant = Plane(normal, face).intersects_ray(camera.project_ray_origin(pixel), ray)
+	if point == null or face.distance_to(point) > 0.85:
+		return weapon_contact(origin)
+	return face + (Vector3(point) - face).limit_length(0.54)
+
+
+## Aim for the board or the near side of the torso. Leave enough shaft
+## outside a large target to see the fletching after the hit.
+func weapon_contact(origin: Vector3) -> Vector3:
+	if visual_role == VisualRole.DUMMY:
+		var local := _model_root.to_local(origin)
+		var side := Vector2(local.x, local.z).normalized()
+		var normal := Vector3.UP.rotated(Vector3.RIGHT, DUMMY_FACE_PITCH)
+		# Aim near the rim from the side and at the bullseye from the front.
+		# The stacked paint layers sit farther forward near the centre.
+		var depth := lerpf(0.218, 0.158, absf(side.x)) if side.y > -0.3 else -0.078
+		return _model_root.to_global(DUMMY_FACE_CENTER + Vector3.RIGHT * (side.x * 0.48) + normal * depth)
+	var side := origin - global_position
+	side.y = 0.0
+	return global_position + Vector3.UP * (_model_height * 0.6) + side.normalized() * (_footprint * 0.38)
+
+
+## Direct spell artwork is centred one metre above its local origin.
+## Keep the charge and its strike on the same visible surface.
+func spell_focus(origin: Vector3) -> Vector3:
+	return weapon_contact(origin) - Vector3.UP if is_hostile() else global_position
 
 
 func trigger_attack_feedback() -> void:
@@ -244,9 +403,9 @@ func trigger_attack_feedback() -> void:
 		_lunge_timer = 0.16
 
 
-func trigger_cast_feedback(ability_id: String) -> void:
+func trigger_cast_feedback(ability_id: String, yields_to_melee: bool = false) -> void:
 	if _rig != null:
-		_rig.play_cast(ability_id)
+		_rig.play_cast(ability_id, yields_to_melee)
 	else:
 		_lunge_timer = 0.16
 
@@ -335,6 +494,7 @@ static func rank_color(entity_rank: String) -> Color:
 
 func _process(delta: float) -> void:
 	_clock_secs += delta
+	var turn := 0.0
 	if not _snapshots.is_empty():
 		var render_time := _clock_secs - INTERPOLATION_DELAY_SECS
 		if render_clock != null and render_clock.is_synced():
@@ -343,15 +503,19 @@ func _process(delta: float) -> void:
 		var target_pos: Vector3 = pose["pos"]
 		var target_facing: float = float(pose["facing"])
 		position = position.lerp(target_pos, clampf(delta * 26.0, 0.0, 1.0))
+		turn = angle_difference(rotation.y, target_facing)
 		rotation.y = lerp_angle(rotation.y, target_facing, clampf(delta * 22.0, 0.0, 1.0))
 
 	if _rig != null:
 		var step := position - _last_pos
 		step.y = 0.0
 		var instant_speed := minf(step.length() / maxf(delta, 0.0001), 20.0)
-		_move_speed = lerpf(_move_speed, instant_speed, clampf(delta * 10.0, 0.0, 1.0))
-		_rig.set_dead(hp <= 0.0)
-		_rig.update_locomotion(_move_speed)
+		# The rendered position is already smoothed. Follow it closely enough
+		# to plant the boots on arrival, even at different display frame rates.
+		var response := 30.0 if instant_speed < _move_speed else 22.0
+		_move_speed = lerpf(_move_speed, instant_speed, 1.0 - exp(-response * delta))
+		_rig.set_dead(displayed_hp() <= 0.0)
+		_rig.update_locomotion(_move_speed, delta, turn)
 	_last_pos = position
 
 	_animate_feedback(delta)
@@ -364,8 +528,10 @@ func _animate_feedback(delta: float) -> void:
 
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
-		for mi in _body_meshes:
-			mi.material_overlay = _hit_flash_mat if _hit_flash_timer > 0.0 else _status_overlay
+		_hit_flash_mat.albedo_color.a = _hit_flash_timer * 4.0
+		if _hit_flash_timer <= 0.0:
+			for mi in _body_meshes:
+				mi.material_overlay = _status_overlay
 
 	var offset := Vector3.ZERO
 	var tilt := Vector3.ZERO
@@ -475,6 +641,7 @@ func _rebuild_low_poly_mesh() -> void:
 		_rig = CharacterRig.create(visual_rig_id)
 		if _rig != null:
 			_model_root.add_child(_rig)
+			_rig.show_weapon_effects(show_status_effects)
 			_body_meshes.append_array(_rig.meshes)
 			_model_height = clampf(_rig.height(), 0.8, 8.0)
 			_footprint = clampf(_rig.footprint_radius(), 0.4, 4.0)
@@ -558,15 +725,14 @@ func _build_dummy() -> void:
 	_add_part(CylinderMesh.new(), Vector3(0.31, 0.25, 0.45), Vector3.UP * 1.89, iron)
 	_add_part(CylinderMesh.new(), Vector3(0.47, 0.05, 0.51), Vector3.UP * 1.83, brass)
 	# Cant the face upward so the target is legible from the isometric camera.
-	var angle := 1.15
-	var normal := Vector3.UP.rotated(Vector3.RIGHT, angle)
-	var center := Vector3(0.0, 1.21, 0.23)
+	var normal := Vector3.UP.rotated(Vector3.RIGHT, DUMMY_FACE_PITCH)
+	var center := DUMMY_FACE_CENTER
 	for layer in [[1.13, 0.16, oak], [1.11, 0.10, brass], [1.02, 0.05, red],
 			[0.82, 0.04, linen], [0.61, 0.03, red], [0.38, 0.02, linen], [0.21, 0.015, red]]:
 		var disk := CylinderMesh.new()
 		var size := Vector3(layer[0], layer[1], layer[0])
 		var part := _add_part(disk, size, center, layer[2])
-		part.rotation.x = angle
+		part.rotation.x = DUMMY_FACE_PITCH
 		disk.radial_segments = 20
 		center += normal * (float(layer[1]) * 0.5 + 0.002)
 
@@ -601,7 +767,7 @@ func _update_overhead_ui() -> void:
 	var friendly := visual_role == VisualRole.LOCAL_PLAYER or visual_role == VisualRole.ALLY
 	_hp_fill_mat.albedo_color = Color(0.22, 0.84, 0.44) if friendly else Color(0.88, 0.24, 0.22)
 	# Corpses keep their name for a moment but lose the bars.
-	var alive := hp > 0.0
+	var alive := displayed_hp() > 0.0
 	for mesh in [_bar_bg_mesh, _hp_trail_mesh, _hp_fill_mesh]:
 		mesh.visible = alive and show_nameplate
 	_name_label.visible = show_nameplate
@@ -615,7 +781,7 @@ func _update_overhead_ui() -> void:
 		_res_shown = resource_ratio()
 		_apply_bar_ratios()
 
-	_name_label.text = display_name
+	_name_label.text = display_name if _preview_name.is_empty() else _preview_name
 	_name_label.modulate = rank_color(rank)
 	if active_statuses.is_empty():
 		_status_label.text = ""
@@ -655,7 +821,7 @@ func _animate_bars(delta: float) -> void:
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	if cam != null:
 		_overhead_root.global_basis = cam.global_basis
-	var hp_target := hp_ratio()
+	var hp_target := clampf(displayed_hp() / maxf(1.0, max_hp), 0.0, 1.0)
 	if hp_target < _hp_shown:
 		_hp_shown = hp_target
 		_trail_hold = TRAIL_HOLD_SECS
@@ -827,7 +993,7 @@ func _update_ring_visual() -> void:
 	if _selection_ring == null or _selection_ring_mat == null:
 		return
 
-	if not _overhead_root.visible:
+	if not show_selection_ring or not _overhead_root.visible:
 		_selection_ring.hide()
 	elif _is_selected:
 		_selection_ring.visible = true

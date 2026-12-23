@@ -5,7 +5,7 @@
 [[monsters]]
 id = "grovekin"
 display_name = "Grovekin"
-visual_rig_id = "rig_grovekin"
+visual_rig_id = "rig_cap_stalker"
 rank = "normal"
 level = 2
 max_hp = 240.0
@@ -62,7 +62,7 @@ max_quantity = 1
 [[monsters]]
 id = "grovekin_elite"
 display_name = "Ashblight Grovekin"
-visual_rig_id = "rig_grovekin_elite"
+visual_rig_id = "rig_gillblade"
 rank = "elite"
 level = 4
 max_hp = 820.0
@@ -134,7 +134,7 @@ max_quantity = 1
 [[monsters]]
 id = "mossback_golem"
 display_name = "Mossback Golem"
-visual_rig_id = "rig_mossback_golem"
+visual_rig_id = "rig_cathedral_morel"
 rank = "boss"
 level = 6
 max_hp = 1800.0

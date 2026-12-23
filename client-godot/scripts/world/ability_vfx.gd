@@ -7,29 +7,16 @@ extends Node3D
 ## `vfx_id` hook from `data/abilities.toml`, so new abilities reuse a style by naming it — no
 ## gameplay rule lives here. Unknown ids fall back to a neutral ring.
 
-## vfx_id -> {style, color, [accent]}
-const STYLES := {
-	"vfx_frost_nova": {"style": "nova", "color": Color(0.55, 0.85, 1.0), "accent": Color(0.92, 0.98, 1.0)},
-	"vfx_meteor_strike": {"style": "meteor", "color": Color(1.0, 0.45, 0.12), "accent": Color(1.0, 0.85, 0.35)},
-	"vfx_shield_bash": {"style": "impact", "color": Color(1.0, 0.82, 0.38), "accent": Color(1.0, 1.0, 0.9)},
-	"vfx_phalanx_strike": {"style": "cone", "color": Color(1.0, 0.62, 0.22), "accent": Color(1.0, 0.9, 0.6)},
-	"vfx_war_cry": {"style": "shout", "color": Color(0.95, 0.25, 0.18), "accent": Color(1.0, 0.7, 0.3)},
-	"vfx_aegis_wall": {"style": "barrier", "color": Color(1.0, 0.84, 0.35), "accent": Color(1.0, 0.95, 0.7)},
-	"vfx_sanctuary_mark": {"style": "mark", "color": Color(1.0, 0.88, 0.45), "accent": Color(1.0, 1.0, 0.85)},
-	"vfx_holy_mend": {"style": "heal", "color": Color(0.45, 1.0, 0.55), "accent": Color(1.0, 0.95, 0.6)},
+const HeroEffects := preload("res://scripts/world/hero_effects.gd")
+
+## Boss and consumable effects, plus the cut-aware Shadow Dance burst.
+static var STYLES := {
 	# Potion belt (picked from what the drink did: health, resource or an elixir buff).
 	"vfx_drink_heal": {"style": "heal", "color": Color(0.85, 0.2, 0.25), "accent": Color(0.45, 1.0, 0.55)},
 	"vfx_drink_restore": {"style": "heal", "color": Color(0.35, 0.6, 1.0), "accent": Color(0.8, 0.9, 1.0)},
 	"vfx_drink_elixir": {"style": "heal", "color": Color(0.55, 0.9, 0.3), "accent": Color(1.0, 0.9, 0.45)},
-	"vfx_purify": {"style": "cleanse", "color": Color(0.85, 0.95, 1.0), "accent": Color(1.0, 1.0, 1.0)},
-	"vfx_rebirth": {"style": "pillar", "color": Color(1.0, 0.92, 0.6), "accent": Color(1.0, 1.0, 1.0)},
-	"vfx_shadowstep": {"style": "blink", "color": Color(0.45, 0.2, 0.7), "accent": Color(0.12, 0.06, 0.18)},
-	"vfx_eviscerate": {"style": "slash", "color": Color(0.95, 0.12, 0.2), "accent": Color(1.0, 0.6, 0.6)},
-	"vfx_fan_of_blades": {"style": "cone", "color": Color(0.78, 0.82, 0.9), "accent": Color(0.95, 0.15, 0.22)},
-	"vfx_shadow_dance": {"style": "shout", "color": Color(0.42, 0.16, 0.68), "accent": Color(0.1, 0.05, 0.16)},
-	# Magician: a frost shard streaks to its target; Overload wraps the caster in arcane light.
-	"vfx_ice_lance": {"style": "arrow", "color": Color(0.6, 0.9, 1.0), "accent": Color(0.95, 1.0, 1.0)},
-	"vfx_arcane_overload": {"style": "pillar", "color": Color(0.55, 0.4, 1.0), "accent": Color(0.75, 0.95, 1.0)},
+	"vfx_shadow_dance": {"style": "shout", "cosmetic_rings": true, "overlap_melee": true, "clear_grip": &"Socket_Hand_L",
+		"cut_opacity": 0.4, "color": Color(0.42, 0.16, 0.68), "accent": Color(0.1, 0.05, 0.16)},
 	"vfx_ground_slam": {"style": "nova", "color": Color(0.42, 0.95, 0.22), "accent": Color(0.55, 0.42, 0.26)},
 	"vfx_boulder_toss": {"style": "meteor", "color": Color(0.5, 0.4, 0.3), "accent": Color(0.45, 0.95, 0.25)},
 	"vfx_rootquake": {"style": "nova", "color": Color(0.3, 0.75, 0.15), "accent": Color(0.35, 0.22, 0.12)},
@@ -42,16 +29,6 @@ const STYLES := {
 	"vfx_ember_burst": {"style": "shout", "color": Color(1.0, 0.5, 0.1), "accent": Color(1.0, 0.85, 0.45)},
 	"vfx_fire_rain": {"style": "meteor", "color": Color(1.0, 0.55, 0.12), "accent": Color(0.95, 0.25, 0.05)},
 	"vfx_pyre_dive": {"style": "meteor", "color": Color(1.0, 0.7, 0.25), "accent": Color(1.0, 0.3, 0.05)},
-	# Ranger: arrows streak through their line; the mark pins a red pillar on the quarry.
-	"vfx_piercing_arrow": {"style": "arrow", "color": Color(0.7, 0.95, 0.45), "accent": Color(1.0, 1.0, 0.85)},
-	"vfx_hunters_mark": {"style": "mark", "color": Color(1.0, 0.32, 0.2), "accent": Color(1.0, 0.8, 0.6)},
-	"vfx_snare_volley": {"style": "nova", "color": Color(0.62, 0.78, 0.3), "accent": Color(0.5, 0.36, 0.2)},
-	"vfx_heartseeker": {"style": "arrow", "color": Color(1.0, 0.22, 0.28), "accent": Color(1.0, 0.85, 0.85)},
-	# Warlock: violet curses, green rot, shadow mending.
-	"vfx_withering_hex": {"style": "curse", "color": Color(0.58, 0.22, 0.9), "accent": Color(0.4, 0.95, 0.45)},
-	"vfx_blight_bloom": {"style": "nova", "color": Color(0.45, 0.85, 0.2), "accent": Color(0.4, 0.12, 0.5)},
-	"vfx_dark_mending": {"style": "heal", "color": Color(0.62, 0.38, 0.98), "accent": Color(0.75, 1.0, 0.7)},
-	"vfx_reap": {"style": "slash", "color": Color(0.65, 0.18, 0.95), "accent": Color(0.4, 0.95, 0.45)},
 	"vfx_titan_stomp": {"style": "nova", "color": Color(1.0, 0.6, 0.2), "accent": Color(0.85, 0.8, 0.7)},
 	"vfx_shard_volley": {"style": "meteor", "color": Color(0.9, 0.85, 0.75), "accent": Color(1.0, 0.6, 0.2)},
 	"vfx_core_pulse": {"style": "shout", "color": Color(1.0, 0.55, 0.15), "accent": Color(1.0, 0.85, 0.5)},
@@ -67,75 +44,193 @@ const STATUS_STYLES := {
 	"sundered": {"marker": Color(1.0, 0.55, 0.2)},
 	"exposed": {"marker": Color(1.0, 0.15, 0.2)},
 	"bleeding": {"tint": Color(0.85, 0.08, 0.12, 0.35)},
-	"shadow_dance": {"tint": Color(0.3, 0.12, 0.5, 0.45), "halo": Color(0.42, 0.16, 0.68)},
-	"arcane_overload": {"halo": Color(0.55, 0.4, 1.0)},
+	"shadow_dance": {"tint": Color(0.3, 0.12, 0.5, 0.45)},
+	"arcane_overload": {"tint": Color(0.44, 0.38, 0.95, 0.26)},
 	# Boss punish window: guard broken, standing still.
 	"staggered": {"tint": Color(1.0, 0.86, 0.3, 0.38), "marker": Color(1.0, 0.86, 0.3)},
-	"sanctuary_mark": {"halo": Color(1.0, 0.88, 0.45)},
+	"sanctuary_mark": {"marker": Color("ffbf43")},
 	"hunters_mark": {"marker": Color(1.0, 0.32, 0.2)},
 	"ensnared": {"tint": Color(0.55, 0.7, 0.25, 0.4)},
 	"withering_hex": {"tint": Color(0.58, 0.22, 0.9, 0.4), "marker": Color(0.58, 0.22, 0.9)},
 	"blight": {"tint": Color(0.45, 0.85, 0.2, 0.35)},
-	"dark_mending": {"halo": Color(0.62, 0.38, 0.98)},
+	"dark_mending": {"tint": Color(0.48, 0.25, 0.85, 0.18)},
 }
 
 const LIFETIME_PAD := 0.2
+const DEFAULT_BOLT_COLOR := Color(0.62, 0.8, 1.0)
+const ARROW_HOLD := 0.62
+
+var _burst_opacity := 1.0
+var _cosmetic_rings: Array[MeshInstance3D] = []
+
+
+static func _static_init() -> void:
+	for id in HeroEffects.catalog.effects:
+		if not STYLES.has(id):
+			STYLES[id] = {"style": "hero"}
+		STYLES[id]["art"] = id
 
 
 static func style_for(vfx_id: String) -> Dictionary:
 	return STYLES.get(vfx_id, FALLBACK_STYLE)
 
 
-## Effect for a resolved ability. `target_positions` are the hit entities' world positions.
-static func spawn_resolved(parent: Node, vfx_id: String, origin: Vector3, pos: Vector3, radius: float, target_positions: Array) -> AbilityVfx:
+## Instant buff effects play on resolution even when a weapon occupies the arms.
+static func overlaps_melee(ability: Dictionary) -> bool:
+	return bool(style_for(str(ability.get("vfx_id", ""))).get("overlap_melee", false))
+
+
+static func spawn_clash(parent: Node, point: Vector3, color: Color) -> void:
+	var fx := AbilityVfx.new()
+	fx.name = "VfxClash"
+	parent.add_child(fx)
+	fx._sparks(point, color)
+	fx._free_after(0.3)
+
+
+## Hero artwork gets enemy contact points and ally feet separately. Legacy
+## monster and consumable effects use target positions in world space.
+static func spawn_resolved(parent: Node, vfx_id: String, origin: Vector3, pos: Vector3, radius: float,
+		target_positions: Array, release: Vector3 = Vector3.INF, blade_weight: Callable = Callable(),
+		allies: Array = []) -> AbilityVfx:
 	var fx := AbilityVfx.new()
 	fx.name = "Vfx_%s" % vfx_id
 	parent.add_child(fx)
-	fx._play_resolved(style_for(vfx_id), origin, pos, radius, target_positions)
+	var style := style_for(vfx_id)
+	if style.has("art"):
+		if style.style == "shout":
+			fx._shout(origin, maxf(radius, 2.0), style, blade_weight)
+		var length := HeroEffects.play(fx, vfx_id, origin, pos, radius, target_positions, allies,
+				release, 0.0, fx._opacity if style.has("clear_grip") else Callable())
+		fx._free_after(maxf(length, 0.9 if style.style == "shout" else 0.0))
+	else:
+		fx._play_resolved(style, origin, pos, radius, target_positions, release, blade_weight)
 	return fx
 
 
 ## Wind-up shown for the whole cast time of cast-time abilities (e.g. a meteor falling).
-static func spawn_cast(parent: Node, vfx_id: String, pos: Vector3, radius: float, duration: float) -> AbilityVfx:
+static func spawn_cast(parent: Node, vfx_id: String, pos: Vector3, radius: float, duration: float,
+		focus := Callable()) -> AbilityVfx:
 	var fx := AbilityVfx.new()
 	fx.name = "VfxCast_%s" % vfx_id
 	parent.add_child(fx)
-	fx._play_cast(style_for(vfx_id), pos, maxf(radius, 1.2), maxf(duration, 0.1))
+	if HeroEffects.catalog.effects.has(vfx_id) and not HeroEffects.catalog.effects[vfx_id].windup.is_empty():
+		HeroEffects.play(fx, vfx_id, pos, pos, radius, [], [], Vector3.INF,
+				maxf(duration, 0.01), Callable(), focus)
+		fx._free_after(duration)
+	else:
+		fx._play_cast(style_for(vfx_id), pos, maxf(radius, 1.2), maxf(duration, 0.1))
 	return fx
 
 
-## Ranged auto-attack: a small glowing bolt that streaks from the caster to the target.
-static func spawn_bolt(parent: Node, from: Vector3, to: Vector3, color: Color) -> AbilityVfx:
+## A ranged basic attack can carry a painted projectile from the rig.
+static func spawn_bolt(parent: Node, from: Vector3, to: Vector3, color: Color,
+		on_hit: Callable = Callable(), projectile: Mesh = null, target: Node3D = null) -> AbilityVfx:
 	var fx := AbilityVfx.new()
 	fx.name = "VfxBolt"
 	parent.add_child(fx)
-	fx._play_bolt(from, to, color)
+	fx._play_bolt(from, to, color, on_hit, projectile, target)
 	return fx
 
 
-func _play_bolt(from: Vector3, to: Vector3, color: Color) -> void:
-	var travel := clampf(from.distance_to(to) / 40.0, 0.08, 0.3)
-	var core := _sphere(from, 0.13, color.lightened(0.5), 0.95)
-	var glow := _sphere(from, 0.24, color, 0.45)
+static func bolt_duration(from: Vector3, to: Vector3, arrow: bool = false) -> float:
+	if arrow:
+		return clampf(from.distance_to(to) / 20.0, 0.15, 0.35)
+	return clampf(from.distance_to(to) / 40.0, 0.08, 0.3)
+
+
+func _play_bolt(from: Vector3, to: Vector3, color: Color, on_hit: Callable, projectile: Mesh, target: Node3D) -> void:
+	var travel := bolt_duration(from, to, projectile != null)
+	var core := _sphere(from, 0.019 if projectile else 0.13, color.lightened(0.5), 0.95)
+	var glow := _sphere(from, 0.046 if projectile else 0.24, color, 0.45)
+	var lift := minf(from.distance_to(to) * 0.045, 0.32) if projectile else 0.0
+	var shaft: MeshInstance3D
+	if projectile != null:
+		shaft = MeshInstance3D.new()
+		shaft.name = "Arrow"
+		shaft.mesh = projectile
+		# Bind meshes point along +Z in Godot. Put the tip at the leading light.
+		var box := projectile.get_aabb()
+		shaft.scale = Vector3(1.35, 1.35, 1.0)
+		shaft.position = -box.get_center() * shaft.scale - Vector3.BACK * (box.size.z * 0.5)
+		shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var paint := projectile.surface_get_material(0) as StandardMaterial3D
+		if paint != null:
+			# Keep the imported wood, metal and feathers. The flight highlight
+			# belongs to this shot alone, never the shared skinned material.
+			paint = paint.duplicate()
+			paint.emission_enabled = true
+			paint.emission = color
+			paint.emission_energy_multiplier = 0.45
+			shaft.material_override = paint
+		core.add_child(shaft)
 	var trail := _particles(from, color, 18, 0.25, Vector3.ZERO, 0.4, 0.09, 180.0)
 	trail.one_shot = false
 	trail.explosiveness = 0.0
 	add_child(trail)
-	for node in [core, glow, trail]:
-		create_tween().tween_property(node, "position", to, travel)
-	get_tree().create_timer(travel).timeout.connect(func() -> void:
-		if is_instance_valid(self):
-			core.visible = false
-			glow.visible = false
-			_flash(to, 0.45, color, 0.3)
+	# Follow a moving enemy without extending the confirmed hit's travel time.
+	var offset := target.to_local(to) if target != null else Vector3.ZERO
+	var place := func(progress: float) -> void:
+		var end := target.to_global(offset) if is_instance_valid(target) else to
+		var at := from.lerp(end, progress) + Vector3.UP * (4.0 * lift * progress * (1.0 - progress))
+		core.position = at
+		glow.position = at
+		trail.position = at
+		if projectile != null and not end.is_equal_approx(from):
+			var tangent := end - from + Vector3.UP * (4.0 * lift * (1.0 - 2.0 * progress))
+			core.basis = Basis(Quaternion(Vector3.BACK, tangent.normalized()))
+	place.call(0.0)
+	var flight := create_tween()
+	flight.tween_method(place, 0.0, 1.0, travel)
+	flight.tween_callback(func() -> void:
+		if shaft != null and is_instance_valid(target):
+			_lodge_arrow(shaft, target)
+		core.visible = false
+		glow.visible = false
+		trail.emitting = false
+		_flash(core.position, 0.17 if projectile else 0.45, color, 0.14 if projectile else 0.3)
+		if on_hit.is_valid():
+			on_hit.call()
 	)
-	_free_after(travel + 0.4)
+	_free_after(travel + (ARROW_HOLD if projectile else 0.4))
+
+
+func _lodge_arrow(shaft: MeshInstance3D, target: Node3D) -> void:
+	# Keep ownership under the effect for VFX toggles, resets and cleanup.
+	# Follow the target's local frame, including the training board's wobble.
+	shaft.reparent(self)
+	var embedded := target.global_transform.affine_inverse() * shaft.global_transform
+	var paint := shaft.material_override as StandardMaterial3D
+	if paint != null:
+		paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var settle := func(time: float) -> void:
+		if not is_instance_valid(target) or not target.is_inside_tree():
+			shaft.hide()
+			return
+		shaft.global_transform = target.global_transform * embedded
+		if paint != null:
+			paint.emission_energy_multiplier = lerpf(0.45, 0.22, smoothstep(0.0, 0.15, time))
+			paint.albedo_color.a = 1.0 - smoothstep(ARROW_HOLD - 0.13, ARROW_HOLD, time)
+	var hold := create_tween()
+	hold.tween_method(settle, 0.0, ARROW_HOLD, ARROW_HOLD)
+	hold.tween_callback(shaft.hide)
+
+
+## Let the original fades run while hidden. Cast indicators and area effects stay visible.
+func show_cosmetic_rings(shown: bool) -> void:
+	for ring in _cosmetic_rings:
+		ring.visible = shown
+
+
+func _opacity() -> float:
+	return _burst_opacity
 
 
 func cancel() -> void:
-	var t := create_tween()
-	t.tween_property(self, "scale", Vector3.ONE * 0.01, 0.15)
-	t.tween_callback(queue_free)
+	# Vertices are placed in world space. Scaling the parent would pull a
+	# cancelled meteor across the map towards (0, 0, 0).
+	hide()
+	queue_free()
 
 
 func _play_cast(style: Dictionary, pos: Vector3, radius: float, duration: float) -> void:
@@ -155,7 +250,8 @@ func _play_cast(style: Dictionary, pos: Vector3, radius: float, duration: float)
 	_free_after(duration + 0.6)
 
 
-func _play_resolved(style: Dictionary, origin: Vector3, pos: Vector3, radius: float, targets: Array) -> void:
+func _play_resolved(style: Dictionary, origin: Vector3, pos: Vector3, radius: float,
+		targets: Array, release: Vector3, blade_weight: Callable) -> void:
 	var col: Color = style["color"]
 	var acc: Color = style["accent"]
 	match str(style["style"]):
@@ -170,62 +266,14 @@ func _play_resolved(style: Dictionary, origin: Vector3, pos: Vector3, radius: fl
 			_expanding_ring(pos, maxf(radius, 1.0), col, 0.55)
 			_ground_flash(pos, maxf(radius, 1.0), col, 0.9)
 			add_child(_particles(pos + Vector3.UP * 0.4, col, 90, 1.1, Vector3.UP, 7.0, 0.14, 160.0))
-		"cone":
-			_fan(origin, pos, maxf(radius, 2.5), col, 0.35)
-			for t in targets:
-				_flash(Vector3(t) + Vector3.UP, 0.5, acc, 0.2)
 		"shout":
-			_expanding_ring(origin, maxf(radius, 2.0), col, 0.6)
-			_expanding_ring(origin, maxf(radius, 2.0) * 0.6, acc, 0.45)
-			add_child(_particles(origin + Vector3.UP * 1.2, col, 30, 0.6, Vector3.UP, 3.0, 0.1, 180.0))
-		"barrier":
-			var shell := _sphere(origin + Vector3.UP, 0.6, col, 0.45)
-			var t := create_tween()
-			t.tween_property(shell, "scale", Vector3.ONE * 2.2, 0.35).set_ease(Tween.EASE_OUT)
-			_fade(shell, 0.45, 0.0, 0.5)
-			_expanding_ring(origin, 1.6, acc, 0.4)
-		"mark":
-			for t in _or_pos(targets, pos):
-				_pillar(Vector3(t), 0.45, 3.5, col, 0.8)
+			_shout(origin, maxf(radius, 2.0), style, blade_weight)
 		"heal":
+			var light := release if release.is_finite() else origin + Vector3.UP * 1.5
 			for t in _or_pos(targets, pos):
-				_beam(origin + Vector3.UP * 1.5, Vector3(t) + Vector3.UP, acc, 0.35)
+				_beam(light, Vector3(t) + Vector3.UP, acc, 0.35)
 				_expanding_ring(Vector3(t), 1.1, col, 0.5)
 				add_child(_particles(Vector3(t) + Vector3.UP * 0.3, col, 36, 1.0, Vector3.UP, 2.4, 0.09, 25.0))
-		"cleanse":
-			for t in _or_pos(targets, pos):
-				var ring := _ring(Vector3(t) + Vector3.UP * 0.1, 0.9, col, 0.06)
-				create_tween().tween_property(ring, "position:y", Vector3(t).y + 2.3, 0.7)
-				_fade(ring, 0.9, 0.0, 0.7)
-		"pillar":
-			for t in _or_pos(targets, pos):
-				_pillar(Vector3(t), 0.9, 9.0, col, 1.4)
-				add_child(_particles(Vector3(t) + Vector3.UP * 0.2, acc, 60, 1.4, Vector3.UP, 4.0, 0.1, 35.0))
-		"blink":
-			_smoke(origin, col, acc)
-			# `pos` is the dash target; the caster lands right behind it.
-			_beam(origin + Vector3.UP, pos + Vector3.UP, col, 0.25)
-			_smoke(pos, col, acc)
-		"slash":
-			for t in _or_pos(targets, pos):
-				_slash_x(Vector3(t) + Vector3.UP * 1.1, col)
-		"arrow":
-			# The shot streaks to its aim point (past the last target for a piercing line).
-			var tip := pos
-			for t in targets:
-				if origin.distance_to(Vector3(t)) > origin.distance_to(tip):
-					tip = Vector3(t)
-			_beam(origin + Vector3.UP * 1.3, tip + Vector3.UP * 1.1, acc, 0.22)
-			_beam(origin + Vector3.UP * 1.3, tip + Vector3.UP * 1.1, col, 0.32)
-			for t in targets:
-				_flash(Vector3(t) + Vector3.UP * 1.1, 0.5, col, 0.22)
-		"curse":
-			for t in _or_pos(targets, pos):
-				var at := Vector3(t)
-				var ring := _ring(at + Vector3.UP * 0.08, 0.95, col, 0.07)
-				_fade(ring, 0.9, 0.0, 0.8)
-				_flash(at + Vector3.UP * 1.1, 0.5, acc, 0.25)
-				add_child(_particles(at + Vector3.UP * 2.4, col, 34, 0.9, Vector3.DOWN, 1.6, 0.09, 35.0))
 		_:
 			for t in _or_pos(targets, pos):
 				_flash(Vector3(t) + Vector3.UP, 0.55, acc, 0.22)
@@ -266,11 +314,36 @@ func _ring(at: Vector3, radius: float, color: Color, thickness: float = 0.12) ->
 	return mi
 
 
-func _expanding_ring(at: Vector3, radius: float, color: Color, duration: float) -> void:
+func _shout(at: Vector3, radius: float, style: Dictionary, blade_weight: Callable) -> void:
+	var fade := Callable()
+	if style.has("clear_grip") and blade_weight.is_valid():
+		# A cut can start after the buff resolves. Keep the lower multiplier
+		# for this burst's remaining fade so recovery never flashes a second time.
+		fade = func(alpha: float, mat: StandardMaterial3D) -> void:
+			if _burst_opacity > style.cut_opacity and blade_weight.is_valid():
+				var weight := float(blade_weight.call(style.clear_grip))
+				_burst_opacity = minf(_burst_opacity, lerpf(1.0, style.cut_opacity, weight))
+			mat.albedo_color.a = alpha * _burst_opacity
+	var outer := _expanding_ring(at, radius, style.color, 0.6, fade)
+	var inner := _expanding_ring(at, radius * 0.6, style.accent, 0.45, fade)
+	if style.get("cosmetic_rings", false):
+		_cosmetic_rings = [outer, inner]
+	var motes := _particles(at + Vector3.UP * 1.2, style.color, 30, 0.6, Vector3.UP, 3.0, 0.1, 180.0)
+	add_child(motes)
+	if fade.is_valid():
+		# Each mote already has its own age gradient on the vertex color.
+		create_tween().tween_method(fade.bind(motes.mesh.material), 1.0, 1.0, motes.lifetime)
+
+
+func _expanding_ring(at: Vector3, radius: float, color: Color, duration: float, fade: Callable = Callable()) -> MeshInstance3D:
 	var ring := _ring(at, radius, color, maxf(0.12, radius * 0.06))
 	ring.scale = Vector3(0.15, 0.25, 0.15)
 	create_tween().tween_property(ring, "scale", Vector3(1, 0.25, 1), duration).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	_fade(ring, 0.9, 0.0, duration + 0.25)
+	if fade.is_valid():
+		create_tween().tween_method(fade.bind(ring.material_override), 0.9, 0.0, duration + 0.25)
+	else:
+		_fade(ring, 0.9, 0.0, duration + 0.25)
+	return ring
 
 
 func _ground_flash(at: Vector3, radius: float, color: Color, duration: float) -> void:
@@ -299,18 +372,6 @@ func _flash(at: Vector3, radius: float, color: Color, duration: float) -> void:
 	_fade(s, 0.9, 0.0, duration)
 
 
-func _pillar(at: Vector3, radius: float, height: float, color: Color, duration: float) -> void:
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = radius * 0.6
-	cyl.bottom_radius = radius
-	cyl.height = height
-	cyl.radial_segments = 20
-	var mi := _mesh(cyl, at + Vector3.UP * height * 0.5, color, 0.55)
-	mi.scale = Vector3(0.2, 1, 0.2)
-	create_tween().tween_property(mi, "scale", Vector3.ONE, duration * 0.25).set_ease(Tween.EASE_OUT)
-	_fade(mi, 0.55, 0.0, duration)
-
-
 func _beam(from: Vector3, to: Vector3, color: Color, duration: float) -> void:
 	var length := from.distance_to(to)
 	if length < 0.05:
@@ -328,40 +389,36 @@ func _beam(from: Vector3, to: Vector3, color: Color, duration: float) -> void:
 	_fade(mi, 0.8, 0.0, duration)
 
 
-func _fan(origin: Vector3, toward: Vector3, reach: float, color: Color, duration: float) -> void:
-	var dir := toward - origin
-	dir.y = 0.0
-	var yaw := atan2(dir.x, dir.z) if dir.length() > 0.05 else 0.0
-	var arr := PackedVector3Array()
-	var steps := 14
-	for i in steps:
-		var a0 := lerpf(-PI / 4.0, PI / 4.0, float(i) / steps)
-		var a1 := lerpf(-PI / 4.0, PI / 4.0, float(i + 1) / steps)
-		arr.append(Vector3.ZERO)
-		arr.append(Vector3(sin(a0), 0, cos(a0)) * reach)
-		arr.append(Vector3(sin(a1), 0, cos(a1)) * reach)
-	var mesh := ArrayMesh.new()
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = arr
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mi := _mesh(mesh, origin + Vector3.UP * 0.9, color, 0.6)
-	mi.rotation.y = yaw
-	mi.scale = Vector3(0.3, 1, 0.3)
-	create_tween().tween_property(mi, "scale", Vector3.ONE, duration * 0.6).set_ease(Tween.EASE_OUT)
-	_fade(mi, 0.6, 0.0, duration + 0.15)
-
-
-func _slash_x(at: Vector3, color: Color) -> void:
-	for angle in [PI / 4.0, -PI / 4.0]:
-		var box := BoxMesh.new()
-		box.size = Vector3(0.08, 1.6, 0.08)
-		var mi := _mesh(box, at, color, 0.95)
-		mi.rotation = Vector3(0, 0, angle)
-		mi.scale = Vector3(1, 0.05, 1)
-		create_tween().tween_property(mi, "scale", Vector3.ONE, 0.09)
-		_fade(mi, 0.95, 0.0, 0.45)
-	_flash(at, 0.4, color, 0.2)
+func _sparks(at: Vector3, color: Color) -> void:
+	_flash(at, 0.105, color.lightened(0.6), 0.11)
+	# A few tapered streaks give the impact a sharp edge at gameplay zoom.
+	var rays := ImmediateMesh.new()
+	rays.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var count := 6
+	for i in count:
+		var axis := Vector3.RIGHT.rotated(Vector3.BACK, TAU * i / count + 0.38 + 0.16 * sin(i * 2.1))
+		var side := axis.cross(Vector3.BACK) * 0.036
+		var length := 0.86 + 0.24 * sin(i * 4.3)
+		rays.surface_set_color(Color(color.lightened(0.55), 0.9))
+		rays.surface_add_vertex(axis * 0.17 - side)
+		rays.surface_add_vertex(axis * 0.17 + side)
+		rays.surface_set_color(Color(color, 0.0))
+		rays.surface_add_vertex(axis * length)
+	rays.surface_end()
+	var flare := _mesh(rays, at, Color.WHITE, 1.0)
+	var mat := flare.material_override as StandardMaterial3D
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	var size := 0.43
+	var duration := 0.12
+	flare.scale = Vector3.ONE * size * 0.36
+	create_tween().tween_property(flare, "scale", Vector3.ONE * size, duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_fade(flare, 1.0, 0.0, duration)
+	var spray := _particles(at, color.lightened(0.35), 8, 0.18, Vector3.UP, 3.6, 0.068, 125.0)
+	spray.gravity = Vector3.DOWN * 7.0
+	add_child(spray)
 
 
 func _shards(at: Vector3, color: Color) -> void:
@@ -372,11 +429,6 @@ func _shards(at: Vector3, color: Color) -> void:
 		var mi := _mesh(prism, at + Vector3(sin(a) * 0.55, 0.3, cos(a) * 0.55), color, 0.8)
 		mi.rotation = Vector3(0.35 * cos(a), 0, -0.35 * sin(a))
 		_fade(mi, 0.8, 0.0, 1.0)
-
-
-func _smoke(at: Vector3, color: Color, dark: Color) -> void:
-	add_child(_particles(at + Vector3.UP * 0.8, color, 40, 0.6, Vector3.UP, 1.6, 0.22, 180.0))
-	_flash(at + Vector3.UP * 0.9, 0.7, dark.lerp(color, 0.4), 0.35)
 
 
 func _particles(at: Vector3, color: Color, amount: int, lifetime: float, direction: Vector3, speed: float, size: float, spread: float = 45.0) -> CPUParticles3D:
@@ -391,10 +443,12 @@ func _particles(at: Vector3, color: Color, amount: int, lifetime: float, directi
 	p.initial_velocity_min = speed * 0.5
 	p.initial_velocity_max = speed
 	p.gravity = Vector3(0, -2.0, 0)
-	p.scale_amount_min = size * 0.6
-	p.scale_amount_max = size
+	# Some compatibility renderers discard per-particle scale on billboards.
+	# Give the quad its real dimensions so a spark can't obscure the shot.
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.0
 	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE
+	quad.size = Vector2.ONE * size
 	var mat := _mat(Color.WHITE, 1.0)
 	# BILLBOARD_PARTICLES (not ENABLED) so each particle keeps its own scale.
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -439,10 +493,10 @@ func _fade(mi: MeshInstance3D, from_alpha: float, to_alpha: float, duration: flo
 
 
 func _free_after(secs: float) -> void:
-	get_tree().create_timer(secs + LIFETIME_PAD).timeout.connect(func() -> void:
-		if is_instance_valid(self):
-			queue_free()
-	)
+	# Lifetime follows the same pause state as the motion it owns.
+	var lifetime := create_tween()
+	lifetime.tween_interval(secs + LIFETIME_PAD)
+	lifetime.tween_callback(queue_free)
 
 
 static func _or_pos(targets: Array, pos: Vector3) -> Array:

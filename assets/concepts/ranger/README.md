@@ -16,6 +16,16 @@ All three sources are transparent 1024 × 1536 PNGs. At half opacity, the first 
 | Hollow Fang | 191 | 1505 | 11 |
 | Golden Harrier | 90 | 1503 | 20 |
 
+## Playable forms
+
+[Play Basic shot](https://blackroad.brokenbutfine.xyz/heroes?class=archer&animation=Attack_Cast) · [Play Heartseeker on the evolution](https://blackroad.brokenbutfine.xyz/heroes?class=archer&form=evolution&animation=Heartseeker) · [All animations and timing](../../characters/ANIMATIONS.md#archer)
+
+Choose **Release** on the basic shot and step from frame 12 to 21 to see the next arrow come into hand. Compare the longer draw of Heartseeker, then press **V** to check both bows.
+
+[Open the playground](https://blackroad.brokenbutfine.xyz/playground?class=archer) · [Trail Trapper in 3D](../../characters/ranger/ranger_3d_preview.png) · [Golden Harrier in 3D](../../characters/ranger_evolution/ranger_evolution_3d_preview.png)
+
+Press **V** to switch forms mid-action. Use **A** and click a target to watch the string follow her fingers. Both bows flex. At 30 fps the painted arrow leaves the bow on frame 12 and the next arrow is in hand by frame 21. The first shaft sticks in the target, moves with it and fades after the hit.
+
 ## Gallery
 
 [Open the full lineup](ranger_lineup.png) · [View in Heroes](https://blackroad.brokenbutfine.xyz/heroes?class=archer) · [View the four ability icons](abilities.png)

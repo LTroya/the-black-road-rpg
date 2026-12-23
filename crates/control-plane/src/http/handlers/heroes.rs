@@ -24,6 +24,7 @@ struct Hero {
 #[derive(Serialize)]
 struct Ability {
     id: String,
+    vfx_id: String,
     slot: HotkeySlot,
     name: String,
     description: String,
@@ -43,6 +44,7 @@ pub async fn index(Query(bookmark): Query<GalleryBookmark>, registry: Inject<Gam
             .into_iter()
             .map(|slot| Ability {
                 id: slot.ability_id.to_string(),
+                vfx_id: slot.vfx_id,
                 slot: slot.slot,
                 name: slot.display_name,
                 description: registry.abilities[&slot.ability_id].description.clone(),

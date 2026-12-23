@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { art, type ClassInfo } from './catalog';
 import { Glyph } from './Glyph';
 
-export function Skills({ info }: { info: ClassInfo }) {
+export function Skills({ info, onPreview }: { info: ClassInfo; onPreview: (slot: string) => void }) {
     const [index, setIndex] = useState(0);
     const ability = info.abilities[index];
     useEffect(() => {
@@ -54,6 +54,16 @@ export function Skills({ info }: { info: ClassInfo }) {
             <div className="skill-description" aria-live="polite" aria-atomic="true">
                 <div className="skill-title">
                     <h3>{ability.name}</h3>
+                    <button
+                        type="button"
+                        className="skill-preview"
+                        title={`Play ${ability.name} animation`}
+                        aria-label={`Play ${ability.name} animation`}
+                        aria-haspopup="dialog"
+                        onClick={() => onPreview(ability.slot)}
+                    >
+                        <Glyph name="play" size={12} />
+                    </button>
                     <span>
                         <Glyph name="clock" size={14} />
                         <span className="sr-only">Cooldown </span>

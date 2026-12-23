@@ -10,6 +10,11 @@ extends GameTransport
 ## - Periodically sends `ClientMessage::Ping` to measure real RTT (ms).
 
 const PING_INTERVAL_SECS := 2.0
+## A full valley sends about 250 KiB/s before combat. Leave room for slow WebGL
+## frames and scene loads, including the Welcome that follows waypoint travel.
+const INBOUND_BYTES := 4 * 1024 * 1024
+## Keep at least the entire 300 ms interpolation window at 30 Hz.
+const RENDER_PACKETS := 10
 
 var _peer: WebSocketPeer = null
 var _endpoint: String = ""
@@ -37,7 +42,7 @@ func connect_to_endpoint(
 		return
 
 	_peer = WebSocketPeer.new()
-	_peer.inbound_buffer_size = 512 * 1024
+	_peer.inbound_buffer_size = INBOUND_BYTES
 	_peer.outbound_buffer_size = 128 * 1024
 
 	var err := _peer.connect_to_url(_endpoint)
@@ -104,10 +109,10 @@ func _process(delta: float) -> void:
 		if _ping_timer >= PING_INTERVAL_SECS:
 			_ping_timer = 0.0
 			send_ping()
-		while _peer.get_available_packet_count() > 0:
-			var packet := _peer.get_packet()
-			var is_text := _peer.was_string_packet()
-			_handle_packet(packet, is_text)
+		var socket := _peer
+		while _peer == socket and socket.get_available_packet_count() > 0:
+			var packet := socket.get_packet()
+			_handle_packet(packet, socket.was_string_packet(), socket.get_available_packet_count())
 	elif state == WebSocketPeer.STATE_CLOSED and _last_state != WebSocketPeer.STATE_CLOSED:
 		var code := _peer.get_close_code()
 		var close_reason := _peer.get_close_reason()
@@ -135,7 +140,7 @@ func _send_hello_handshake() -> void:
 	_send_message(Protocol.msg_hello(display_name, class_id, level, room_id, join_token))
 
 
-func _handle_packet(packet: PackedByteArray, is_text: bool) -> void:
+func _handle_packet(packet: PackedByteArray, is_text: bool, pending: int) -> void:
 	var payload: Variant = null
 	if is_text:
 		var text := packet.get_string_from_utf8()
@@ -155,6 +160,12 @@ func _handle_packet(packet: PackedByteArray, is_text: bool) -> void:
 		else:
 			payload = res.value
 
+	# Every snapshot is a complete state. During a backlog, skip stale motion
+	# samples only. Events, lifecycle messages and zone changes stay in order.
+	if pending >= RENDER_PACKETS and payload is Dictionary and payload.get("msg") == "snapshot":
+		var events: Variant = payload.get("events")
+		if events is Array and events.is_empty():
+			return
 	var msg := Protocol.parse_server_payload(payload)
 	match msg.kind:
 		Protocol.ParsedServerMessage.Kind.WELCOME:

@@ -249,7 +249,24 @@ static func normalize_welcome(dict: Dictionary) -> Dictionary:
 		"quests": dict.get("quests", []) if typeof(dict.get("quests")) == TYPE_ARRAY else [],
 		"altars": normalize_altars(dict.get("altars", [])),
 		"obstacles": normalize_obstacles(dict.get("obstacles", [])),
+		"zone_name": str(dict.get("zone_name", "")),
+		"half_extent": float(dict.get("half_extent", 40.0)),
+		"sites": normalize_sites(dict.get("sites", [])),
 	}
+
+
+static func normalize_sites(raw: Variant) -> Array:
+	var sites: Array = []
+	if raw is Array:
+		for site in raw:
+			if site is Dictionary and site.has("service") and site.has("pos"):
+				sites.append({
+					"service": str(site.service),
+					"display_name": str(site.get("display_name", "")),
+					"pos": vec2_from_dict(site.pos),
+					"hint": str(site.get("hint", "")),
+				})
+	return sites
 
 
 ## The zone's solid scenery (`ObstacleDef`s) exactly as the server collides against it:

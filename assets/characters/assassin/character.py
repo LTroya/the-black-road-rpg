@@ -1,631 +1,322 @@
-"""Raven mantle, oxblood lining, and a pair of silver crescent knives."""
+"""Jackal. Two rigid edges, independent wrists and a low, forward-weighted stance."""
 
 import math
+from pathlib import Path
 
-import bmesh
-from brkit import (
-    Prop,
-    add_facet,
-    add_hood,
-    add_jewel,
-    add_medallion,
-    add_profile,
-    add_rivet,
-    add_strap_segment,
-    add_tube,
-    add_visor_eyes,
-    add_wrap,
-    banded_loft,
-    build_palette_mesh,
-    cloth_panel,
-    color_fade,
-    ellipse_ring,
-    fitted_animations,
-    fitted_limbs,
-    hero_palette,
-    leg_pose,
-    mirror_sides,
-    planted_pose,
-    raised_plate,
-)
+from brkit import (HeroMotion, body_rotation, cloak_chain, ease, fitted_limbs,
+                   fitted_rig, fitted_torso, mix_bones, running_stride, smooth_rotations)
 
 NAME = "assassin"
-ANIM_STYLE = "dual_wield"
-LOG_TAG = "Assassin"
-RIG_NAME = "Rig_Assassin"
-
-
-def _lean_rig():
-    r = {
-        "Root": ((0.0, 0.0, 0.0), (0.0, -0.20, 0.0), None, False, False),
-        "Pelvis": ((0.0, 0.0, 0.89), (0.0, 0.0, 1.02), "Root", False, True),
-        "Spine": ((0.0, 0.0, 1.02), (0.0, 0.0, 1.23), "Pelvis", True, True),
-        "Chest": ((0.0, 0.0, 1.23), (0.0, 0.0, 1.45), "Spine", True, True),
-        "Neck": ((0.0, 0.0, 1.45), (0.0, 0.0, 1.56), "Chest", True, True),
-        "Head": ((0.0, 0.0, 1.56), (0.0, 0.0, 1.84), "Neck", True, True),
-        "Socket_Head": ((0.0, 0.0, 1.64), (0.0, -0.15, 1.64), "Head", False, False),
-        "Socket_Back": ((0.0, 0.16, 1.30), (0.0, 0.28, 1.30), "Chest", False, False),
-        # cloak hangs off the LEFT shoulder (asymmetric chain)
-        "Cape_01": ((0.14, 0.16, 1.40), (0.24, 0.22, 0.98), "Chest", False, True),
-        "Cape_02": ((0.24, 0.22, 0.98), (0.36, 0.29, 0.58), "Cape_01", True, True),
-        "Cape_03": ((0.36, 0.29, 0.58), (0.48, 0.36, 0.20), "Cape_02", True, True),
-    }
-    for side, s in mirror_sides():
-        r[f"Clavicle_{side}"] = ((s * 0.04, 0.0, 1.40), (s * 0.205, 0.0, 1.37), "Chest", False, False)
-        r[f"UpperArm_{side}"] = ((s * 0.205, 0.0, 1.37), (s * 0.305, 0.012, 1.075), f"Clavicle_{side}", True, True)
-        r[f"Forearm_{side}"] = ((s * 0.305, 0.012, 1.075), (s * 0.360, -0.028, 0.838), f"UpperArm_{side}", True, True)
-        r[f"Hand_{side}"] = ((s * 0.360, -0.028, 0.838), (s * 0.375, -0.040, 0.735), f"Forearm_{side}", True, True)
-        r[f"Socket_Hand_{side}"] = (
-            (s * 0.370, -0.038, 0.790),
-            (s * 0.370, -0.200, 0.790),
-            f"Hand_{side}",
-            False,
-            False,
-        )
-        r[f"Thigh_{side}"] = ((s * 0.120, 0.0, 0.88), (s * 0.146, -0.010, 0.51), "Pelvis", False, True)
-        r[f"Shin_{side}"] = ((s * 0.146, -0.010, 0.51), (s * 0.158, 0.006, 0.12), f"Thigh_{side}", True, True)
-        r[f"Foot_{side}"] = ((s * 0.158, 0.006, 0.12), (s * 0.158, -0.150, 0.03), f"Shin_{side}", True, False)
-    return r
-
-
-RIG = _lean_rig()
-SKIN = {"torso": (0.94, 1.04, 1.11, 1.23, 1.46, 0.07), "cape": (1.32, 0.98, 0.58)}
-
-COAL, INK, SMOKE, WINE, RED, HIDE, TAN, IRON, STEEL, PALE, EDGE, BRASS, EYES, VENOM = range(14)
+RIG_NAME = "Rig_Jackal"
+REFS = Path(__file__).parent / "refs"
+RIG = fitted_rig(
+    spine=[(0, 0, .88), (0, 0, 1.04), (0, 0, 1.213), (0, .006, 1.42),
+           (0, .016, 1.524), (0, .021, 1.734)],
+    arms={
+        "R": [(-.206, .039, 1.311), (-.314, .012, 1.068), (-.402, -.022, .909), (-.42, -.039, .836)],
+        "L": [(.204, .006, 1.312), (.247, -.063, 1.136), (.266, -.219, 1.272), (.26, -.254, 1.327)],
+    },
+    legs={
+        "R": [(-.099, 0, .875), (-.196, -.018, .469), (-.302, .009, .097), (-.367, -.164, .039)],
+        "L": [(.099, 0, .875), (.156, -.035, .465), (.214, -.013, .097), (.348, -.139, .039)],
+    },
+    cape=[(0, .176, 1.282), (0, .262, 1.028), (0, .286, .688), (-.216, .339, .318)],
+    back=(0, .172, 1.305),
+)
+RIG["Ponytail"] = ((0, .108, 1.69), (-.019, .302, 1.621), "Head", False, True)
+STUDIO = {"playback_action": "Idle", "world_strength": .83, "world_color": (.046, .051, .063)}
+RUN_UNDER_ACTIONS = {"cape_lift_degrees": 6., "trail_degrees": {"Ponytail": 11.}}
+IMPACT_SECONDS = {"Attack_Thrust": 8/30, "Attack_Offhand": 8/30, "Attack_Slash": 9/30,
+                  "Shadowstep": 8/30,
+                  "Eviscerate": 9/30, "Fan_of_Blades": 16/30, "Shadow_Dance": 14/30}
+LOCOMOTION_AFTER_SECONDS = {"Attack_Thrust": 12/30, "Attack_Offhand": 12/30, "Attack_Slash": 13/30}
+BLADE_TRAILS = {
+    "Attack_Thrust": dict(socket="Socket_Hand_R", start=5/30, end=10/30, color="ff3649", lifetime=.1),
+    "Attack_Offhand": dict(socket="Socket_Hand_L", start=5/30, end=11/30, color="ff2648", lifetime=.095),
+    "Attack_Slash": dict(socket="Socket_Hand_R", start=6/30, end=12/30, color="ff3349", lifetime=.11),
+}
 
 
 def materials(kit):
-    return hero_palette(
-        "Raven",
-        {
-            COAL: (0.006, 0.005, 0.014),
-            INK: color_fade((0.021, 0.013, 0.036), (0.062, 0.046, 0.103), 0.47, 1.83),
-            SMOKE: (0.101, 0.086, 0.159),
-            WINE: (0.125, 0.006, 0.021),
-            RED: (0.48, 0.017, 0.037),
-            HIDE: (0.055, 0.022, 0.027),
-            TAN: (0.204, 0.066, 0.039),
-        },
-        {
-            IRON: (0.038, 0.03, 0.062),
-            STEEL: (0.14, 0.14, 0.208),
-            PALE: (0.362, 0.47, 0.58),
-            EDGE: (0.816, 0.908, 0.96),
-            BRASS: (0.693, 0.351, 0.12),
-        },
-        {EYES: ((1, 0.125, 0.044), 2.8), VENOM: ((0.1, 0.71, 0.932), 1.0)},
-    )
+    return {}
 
 
-def hood(pal):
-    bm = bmesh.new()
-    add_hood(bm, INK, SMOKE, RED, COAL, peak=0.043, fold=-0.021)
-    # The lower face is a little steel beak tucked into the collar.
-    for side, s in mirror_sides():
-        raised_plate(
-            bm,
-            [
-                (0, -0.176, 1.657),
-                (0.097 * s, -0.113, 1.664),
-                (0.088 * s, -0.096, 1.572),
-                (0.029 * s, -0.135, 1.514),
-                (0, -0.156, 1.55),
-            ],
-            (0, -0.009, 0),
-            IRON,
-            STEEL,
-            0.12,
-            (0.038 * s, -0.169, 1.603),
-        )
-        for z in [1.585, 1.605, 1.625]:
-            add_tube(bm, [(s * 0.029, -0.17, z), (s * 0.073, -0.143, z + 0.019)], 0.004, PALE, 4)
-        add_tube(
-            bm,
-            [
-                (s * 0.128, -0.105, 1.632),
-                (s * 0.132, -0.143, 1.738),
-                (s * 0.071 - 0.01, -0.202, 1.815),
-                (-0.015, -0.234, 1.858),
-            ],
-            [0.007, 0.009, 0.009, 0.004],
-            BRASS,
-            5,
-        )
-    add_visor_eyes(bm, EYES, z=1.697, size=0.044, rise=0.014)
-    # A diamond catches the key light from above.
-    add_facet(
-        bm,
-        [
-            (-0.015, -0.244, 1.788, 0.002),
-            (-0.013, -0.229, 1.826, 0.022),
-            (-0.014, -0.157, 1.875, 0.012),
-            (-0.012, -0.112, 1.876, 0.002),
-        ],
-        (1, 0, 0),
-        (0, -1, 1),
-        (PALE, STEEL, BRASS),
-    )
-    return build_palette_mesh("Mesh_Hood", bm, pal, 31)
+def hair(point):
+    tail = ease(.113, .201, point.y) * ease(1.493, 1.566, point.z)
+    return mix_bones("Head", "Ponytail", tail)
 
 
-def harness(pal):
-    bm = bmesh.new()
-    add_profile(
-        bm,
-        [
-            (0.875, 0.164, 0.121),
-            (0.984, 0.16, 0.123),
-            (1.081, 0.163, 0.128),
-            (1.29, 0.228, 0.159),
-            (1.37, 0.217, 0.148),
-            (1.45, 0.102, 0.102),
-            (1.55, 0.076, 0.082),
-        ],
-        [HIDE, WINE, INK, IRON, INK, COAL],
-        16,
-    )
-    for i in range(3):
-        z = 1.025 + i * 0.077
-        d = 0.132 + i * 0.009
-        x = 0.156 + i * 0.019
-        banded_loft(
-            bm,
-            [
-                [(u, y, h - 0.041 * (1 - abs(u) / w)) for u, y, h in ellipse_ring(0, -0.006, h, w, l, 16)]
-                for h, w, l in [
-                    (z, x, d),
-                    (z + 0.012, x + 0.006, d + 0.007),
-                    (z + 0.074, x + 0.016, d + 0.011),
-                    (z + 0.094, x + 0.013, d + 0.01),
-                ]
-            ],
-            [STEEL, IRON, STEEL],
-        )
-    for side, s in mirror_sides():
-        raised_plate(
-            bm,
-            [
-                (0.008 * s, -0.17, 1.215),
-                (0.155 * s, -0.112, 1.255),
-                (0.205 * s, -0.069, 1.366),
-                (0.076 * s, -0.129, 1.414),
-                (0.008 * s, -0.17, 1.35),
-            ],
-            (0, -0.014, 0),
-            STEEL,
-            PALE,
-            0.077,
-            (0.079 * s, -0.195, 1.301),
-        )
-    for y, mat, width in [(-0.172, HIDE, 0.068), (-0.18, TAN, 0.039)]:
-        add_strap_segment(bm, (-0.17, y - 0.016, 1.38), (0.141, y + 0.013, 1.007), width, 0.017, mat)
-    for i in range(4):
-        add_rivet(bm, (0.11 - 0.062 * i, -0.179 - i * 0.006, 1.041 + 0.075 * i), 0.009, colors=(BRASS, PALE), sides=6)
-    return build_palette_mesh("Mesh_Harness", bm, pal, 32)
-
-
-def gorget(pal):
-    bm = bmesh.new()
-    # Stacked folds of the red scarf cross under an asymmetric shoulder mantle.
-    add_wrap(
-        bm,
-        [
-            (1.325, 0.323, 0.188, 0.088, -0.028),
-            (1.35, 0.341, 0.205, 0.082, -0.028),
-            (1.387, 0.313, 0.209, 0.075, -0.017),
-            (1.474, 0.195, 0.18, 0.01, 0.021),
-            (1.49, 0.148, 0.146, 0.018, 0.015),
-        ],
-        [SMOKE, INK, INK, COAL],
-    )
-    add_wrap(
-        bm,
-        [
-            (1.414, 0.204, 0.186, 0.059, -0.03),
-            (1.448, 0.224, 0.201, 0.055, -0.019),
-            (1.479, 0.181, 0.185, 0.032, 0.015),
-            (1.5, 0.206, 0.187, 0.039, 0.019),
-            (1.526, 0.185, 0.163, 0.016, -0.018),
-            (1.565, 0.154, 0.158, 0.033, -0.028),
-            (1.571, 0.116, 0.111, 0.02, -0.023),
-        ],
-        [WINE, RED, WINE, WINE, RED, WINE],
-    )
-    add_medallion(bm, (0.154, -0.153, 1.391), 0.045, (IRON, BRASS, RED))
-    # A layered wing, with the longest feather sweeping past the right shoulder.
-    for s in [-1, 1]:
-        for i in range(3):
-            z = 1.238 + i * 0.053
-            pauldron_layer(bm, s, z, i)
-    for j in range(3):
-        x = -0.263 - 0.036 * j
-        y = 0.1 - 0.087 * j
-        add_facet(
-            bm,
-            [
-                (x + 0.038, y, 1.36, 0.042),
-                (x - 0.04, y + 0.006, 1.452 - 0.019 * j, 0.046),
-                (x - 0.202 + 0.015 * j, y + 0.055, 1.642 - 0.088 * j, 0.002),
-            ],
-            (1, 0.18, 1),
-            (0, -1, 0.26),
-            (STEEL, IRON, PALE),
-            0.028,
-        )
-    for i in range(3):
-        add_rivet(
-            bm,
-            (0.227 + 0.069 * i, -0.132 + 0.019 * abs(i - 1), 1.362 - 0.012 * i),
-            0.012,
-            colors=(IRON, BRASS),
-            sides=6,
-        )
-    # A small red enamel pin holds the folds together.
-    for s in [-1, 1]:
-        add_facet(
-            bm,
-            [
-                (0.132 + s * 0.02, -0.196, 1.395, 0.007),
-                (0.112 + s * 0.032, -0.221, 1.34, 0.013),
-                (0.089 + s * 0.055, -0.215, 1.276, 0.002),
-            ],
-            (1, 0, 0),
-            (0, -1, 0),
-            (PALE, STEEL, BRASS),
-        )
-    return build_palette_mesh("Mesh_Mantle", bm, pal, 30)
-
-
-def pauldron_layer(bm, s, z, i):
-    r = 0.116 + 0.014 * i
-    cx = s * (0.316 - 0.012 * i)
-    rings = []
-    for h, radius in [(0, r * 0.93), (0.014, r), (0.049, r * 0.985), (0.11, r * 0.69)]:
-        ring = ellipse_ring(cx, 0, z + h, radius, radius + 0.02, 12)
-        rings.append([(x, y, v - 0.029 * s * (x - cx) / r) for x, y, v in ring])
-    banded_loft(bm, rings, [PALE if i == 2 else STEEL, IRON, STEEL if i == 2 else IRON])
-
-
-def belt(pal):
-    bm = bmesh.new()
-    add_profile(
-        bm,
-        [
-            (0.768, 0.2, 0.121),
-            (0.903, 0.194, 0.134),
-            (0.938, 0.192, 0.152),
-            (0.95, 0.195, 0.157),
-            (0.995, 0.193, 0.15),
-            (1.004, 0.183, 0.143),
-            (1.053, 0.166, 0.131),
-        ],
-        [INK, WINE, BRASS, HIDE, TAN, RED],
-        16,
-    )
-    for side, s in mirror_sides():
-        for i in range(2):
-            x = 0.126 + 0.046 * i
-            add_facet(
-                bm,
-                [
-                    (s * (x - 0.02), -0.111 + 0.039 * i, 0.953, 0.06),
-                    (s * x, -0.133 + 0.035 * i, 0.83, 0.072),
-                    (s * (x + 0.026), -0.122 + 0.045 * i, 0.716, 0.058),
-                    (s * (x + 0.071), -0.097 + 0.042 * i, 0.59 + 0.03 * i, 0.004),
-                ],
-                (1, 0.28 * s, 0),
-                (0, -1, 0),
-                (INK, IRON, SMOKE),
-            )
-    cloth_panel(
-        bm,
-        [
-            (0.981, -0.166, 0.077, 0.002, 0.01),
-            (0.869, -0.175, 0.085, 0.009, 0.01),
-            (0.714, -0.189, 0.066, 0.013, 0.016),
-            (0.536, -0.188, 0.054, 0.014, 0.014),
-            (0.519, -0.189, 0.052, 0.014, 0.014),
-        ],
-        cols=9,
-        hem_tatters=[0.067, 0.056, 0.041, 0.019, 0, 0.023, 0.043, 0.048, 0.061],
-        mat_idx=WINE,
-        border_mat=RED,
-        hem_mat=BRASS,
-        x_skew=0.083,
-        tatter_prev_row=0.86,
-    )
-    add_medallion(bm, (0, -0.178, 0.976), 0.055, (STEEL, BRASS, RED), 6)
-    for j in range(3):
-        x = -0.1 - 0.046 * j
-        y = -0.145 + 0.033 * j
-        add_tube(
-            bm, [(x - 0.02, y, 0.838), (x, y, 0.961), (x + 0.008, y, 1.0)], [0.022, 0.021, 0.019], [IRON, BRASS], 6
-        )
-        add_jewel(bm, (x + 0.008, y, 1.009), (0.016, 0.016, 0.027), VENOM)
-    return build_palette_mesh("Mesh_Belt", bm, pal, 31)
-
-
-def cape(pal):
-    bm = bmesh.new()
-    for i in range(2):
-        cloth_panel(
-            bm,
-            [
-                (1.429, 0.079 + i * 0.02, 0.161, 0.013, 0.057),
-                (1.314, 0.167 + i * 0.02, 0.192, 0.02, 0.052),
-                (1.035, 0.214 + i * 0.033, 0.219, 0.024, 0.041),
-                (0.711, 0.276 + i * 0.041, 0.266, 0.025, 0.06),
-                (0.389 + 0.085 * i, 0.34 + i * 0.042, 0.272, 0.028, 0.065),
-                (0.363 + 0.085 * i, 0.34 + i * 0.042, 0.271, 0.028, 0.065),
-            ],
-            cols=13,
-            hem_tatters=[0.144, 0.035, -0.042, 0.076, 0.014, -0.094, 0.121, 0.084, 0.014, -0.043, 0.109, 0.077, 0.147],
-            x_offset=0.143,
-            x_skew=0.19,
-            fold_waves=2.1,
-            mat_idx=WINE if not i else INK,
-            border_mat=RED if not i else SMOKE,
-            hem_mat=RED if not i else SMOKE,
-            tatter_prev_row=0.94,
-        )
-
-    # Three swept quills. Follow the same folds as the outer cape.
-    def mark(u, z):
-        t = (1.314 - z) / 0.279
-        x = 0.143 + (1.429 - z) * 0.19 + u * (0.192 + 0.027 * t)
-        y = (
-            0.187
-            + 0.06 * t
-            + (0.052 - 0.011 * t) * (1 - u * u)
-            + (0.02 + 0.004 * t) * (math.sin(u * math.pi * 2.1) + 0.35 * math.cos(u * math.tau))
-        )
-        return (x, y + 0.013, z)
-
-    for s in (-1, 1):
-        for i in range(2):
-            z = 1.195 - i * 0.066
-            add_facet(
-                bm,
-                [
-                    (*mark(0.04 * s, z - 0.052), 0.004),
-                    (*mark(0.33 * s, z + 0.012), 0.02),
-                    (*mark(0.54 * s, z + 0.04), 0.017),
-                    (*mark(0.81 * s, z + 0.093), 0.002),
-                ],
-                (0, 0, 1),
-                (0, 1, 0),
-                (RED, WINE, RED) if i == 0 else (PALE, STEEL, PALE),
-            )
-    add_facet(
-        bm,
-        [(*mark(0, 1.194), 0.006), (*mark(0, 1.14), 0.028), (*mark(0, 1.028), 0.002)],
-        (1, 0, 0),
-        (0, 1, 0),
-        (BRASS, STEEL, BRASS),
-    )
-    return build_palette_mesh("Mesh_MoonCloak", bm, pal, 29)
-
-
-def vambrace(bm, side, s):
-    add_facet(
-        bm,
-        [
-            (s * 0.361, -0.104, 0.834, 0.008),
-            (s * 0.344, -0.101, 0.912, 0.063),
-            (s * 0.328, -0.097, 1.013, 0.072),
-            (s * 0.308, -0.076, 1.096, 0.006),
-        ],
-        (1, 0, 0),
-        (0, -1, 0),
-        (STEEL, IRON, PALE),
-        0.024,
-    )
-    for z in [0.885, 0.973]:
-        add_profile(
-            bm, [(z, 0.074, 0.081), (z + 0.014, 0.074, 0.081)], TAN, 10, (s * (0.348 - 0.2 * (z - 0.88)), -0.019)
-        )
-
-
-def greave(bm, side, s):
-    add_facet(
-        bm,
-        [
-            (s * 0.16, -0.096, 0.138, 0.005),
-            (s * 0.154, -0.086, 0.36, 0.056),
-            (s * 0.148, -0.092, 0.483, 0.078),
-            (s * 0.144, -0.077, 0.57, 0.002),
-        ],
-        (1, 0, 0),
-        (0, -1, 0),
-        (STEEL, IRON, PALE),
-        0.024,
-    )
-    add_medallion(bm, (s * 0.15, -0.115, 0.466), 0.026, (STEEL, BRASS, RED), 5)
-
-
-def knife(pal, side):
-    bm = bmesh.new()
-    add_tube(
-        bm,
-        [(0, y, 0) for y in [0.16, 0.125, 0.092, -0.084, -0.111, -0.15]],
-        [0.009, 0.038, 0.023, 0.023, 0.041, 0.037],
-        [PALE, BRASS, HIDE, BRASS, IRON],
-        8,
-    )
-    for s in (-1, 1):
-        add_facet(
-            bm,
-            [(0, -0.107, 0, 0.023), (0, -0.123, s * 0.074, 0.018), (0, -0.178, s * 0.117, 0.002)],
-            (0, 1, 0),
-            (1, 0, 0),
-            (STEEL, IRON, BRASS),
-        )
-        add_rivet(bm, (0.026 * s, -0.119, 0), 0.029, (s, 0, 0), (BRASS, RED))
-    rings = []
-    for y, z, w, d in [
-        (-0.123, 0, 0.034, 0.012),
-        (-0.173, 0.006, 0.061, 0.016),
-        (-0.247, 0.017, 0.049, 0.018),
-        (-0.394, 0.031, 0.056, 0.018),
-        (-0.525, 0.067, 0.047, 0.016),
-        (-0.652, 0.139, 0.029, 0.013),
-        (-0.73, 0.229, 0.002, 0.002),
-    ]:
-        rings.append(
-            [
-                (a * d, y, z + b * w)
-                for a, b in [
-                    (0, -1),
-                    (0.67, -0.35),
-                    (1, 0.18),
-                    (0.68, 0.55),
-                    (0, 1),
-                    (-0.68, 0.55),
-                    (-1, 0.18),
-                    (-0.67, -0.35),
-                ]
-            ]
-        )
-    faces = banded_loft(bm, rings, [EDGE] * 6)
-    for i, face in enumerate(faces[:-2]):
-        face.material_index = (EDGE, PALE, IRON, STEEL, STEEL, IRON, PALE, EDGE)[i % 8]
-    return build_palette_mesh("Equip_AssassinDagger_" + side, bm, pal, 20)
+def outfit(kit, path, *, train=False):
+    roles = fitted_limbs(RIG)
+    roles.update(Head=hair, Body=fitted_torso(RIG, skirt=.86))
+    if train:
+        roles["Cape"] = cloak_chain(1.262, 1.076, .779, .435)
+    return kit.fitted_outfit(path / "bind.glb", RIG, roles,
+                             {"Knife_R": "Socket_Hand_R", "Knife_L": "Socket_Hand_L"})
 
 
 def build(kit, mats):
-    parts = fitted_limbs(
-        mats,
-        sleeve=INK,
-        bracer=IRON,
-        glove=COAL,
-        trousers=INK,
-        boot=HIDE,
-        sole=COAL,
-        trim=BRASS,
-        arm_width=0.944,
-        leg_width=0.919,
-        bulk=0.94,
-        cuffs=vambrace,
-        greaves=greave,
+    return outfit(kit, REFS)
+
+
+# Blade directions are measured relative to the edge in the bind, with the
+# handle inside the fist. The short off-hand knife can parry independently.
+EDGES = {"R": body_rotation(34., 37.).transposed(), "L": body_rotation(91., -55.).transposed()}
+FEET = (-.283, .146, .096, 6, 0, .241, -.179, .096, -28, 0)
+RUSH = (-.269, .151, .184, 9, 38, .208, -.421, .096, -27, 0)
+LOW = (-.438, -.222, .89, 12, -19, -5)
+HIGH = (.317, -.46, 1.201, 28, 44, -8)
+READY = ((0, -.018, -.09), (-8, -14, 12, -2, 2, 4), LOW, HIGH, (6, 10, 9, 0), FEET)
+
+
+class Blades(HeroMotion):
+    def arms(self, p, m, right, left):
+        for side, control in (("R", right), ("L", left)):
+            x, y, z, yaw, elevation, bank = control
+            hand = body_rotation(yaw, -elevation, bank) @ EDGES[side]
+            outside = -1 if side == "R" else 1
+            raised = ease(1.04, 1.58, z)
+            pole = (.93 * outside, 1.51 - 1.93 * raised, -.76)
+            self.reach(p, m, side, (x, y, z), hand, pole=pole, softness=.045)
+
+    def secondary(self, poses, clip, looping):
+        # Roll the cuffs through the backswing without damping either blade's aim.
+        if not looping:
+            smooth_rotations(poses, ("Forearm_R", "Forearm_L"), passes=2)
+        self.trail(poses, "Ponytail", "Head", 3, 22., looping, 11. if clip == "Run" else 0.)
+
+
+def idle(t):
+    a = math.tau * t / 144
+    drift, breath = math.sin(a), .5 * (1 - math.cos(2 * a))
+    wrist = math.sin(2 * a - .55)
+    glance = ease(31, 53, t) * ease(90, 72, t)
+    return (
+        (.023 * drift, -.018 - .014 * breath, -.09 + .013 * wrist),
+        (-8 + 3 * drift, -14 + 4 * drift, 12 + 1.8 * breath, -2 - 1.7 * drift, 2 - 14 * glance, 4 + 2 * wrist),
+        (-.438 + .022 * drift, -.222 - .039 * wrist, .89 + .056 * breath, 12 - 5 * drift, -19 + 6 * wrist, -5),
+        (.317 + .02 * drift, -.46 - .027 * breath, 1.201 + .039 * wrist, 28 + 7 * wrist, 44 + 4 * drift, -8),
+        (6 + 3 * breath, 10 + 6 * breath, 9 + 7 * wrist, 4 * drift), FEET,
     )
-    parts.update(
-        Hood=(hood(mats), "head"),
-        Harness=(harness(mats), "torso"),
-        Mantle=(gorget(mats), "chest"),
-        Belt=(belt(mats), "pelvis"),
-        Cape=(cape(mats), "cape"),
+
+
+def run(frame):
+    a, (x, y, z), feet = running_stride(frame, width=.103, toe=21., lift=.89)
+    swing, follow = math.cos(a + .26), math.cos(a - .31)
+    return (
+        (x, y, z - .025), (0, -3, 24, 0, 0, 7),
+        (-.37 - .085 * swing, -.219 + .37 * swing, 1.037 - .152 * follow,
+         -16 - 19 * swing, 5 - 29 * follow, -12),
+        (.354 - .064 * swing, -.252 - .339 * swing, 1.067 + .18 * follow,
+         11 - 27 * swing, 14 + 32 * follow, -13),
+        (24 + 4 * swing, 38 - 7 * follow, 56 - 8 * swing, -9 * follow), feet,
     )
-    return {
-        "parts": parts,
-        "props": [
-            Prop(knife(mats, "R"), "Socket_Hand_R", (-0.371, -0.052, 0.752), (4, -27, -39)),
-            Prop(knife(mats, "L"), "Socket_Hand_L", (0.371, -0.052, 0.752), (6, 22, 58)),
-        ],
-    }
+
+
+def basic_attacks(rig):
+    # Each guard doubles as the wind-up of the next action. Follow the
+    # weight back onto the rear leg if no further attack is confirmed.
+    split = (-.279, .093, .109, 9, 11, .19, -.449, .096, -26, 0)
+    high = ((-.017, -.166, -.106), (5, 13, 14, 4, 0, 6),
+            (-.399, -.594, .895, 8, -18, -4), (.487, -.36, 1.365, 53, 44, 3),
+            (10, 18, 23, 5), split)
+    coiled = ((-.059, -.227, -.217), (-17, -32, 29, -11, -6, 10),
+              (-.628, -.144, .822, -57, -19, -29), (.225, -.803, 1.023, 6, 13, -6),
+              (15, 23, 30, -10), split)
+
+    # Push off the rear foot and drive the curved knife under the raised
+    # left guard. Withdraw point first, leaving room for the short blade.
+    lunge = (-.235, .026, .195, 12, 47, .166, -.817, .096, -26, 0)
+    rig.action("Attack_Thrust", [
+        (0, READY),
+        (3, ((-.077, .054, -.174), (-19, -39, 26, -10, -4, 10),
+             (-.70, .184, 1.026, -35, -2, -18), (.12, -.592, 1.321, 9, 56, -14),
+             (13, 19, 16, -6), FEET)),
+        (5, ((-.095, -.026, -.233), (-17, -31, 37, -13, -4, 9),
+             (-.694, -.184, 1.009, -29, -4, -28), (.142, -.746, 1.303, 20, 39, -8),
+             (26, 31, 26, -8), (-.278, .141, .107, 6, 8, .191, -.42, .245, -24, -6))),
+        (7, ((-.048, -.413, -.193), (10, 24, 32, -2, -5, 5),
+             (-.243, -1.166, 1.063, 3, 7, -13), (.59, -.281, 1.328, 79, 34, 5),
+             (41, 55, 61, 6), lunge)),
+        (8, ((-.029, -.513, -.194), (17, 44, 30, 5, -4, 4),
+             (-.052, -1.476, 1.106, 2, 6, 4), (.59, -.137, 1.274, 105, 19, 11),
+             (48, 64, 71, 19), lunge)),
+        (10, ((-.013, -.509, -.211), (18, 49, 31, 8, -3, 6),
+              (.06, -1.423, 1.086, 12, -6, 27), (.579, -.07, 1.166, 112, 16, 12),
+              (41, 61, 68, 22), lunge)),
+        (13, ((-.038, -.461, -.195), (16, 38, 27, 6, -2, 8),
+              (-.048, -1.123, .945, 7, -12, 17), (.524, -.156, 1.234, 79, 31, 6),
+              (30, 46, 63, 16), lunge)),
+        (17, ((-.031, -.321, -.134), (11, 24, 19, 6, 0, 8),
+              (-.272, -.853, .853, 14, -24, 9), (.535, -.242, 1.33, 66, 44, 7),
+              (17, 26, 43, 9), (-.266, .067, .148, 10, 25, .166, -.817, .096, -26, 0))),
+        (20, ((-.026, -.216, -.109), (7, 16, 13, 5, 0, 5),
+              (-.359, -.665, .862, 12, -22, 3), (.493, -.32, 1.37, 55, 48, 4),
+              (13, 19, 29, 5), (-.279, .093, .109, 9, 11, .177, -.59, .186, -26, 9))),
+        (23, high),
+        (31, ((-.035, -.144, -.122), (2, 9, 17, 3, 1, 7),
+              (-.436, -.563, .846, 10, -20, -1), (.447, -.431, 1.334, 41, 42, -1),
+              (8, 12, 15, 3), split)),
+        (37, high),
+        (41, ((-.018, -.089, -.096), (-1, 1, 14, 0, 2, 5),
+              (-.454, -.442, .892, 10, -16, -3), (.387, -.395, 1.303, 40, 42, -5),
+              (7, 13, 17, 2), (-.281, .119, .101, 7, 5, .222, -.3, .172, -27, 6))),
+        (46, READY),
+    ])
+
+    # Carry the short left edge from above the shoulder down across the
+    # centre line. The curved blade stays outside the right thigh.
+    cut = (-.158, -.177, .215, 13, 67, .172, -1.016, .096, -32, 0)
+    rig.action("Attack_Offhand", [
+        (0, high),
+        (3, ((.034, -.112, -.124), (14, 32, 11, 9, 2, 4),
+             (-.321, -.692, .89, 12, -12, -8), (.504, .066, 1.625, 71, 68, -6),
+             (13, 25, 29, 11), split)),
+        (5, ((.052, -.318, -.129), (9, 29, 13, 11, 4, 2),
+             (-.437, -.74, .938, -24, -4, -16), (.523, -.213, 1.724, 71, 64, -17),
+             (26, 41, 48, 15), (-.263, .088, .15, 10, 28, .174, -.655, .279, -31, -8))),
+        (6, ((.043, -.54, -.145), (-6, 12, 19, 8, 5, 6),
+             (-.586, -.7, .966, -59, -8, -21), (.509, -.951, 1.663, 52, 45, -21),
+             (43, 56, 65, 11), (-.208, -.053, .201, 11, 52, .172, -.965, .164, -32, -8))),
+        (7, ((.031, -.761, -.194), (-19, -24, 27, 2, 4, 7),
+             (-.648, -.542, .958, -83, -12, -24), (.273, -1.451, 1.44, 28, 26, -30),
+             (56, 72, 81, 1), cut)),
+        (8, ((.012, -.873, -.249), (-23, -51, 33, -5, 1, 9),
+             (-.625, -.442, .899, -94, -24, -23), (.034, -1.835, 1.112, -11, -16, -35),
+             (55, 76, 84, -14), cut)),
+        (10, ((-.012, -.844, -.309), (-26, -63, 43, -11, -3, 14),
+              (-.567, -.331, .782, -101, -35, -20), (-.327, -1.456, .632, -59, -44, -27),
+              (45, 65, 82, -26), cut)),
+        (13, ((-.036, -.731, -.293), (-24, -56, 38, -12, -6, 15),
+              (-.589, -.308, .734, -88, -41, -18), (-.319, -1.251, .638, -58, -42, -21),
+              (33, 46, 68, -20), cut)),
+        (16, ((-.065, -.491, -.257), (-21, -46, 34, -11, -8, 14),
+              (-.655, -.202, .734, -83, -36, -21), (-.031, -1.022, .804, -16, -19, -13),
+              (25, 38, 55, -14), (-.215, -.043, .173, 11, 37, .172, -1.016, .096, -32, 0))),
+        (19, ((-.073, -.312, -.224), (-19, -39, 30, -11, -6, 12),
+              (-.662, -.151, .808, -72, -24, -26), (.17, -.879, .951, 3, 7, -8),
+              (20, 26, 39, -12), (-.272, .075, .119, 10, 16, .183, -.74, .213, -28, 9))),
+        (23, coiled),
+        (31, ((-.049, -.21, -.178), (-14, -27, 23, -8, -6, 8),
+              (-.587, -.191, .869, -46, -22, -22), (.244, -.755, 1.114, 14, 25, -5),
+              (11, 17, 19, -7), split)),
+        (37, coiled),
+        (41, ((-.028, -.138, -.16), (-10, -21, 19, -5, -2, 7),
+              (-.508, -.247, .84, -14, -17, -11), (.295, -.59, 1.09, 23, 21, -7),
+              (12, 19, 23, -7), (-.281, .119, .102, 7, 5, .211, -.3, .179, -27, 8))),
+        (46, READY),
+    ], smooth=2)
+
+    # Draw the long blade back over the shoulder, keeping the gaze on
+    # the target. Plant, chop and catch the weight with the lead knee.
+    rig.action("Attack_Slash", [
+        (0, coiled),
+        (3, ((-.107, -.105, -.132), (-22, -53, 11, -12, -8, 4),
+             (-.71, .168, 1.206, -94, 25, -32), (.17, -.71, 1.216, 14, 24, -7),
+             (19, 31, 37, -17), split)),
+        (5, ((-.09, -.123, -.066), (-18, -47, -5, -8, -6, -2),
+             (-.536, .126, 1.678, -16, 119, 9), (.104, -.793, 1.239, 17, 38, -6),
+             (28, 38, 44, -18), (-.271, .081, .129, 10, 19, .178, -.501, .237, -26, -8))),
+        (6, ((-.072, -.205, -.045), (-13, -37, -6, -7, -5, -2),
+             (-.453, -.008, 1.857, -1, 138, 26), (.219, -.824, 1.232, 31, 47, -1),
+             (32, 49, 57, -12), (-.263, .072, .15, 10, 26, .166, -.715, .213, -26, -9))),
+        (7, ((-.058, -.421, -.133), (4, -14, 7, -4, 0, 3),
+             (-.367, -.43, 1.86, 0, 116, 16), (.431, -.666, 1.271, 52, 46, 6),
+             (39, 56, 63, -4), lunge)),
+        (8, ((-.019, -.49, -.126), (13, 12, 20, 3, 2, 8),
+             (-.208, -1.044, 1.571, 0, 60, 7), (.551, -.343, 1.228, 76, 32, 12),
+             (50, 64, 73, 7), lunge)),
+        (9, ((.017, -.582, -.221), (20, 39, 34, 9, 4, 15),
+             (-.036, -1.48, 1.107, 4, -6, -2), (.579, -.107, 1.23, 108, 28, 14),
+             (56, 72, 79, 17), lunge)),
+        (11, ((.059, -.585, -.288), (22, 52, 43, 15, 6, 16),
+              (.232, -1.197, .692, 39, -46, -14), (.581, -.024, 1.102, 119, 20, 12),
+              (43, 62, 78, 24), lunge)),
+        (14, ((.063, -.52, -.25), (18, 43, 34, 12, 5, 11),
+              (.244, -1.083, .736, 46, -49, -12), (.563, -.077, 1.16, 99, 34, 8),
+              (26, 45, 64, 19), lunge)),
+        (18, ((-.003, -.301, -.152), (6, 13, 20, 5, 1, 8),
+              (-.182, -.763, .89, 27, -11, -4), (.518, -.214, 1.183, 66, 44, 1),
+              (17, 31, 46, 7), (-.257, .071, .146, 11, 24, .19, -.612, .193, -27, 8))),
+        (22, ((-.038, -.067, -.108), (-10, -19, 15, -4, -3, 6),
+              (-.485, -.331, .927, 6, -11, -6), (.277, -.489, 1.226, 22, 48, -7),
+              (10, 17, 27, -5), FEET)),
+        (26, READY),
+    ])
 
 
 def animate(P):
-    def guard(breath):
-        return {
-            "UpperArm_R": (-6 + 3 * breath, 3, -5),
-            "Forearm_R": (16, -4, -1),
-            "Hand_R": (-36, -4, -4),
-            "UpperArm_L": (8 - 3 * breath, 5, 9),
-            "Forearm_L": (26, 3, 4),
-            "Hand_L": (-23, 7, 4),
-            "Spine": (8 + 3 * breath, 0, 0),
-            "Chest": (4, -8, 0),
-            "Head": (-7, 9, 0),
-        }
+    rig = Blades(P, REFS / "motion.csv", extra=("Ponytail",))
+    rig.bake("Idle", 144, idle, period=72)
+    rig.bake("Run", 18, run, period=18)
 
-    rest = fitted_animations(P, ANIM_STYLE, guard)
-    # The right blade cuts across, then the left answers.
-    wind = {
-        "Spine": (8, -20, 0),
-        "Chest": (6, -16, 0),
-        "UpperArm_R": (36, 12, -21),
-        "Forearm_R": (40, 0, 0),
-        "UpperArm_L": (15, 0, 15),
-        "Forearm_L": (40, 0, 0),
-    }
-    right = {
-        "Spine": (12, 24, 0),
-        "Chest": (8, 20, 0),
-        "UpperArm_R": (85, -10, 25),
-        "Forearm_R": (10, 0, 0),
-        "UpperArm_L": (12, -5, 17),
-        "Forearm_L": (45, 0, 0),
-        "Cape_01": (-10, 0, 0),
-    }
-    left = {
-        "Spine": (12, -24, 0),
-        "Chest": (8, -20, 0),
-        "UpperArm_L": (85, 10, -25),
-        "Forearm_L": (10, 0, 0),
-        "UpperArm_R": (12, 5, -17),
-        "Forearm_R": (45, 0, 0),
-        "Cape_01": (-12, 0, 0),
-    }
-    P.keyframes(
-        "Attack_DualSlash",
-        [
-            (1, *rest),
-            (5, *planted_pose(wind, "ready")),
-            (9, *planted_pose(right, "step")),
-            (14, *planted_pose(left, "step")),
-            (24, *rest),
-        ],
-    )
-    # Coil low, lunge forward and scissor both blades across the target.
-    coil = {
-        "Spine": (25, 0, 0),
-        "Chest": (12, 0, 0),
-        "Head": (-20, 0, 0),
-        "UpperArm_L": (-18, -7, 18),
-        "Forearm_L": (30, 0, 0),
-        "UpperArm_R": (-18, 7, -18),
-        "Forearm_R": (30, 0, 0),
-        **leg_pose((54.8, 5.5, -60.3, (-5.2, -9.6, -2.5)), (15.5, -5.5, -65, (-49.4, 6.1, -5.2))),
-        "Cape_01": (-6, 0, 0),
-    }
-    strike = {
-        "Spine": (30, 0, 0),
-        "Chest": (10, 0, 0),
-        "Head": (-22, 0, 0),
-        "UpperArm_L": (80, -5, 3),
-        "Forearm_L": (15, 0, 0),
-        "UpperArm_R": (80, 5, -3),
-        "Forearm_R": (15, 0, 0),
-        **leg_pose((50.8, 5.4, -45.2, (6.1, -8.9, -4.7)), (-9.5, -5.7, -37.9, (-47.2, 5.4, -5.3))),
-        "Cape_01": (-30, 0, 0),
-        "Cape_02": (-15, 0, 0),
-        "Cape_03": (-10, 0, 0),
-    }
-    gather = {
-        **guard(0),
-        "Spine": (17, 0, 0),
-        "Chest": (8, -3, 0),
-        "Head": (-14, 5, 0),
-        "UpperArm_L": (-5, -2, 14),
-        "UpperArm_R": (-11, 3, -13),
-    }
-    release = {
-        **guard(0),
-        "Spine": (17, 0, 0),
-        "Chest": (9, -4, 0),
-        "Head": (-14, 6, 0),
-        "UpperArm_L": (34, -3, 12),
-        "UpperArm_R": (31, 4, -16),
-    }
-    P.keyframes(
-        "Shadowstep_Eviscerate",
-        [
-            (1, *rest),
-            (4, *planted_pose(gather, "brace")),
-            (8, coil, {"Pelvis": (0, -0.161, -0.034)}),
-            (13, strike, {"Pelvis": (0, -0.133, 0.43)}),
-            (22, strike, {"Pelvis": (0, -0.122, 0.46)}),
-            (28, *planted_pose(release, "step")),
-            (34, *rest),
-        ],
-    )
+    basic_attacks(rig)
+    rig.action("Hit", [
+        (0, READY),
+        (3, ((-.052, .084, -.136), (-17, -28, -11, -8, 14, -18),
+             (-.515, .002, .899, -29, -13, 6), (.192, -.377, 1.345, -7, 54, -6), (0, 16, 32, 9), FEET)),
+        (7, ((.027, -.057, -.169), (7, 8, 24, 6, -4, 19),
+             (-.344, -.388, .827, -6, -23, 0), (.411, -.366, .989, 42, 14, 3), (21, 30, 26, -6), FEET)),
+        (14, READY),
+    ])
+    # Signature motions have their own timing and reach.
+    pull = (.437, -.157, 1.114, 47, 27, -9)
+    wind = ((-.041, .038, -.129), (-24, -39, 16, -6, -7, 6),
+            (-.49, .122, 1.093, -44, 4, -12), (.175, -.55, 1.283, 16, 39, -3), (17, 19, 17, -4), FEET)
+    drive = ((-.038, -.244, -.152), (16, 43, 24, 3, -5, 7),
+             (-.07, -1.17, 1.121, 4, 1, 12), pull, (33, 44, 54, 9), RUSH)
+    opened = (.502, -.113, 1.106, 60, 18, 9)
+    follow = ((.026, -.178, -.085), (24, 49, 8, 8, 4, 3),
+              (.335, -.691, 1.51, 57, 28, -35), (.526, -.047, .995, 73, -8, 2), (22, 39, 51, -14), RUSH)
+    rig.action("Shadowstep", [
+        (0, READY), (5, wind), (8, drive),
+        (12, ((.058, -.179, -.188), (18, 45, 31, 7, -2, 16),
+              (.17, -.805, .789, 39, -9, 22), opened, (33, 49, 65, -18), RUSH)),
+        (22, READY),
+    ])
+    # The off-hand cuts back across the target as the main hand withdraws.
+    counter = ((.044, -.446, -.234), (-18, -53, 34, -5, 3, 7),
+               (-.454, -.11, 1.173, -48, 24, -21), (.064, -1.452, .966, -6, 4, 5),
+               (36, 52, 58, 19), (-.214, .091, .259, 7, 62, .208, -.488, .096, -27, 0))
+    rig.action("Eviscerate", [
+        (0, READY), (5, wind), (9, drive), (12, follow),
+        (16, ((0, -.148, -.11), (4, 8, 14, 4, -7, 5),
+              (-.196, -.585, 1.51, -8, 52, 3), (.58, -.298, 1.177, 57, 28, 6), (13, 19, 29, 0), FEET)),
+        (20, counter),
+        (23, ((.027, -.144, -.109), (-17, -48, 14, -9, -6, 9),
+              (-.512, -.003, .981, -63, -2, 8), (-.192, -.742, 1.131, -58, 9, 21), (33, 45, 47, 17), RUSH)),
+        (29, wind), (36, READY),
+    ])
+    crossed = ((0, -.095, -.161), (1, -4, 24, 3, 0, 9), (.07, -.637, 1.33, 34, 41, -13),
+               (-.089, -.584, .995, -38, 18, -25), (13, 24, 28, 0), FEET)
+    spread = ((0, -.123, -.008), (1, 4, 1, 0, 0, -13), (-.72, -.263, 1.476, -73, 19, -6),
+              (.709, -.264, 1.474, 78, 33, 8), (18, 32, 42, 6), FEET)
+    rig.action("Fan_of_Blades", [
+        (0, READY),
+        (4, ((-.014, -.057, -.128), (6, 4, 17, -3, -4, 9),
+             (-.288, -.45, 1.338, -15, 37, 0), (.224, -.46, .92, 8, -16, 5), (12, 16, 24, 3), FEET)),
+        (8, crossed), (12, crossed),
+        (16, ((0, -.158, -.09), (0, -5, 13, 0, 0, 5), (-.382, -.812, 1.285, -23, 0, -16),
+              (.365, -.756, 1.208, 31, 8, -21), (29, 35, 52, -6), RUSH)),
+        (19, spread), (23, spread), (33, READY),
+    ])
+    rig.action("Shadow_Dance", [
+        (0, READY), (8, wind), (14, spread), (19, spread), (28, crossed),
+        (32, ((0, -.081, -.098), (-7, -13, 11, -4, 6, 1), (-.226, -.571, 1.204, -10, 44, 14),
+              (.27, -.562, 1.194, 22, 49, 6), (24, 31, 43, 9), FEET)), (40, READY),
+    ])
+    kneel = (-.227, .393, .192, 21, 75, .197, -.367, .092, -31, 0)
+    fallen = ((-.04, .061, -.432), (-8, -12, 51, -9, -17, 71), (-.404, -.476, .221, -31, -13, 2),
+              (.304, -.516, .232, 36, -26, 16), (36, 48, 69, 3), kneel)
+    rig.action("Death", [
+        (0, READY),
+        (5, ((.054, .093, -.063), (9, 16, -18, 13, 6, -29), (-.566, -.15, 1.092, -43, 22, -6),
+             (.53, -.154, 1.323, 71, 41, 7), (6, 21, 33, -7), FEET)),
+        (12, ((-.045, .017, -.21), (12, 29, 12, -5, -6, 6), (-.429, -.296, .777, -25, -32, 9),
+              (.454, -.213, .838, 51, 3, 1), (24, 31, 33, -4), FEET)),
+        (21, ((-.028, .035, -.431), (6, 11, 17, -9, 8, 38), (-.453, -.399, .369, -44, -22, -16),
+              (.403, -.432, .452, 64, -16, -4), (48, 62, 72, 9), kneel)),
+        (26, ((-.025, .047, -.392), (1, -4, 14, 2, 3, 27), (-.472, -.349, .429, -34, -16, -12),
+              (.401, -.39, .471, 55, -14, 6), (32, 61, 78, 6), kneel)),
+        (43, fallen), (50, fallen),
+    ])

@@ -1,0 +1,817 @@
+.field-guide {
+    --night: #0c0f13;
+    --paper: #fbf1db;
+    --gold: #f1c788;
+    --muted: #c8c2b8;
+    --edge: #d3af7642;
+    color-scheme: dark;
+    min-height: 100svh;
+    background: var(--night);
+    color: var(--paper);
+    font-family: var(--font-sans);
+
+    & .field-wrap {
+        width: min(88%, 1280px);
+        margin-inline: auto;
+    }
+    & :is(button, summary, a) {
+        cursor: pointer;
+        transition:
+            background-color 150ms,
+            color 150ms,
+            border-color 150ms;
+    }
+    & :focus-visible {
+        outline: 2px solid #ffdd99;
+        outline-offset: 4px;
+    }
+    & svg {
+        flex: none;
+    }
+    & :is(h1, h2, h3) {
+        font-family: var(--font-serif);
+        line-height: 1.08;
+        font-weight: 400;
+    }
+    & h1 {
+        font-size: clamp(4.3rem, 7.6vw, 7rem);
+        letter-spacing: -0.03em;
+    }
+    & h2 {
+        font-size: clamp(2.45rem, 4.2vw, 3.75rem);
+        letter-spacing: -0.02em;
+    }
+    & h3 {
+        font-size: clamp(1.9rem, 2.8vw, 2.5rem);
+    }
+    & p {
+        color: var(--muted);
+        font-size: clamp(0.98rem, 1.26vw, 1.08rem);
+        line-height: 1.65;
+    }
+    &
+        :where(
+            .field-mast .field-wrap,
+            .field-mast a,
+            nav,
+            .guide-actions,
+            .guide-actions > *,
+            .text-action,
+            .field-heading,
+            .location-nav,
+            .stepper,
+            footer,
+            footer a,
+            .road-detail,
+            .phase-info
+        ) {
+        display: flex;
+        align-items: center;
+        gap: 0.62rem;
+    }
+    & :is(.field-mast .field-wrap, footer, .location-nav) {
+        justify-content: space-between;
+    }
+    & .field-mast {
+        position: relative;
+        z-index: 1;
+        border-bottom: 1px solid var(--edge);
+        background: #0b0e12;
+    }
+    & .field-mast .field-wrap {
+        min-height: 74px;
+    }
+    & .field-brand {
+        font: 1.4rem/1 var(--font-serif);
+        text-transform: uppercase;
+        white-space: nowrap;
+        letter-spacing: 0.11em;
+    }
+    & nav {
+        gap: clamp(1.1rem, 3.6vw, 3.4rem);
+    }
+    & :is(nav, .gallery-return, footer) {
+        font-size: 0.95rem;
+        color: var(--muted);
+    }
+    & :is(.field-mast svg, .field-mast a:hover, .text-action, footer a:hover, .road-detail) {
+        color: var(--gold);
+    }
+    & .panorama {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        border-bottom: 1px solid var(--edge);
+        background: #140f0c;
+    }
+    & .panorama-art,
+    & .panorama::before {
+        width: 100%;
+        height: 100%;
+        position: absolute;
+        inset: 0;
+        object-fit: cover;
+        object-position: 71% 54%;
+        z-index: -2;
+    }
+    & .panorama::before {
+        content: '';
+        z-index: -1;
+        background:
+            linear-gradient(90deg, #0c0e13fd, #0e0e13e0 26%, #130f1470 49%, transparent 71%),
+            linear-gradient(0deg, #0b0d11ad, transparent 23%, transparent 85%, #0b0d1140);
+    }
+    & .panorama .field-wrap {
+        min-height: clamp(415px, 35.5vw, 650px);
+        padding-block: clamp(3rem, 5vw, 6rem);
+        display: flex;
+        align-items: flex-start;
+        flex-direction: column;
+        justify-content: center;
+        gap: 1.1rem;
+    }
+    & .panorama p {
+        color: #ede6d9;
+        width: min(45%, 480px);
+        font-size: clamp(1rem, 1.4vw, 1.19rem);
+        line-height: 1.52;
+        text-shadow: 0 1px 8px #000;
+    }
+    & .eyebrow {
+        color: var(--gold);
+        text-transform: uppercase;
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+    }
+    & .eyebrow i {
+        display: inline-block;
+        position: relative;
+        width: 2.4rem;
+        height: 1px;
+        margin: 0 1rem 0.28rem 0;
+        background: currentColor;
+    }
+    & .eyebrow i::after {
+        content: '';
+        position: absolute;
+        top: -3px;
+        right: 0;
+        width: 7px;
+        height: 7px;
+        transform: rotate(45deg);
+        background: currentColor;
+    }
+    & .guide-actions {
+        margin-top: 0.9rem;
+        flex-wrap: wrap;
+        gap: 0.85rem;
+    }
+    & .guide-actions > * {
+        justify-content: center;
+        min-height: 48px;
+        padding-inline: 1.3rem;
+        border-radius: 4px;
+        font-weight: 600;
+        font-size: 0.95rem;
+    }
+    & .gold-action {
+        background: var(--gold);
+        color: #23190e;
+    }
+    & .gold-action:hover {
+        background: #ffdb9e;
+    }
+    & .tour-button {
+        border: 1px solid #d8b7849c;
+        background: #17171c8a;
+    }
+    & .tour-button:hover {
+        border-color: var(--gold);
+        background: #31231d;
+    }
+    & .tour-button :is(svg, span) {
+        color: var(--gold);
+    }
+    & .tour-button span {
+        font-variant-numeric: tabular-nums;
+        font-size: 0.83rem;
+        font-weight: 400;
+    }
+    & .field-section {
+        padding-block: clamp(2.4rem, 4.9vw, 4.8rem);
+        border-bottom: 1px solid var(--edge);
+    }
+    & .field-heading {
+        gap: 1.3rem;
+        margin-bottom: clamp(1.4rem, 2.4vw, 2.3rem);
+    }
+    & .field-heading::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--edge);
+    }
+    & .field-heading > :last-child {
+        order: 1;
+    }
+    & .text-action {
+        font-size: 0.925rem;
+        min-height: 42px;
+        font-weight: 550;
+    }
+    & .text-action:hover {
+        color: white;
+    }
+    & .route-layout,
+    & .battle-layout {
+        display: grid;
+        grid-template-columns: 0.9fr 1.1fr;
+        gap: clamp(1.7rem, 4.4vw, 4.5rem);
+    }
+    & .terrain {
+        position: relative;
+        align-self: start;
+        background: #191811;
+        border: 1px solid #dfba7f6b;
+        aspect-ratio: 1;
+        box-shadow: 0 10px 42px #0005;
+    }
+    & .terrain img {
+        width: 100%;
+    }
+    & .trail-count,
+    & .trail-help {
+        font-size: 0.97rem;
+        line-height: 1.65;
+        color: var(--muted);
+    }
+    & .trail-count {
+        margin: -0.45rem 0 1.3rem;
+    }
+    & .trail-count strong {
+        color: var(--paper);
+        font-weight: 550;
+    }
+    & .trail-help {
+        margin-top: 1.65rem;
+    }
+    & kbd {
+        padding: 0.05rem 0.36rem;
+        font: 500 0.85em/1 var(--font-sans);
+        color: var(--gold);
+        border: 1px solid var(--edge);
+        border-radius: 4px;
+        background: #211d1b;
+    }
+    & .pin-leaders {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        inset: 0;
+        stroke: #ffe1aa;
+        fill: #fff4da;
+        stroke-width: 0.4;
+        filter: drop-shadow(0 1px 1px #06080d);
+        pointer-events: none;
+    }
+    & .town-intro h3 {
+        margin-bottom: 0.6rem;
+    }
+    & .town-intro p {
+        margin-bottom: 1.6rem;
+    }
+    & .town-services li,
+    & .neighbour {
+        display: flex;
+        align-items: center;
+        gap: clamp(0.85rem, 1.6vw, 1.55rem);
+    }
+    & .town-services li {
+        padding-block: 1.05rem;
+        border-top: 1px solid var(--edge);
+    }
+    & .town-services li:first-child {
+        border: none;
+        padding-top: 0;
+    }
+    & .town-services p {
+        font-size: 0.94rem;
+        margin-top: 0.25rem;
+    }
+    & .town-services h3 {
+        font-size: clamp(1.3rem, 2vw, 1.68rem);
+    }
+    & .stop-photo {
+        flex: none;
+        position: relative;
+        width: 27%;
+        aspect-ratio: 1.5;
+        overflow: hidden;
+    }
+    & .stop-photo span {
+        position: absolute;
+        inset: 0 auto auto 0;
+        padding: 0.125rem 0.5rem;
+        font-size: 0.8rem;
+        color: var(--gold);
+        background: #0c0e13e3;
+    }
+    & .stop-photo img,
+    & .neighbour img {
+        height: 100%;
+        object-fit: cover;
+    }
+    & .stop-photo img {
+        width: 100%;
+    }
+    & .neighbour {
+        padding-right: 1rem;
+        background: #17191c;
+        color: var(--gold);
+        border: 1px solid var(--edge);
+    }
+    & .neighbour img {
+        width: 30%;
+        min-height: 96px;
+        align-self: stretch;
+    }
+    & .neighbour:hover,
+    & .stop-photo:hover {
+        outline: 1px solid var(--gold);
+    }
+    & .neighbour span {
+        flex: 1;
+    }
+    & .neighbour strong {
+        display: block;
+        margin-top: 0.38rem;
+        font: 400 clamp(1.39rem, 2vw, 1.86rem) / 1.12 var(--font-serif);
+        color: var(--paper);
+    }
+    & .pin {
+        --signal: #ffdda6;
+        width: clamp(27px, 7.8%, 43px);
+        height: auto;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        position: absolute;
+        transform: translate(-50%, -50%);
+        background: #191412f0;
+        color: var(--signal);
+        border: 1.5px solid currentColor;
+        box-shadow:
+            0 0 0 3px #110b0999,
+            0 2px 12px #000a;
+        font-size: clamp(0.87rem, 1.25vw, 1.1rem);
+        font-weight: 600;
+    }
+    & .pin-crossroads {
+        --signal: #91ecff;
+    }
+    & .pin-elite {
+        --signal: #ffad5e;
+    }
+    & .pin-choir {
+        --signal: #ff8b9e;
+    }
+    & .pin:is([aria-pressed='true'], :hover) {
+        background: var(--signal);
+        color: #221408;
+        border-color: #fff3d6;
+    }
+    & .pin[aria-pressed='true']::after {
+        content: '';
+        position: absolute;
+        inset: -6px;
+        border: 1px solid var(--signal);
+        border-radius: inherit;
+        box-shadow: 0 0 12px var(--signal);
+    }
+    & .landmark {
+        min-width: 0;
+    }
+    & .location-photo {
+        display: block;
+        position: relative;
+        background: #181714;
+        width: 100%;
+        overflow: hidden;
+        border: 1px solid var(--edge);
+    }
+    & .location-photo:hover {
+        border-color: var(--gold);
+    }
+    & .location-photo img {
+        display: block;
+        width: 100%;
+    }
+    & .landmark .location-photo img {
+        aspect-ratio: 16/9;
+        object-fit: cover;
+    }
+    & .location-photo span {
+        position: absolute;
+        inset: 12px 12px auto auto;
+        display: grid;
+        place-items: center;
+        width: 36px;
+        height: 36px;
+        background: #090a0edb;
+        border: 1px solid #fff4dd59;
+        border-radius: 50%;
+    }
+    & .location-nav {
+        margin: 1.1rem 0 0.45rem;
+    }
+    & .stepper {
+        gap: 0.5rem;
+    }
+    & .stepper button,
+    & .map-viewer button {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        border: 1px solid var(--edge);
+        color: var(--gold);
+        display: grid;
+        place-items: center;
+    }
+    & :is(.stepper, .map-viewer) button:hover {
+        border-color: var(--gold);
+        background: #b18b5d28;
+    }
+    & .landmark p {
+        margin-top: 0.65rem;
+    }
+    & .road-detail {
+        font-size: 0.94rem;
+        flex-wrap: wrap;
+    }
+    & .bestiary {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+    }
+    & .bestiary article {
+        padding-inline: clamp(1.3rem, 2.6vw, 2.6rem);
+        min-width: 0;
+    }
+    & .bestiary article:first-child {
+        padding-left: 0;
+    }
+    & .bestiary article:last-child {
+        padding-right: 0;
+    }
+    & .bestiary article + article {
+        border-left: 1px solid var(--edge);
+    }
+    & .bestiary button {
+        display: flex;
+        justify-content: center;
+        position: relative;
+        width: 100%;
+        height: clamp(224px, 21vw, 350px);
+        margin-bottom: 1.5rem;
+        background: radial-gradient(ellipse closest-side at 50% 54%, #7b3d592e, transparent 120%);
+    }
+    & .bestiary img {
+        max-height: 100%;
+        object-fit: contain;
+        filter: drop-shadow(0 8px 16px #0006);
+    }
+    & .bestiary button svg {
+        position: absolute;
+        bottom: 0;
+        right: 0;
+        color: var(--muted);
+    }
+    & .bestiary button:hover svg {
+        color: var(--gold);
+    }
+    & .bestiary h3 {
+        margin: 0.5rem 0 0.2rem;
+    }
+    & .bestiary em {
+        color: #e6b8bd;
+        font: italic 1.35rem/1.35 var(--font-serif);
+    }
+    & .bestiary p {
+        margin-top: 0.6rem;
+    }
+    & .battle-layout {
+        grid-template-columns: 1.1fr 1fr;
+    }
+    & .health {
+        padding-block: 1.4rem 0;
+    }
+    & .health div {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        font-size: 1.1rem;
+    }
+    & :is(.health output, .health b) {
+        color: var(--gold);
+        font-variant-numeric: tabular-nums;
+    }
+    & .health b {
+        margin-left: 0.4rem;
+    }
+    & input[type='range'] {
+        width: 100%;
+        height: 38px;
+        cursor: pointer;
+        accent-color: var(--gold);
+    }
+    & .health p,
+    & .phases .phase-info {
+        font-size: 0.91rem;
+        color: #aaa7a4;
+    }
+    & .phases .phase-info + .phase-info {
+        margin-top: 0.2rem;
+    }
+    & .phases h3 {
+        font-size: 1.96rem;
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+    }
+    & .phases h3 span {
+        font: 600 0.8rem/1.3 var(--font-sans);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--gold);
+    }
+    & .phases p {
+        line-height: 1.5;
+        margin-top: 0.5rem;
+    }
+    & .phases li + li {
+        padding-top: 1.25rem;
+        margin-top: 1.25rem;
+        border-top: 1px solid var(--edge);
+    }
+    & .phases .ability-list {
+        font-size: 0.94rem;
+        color: var(--gold);
+    }
+    & .phase-info {
+        flex-wrap: wrap;
+        row-gap: 0.15rem;
+    }
+    & .task {
+        border-bottom: 1px solid var(--edge);
+    }
+    & .task:last-child {
+        border-bottom: none;
+    }
+    & .task:first-of-type {
+        margin-top: 1.25rem;
+        border-top: 1px solid var(--edge);
+    }
+    & .task summary {
+        list-style: none;
+        display: grid;
+        grid-template-columns: 4rem 1fr 1fr auto;
+        align-items: center;
+        gap: 0.25rem 1rem;
+        padding: 1.15rem 0;
+    }
+    & .task summary::-webkit-details-marker {
+        display: none;
+    }
+    & .task summary > :first-child,
+    & .task svg,
+    & .task summary:hover strong {
+        color: var(--gold);
+    }
+    & .task[open] svg {
+        transform: rotate(90deg);
+    }
+    & .task strong {
+        font-size: 1.1rem;
+        font-weight: 550;
+    }
+    & .objective {
+        color: var(--muted);
+    }
+    & .task > div {
+        padding: 0 0 1.3rem 5rem;
+    }
+    & footer {
+        padding-block: 2rem;
+    }
+    & .map-viewer {
+        margin: auto;
+        width: fit-content;
+        max-width: 94vw;
+        max-height: 94svh;
+        color: var(--paper);
+        background: #101317;
+        border: 1px solid var(--edge);
+    }
+    & .map-viewer::backdrop {
+        background: #050506ea;
+    }
+    & .map-viewer header {
+        display: flex;
+        gap: 1rem;
+        justify-content: space-between;
+        align-items: center;
+        min-height: 68px;
+        padding: 0.7rem 1.15rem;
+    }
+    & .map-viewer :is(img, video) {
+        max-height: calc(94svh - 70px);
+        max-width: min(93vw, 1400px);
+        margin-inline: auto;
+        object-fit: contain;
+    }
+    & .map-viewer video {
+        width: min(93vw, 1280px);
+        aspect-ratio: 16/9;
+        background: black;
+    }
+    & .map-viewer img {
+        min-width: min(76vw, 610px);
+    }
+}
+html:has(.map-viewer[open]) {
+    overflow: hidden;
+}
+
+@media (width <= 1000px) {
+    .field-guide {
+        & .field-wrap {
+            width: 92%;
+        }
+        & .field-mast .field-wrap {
+            min-height: 66px;
+        }
+        & .panorama p {
+            width: min(52%, 430px);
+        }
+        & .panorama .field-wrap {
+            min-height: 400px;
+        }
+        & .route-layout {
+            grid-template-columns: 1fr 1.07fr;
+        }
+        & .location-nav {
+            margin-top: 0.7rem;
+        }
+        & .eyebrow {
+            font-size: 0.72rem;
+            letter-spacing: 0.12em;
+        }
+        & .bestiary h3 {
+            font-size: 1.75rem;
+        }
+        & .battle-layout {
+            grid-template-columns: 0.88fr 1fr;
+        }
+    }
+}
+
+@media (width <= 760px) {
+    .field-guide {
+        & .field-wrap {
+            width: min(90%, 580px);
+        }
+        & .field-mast .field-wrap {
+            flex-wrap: wrap;
+            gap: 0;
+            padding-top: 0.85rem;
+        }
+        & .field-brand {
+            font-size: 1.2rem;
+        }
+        & .field-brand svg {
+            width: 25px;
+            height: 30px;
+        }
+        & nav {
+            width: 100%;
+            order: 1;
+            justify-content: space-between;
+            gap: 0.35rem;
+            font-size: 0.88rem;
+        }
+        & nav a {
+            min-height: 48px;
+        }
+        & .panorama {
+            background: #0f0e12;
+        }
+        & .panorama .field-wrap {
+            min-height: 0;
+            padding-block: min(52vw, 305px) 2.1rem;
+            gap: 0.78rem;
+        }
+        & .panorama-art,
+        & .panorama::before {
+            height: min(72vw, 420px);
+            object-position: 89% 49%;
+        }
+        & .panorama::before {
+            background: linear-gradient(0deg, #0f0e12, #0f0e12e0 13%, transparent 44%);
+        }
+        & h1 {
+            font-size: clamp(2.85rem, 10vw, 4.5rem);
+        }
+        & .panorama p {
+            width: 100%;
+        }
+        & .guide-actions {
+            gap: 0.55rem;
+            margin-top: 0.55rem;
+        }
+        & .guide-actions > * {
+            padding-inline: 0.8rem;
+            font-size: 0.9rem;
+            gap: 0.42rem;
+        }
+        & .field-heading {
+            gap: 0.7rem;
+        }
+        & .field-heading .text-action {
+            font-size: 0.83rem;
+            gap: 0.35rem;
+        }
+        & .route-layout,
+        & .battle-layout,
+        & .bestiary {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 1.4rem;
+        }
+        & .terrain {
+            width: min(100%, 475px);
+            justify-self: center;
+        }
+        & .pin {
+            width: clamp(24px, 7.8%, 39px);
+        }
+        & .bestiary article {
+            display: grid;
+            grid-template-columns: 34% 1fr;
+            align-items: center;
+            padding: 0;
+            gap: 1rem;
+        }
+        & .bestiary article + article {
+            border-top: 1px solid var(--edge);
+            padding-top: 1.4rem;
+            border-left: none;
+        }
+        & .bestiary button {
+            height: min(42vw, 210px);
+            margin: 0;
+        }
+        & .bestiary p {
+            font-size: 0.92rem;
+            line-height: 1.48;
+        }
+        & .task summary {
+            grid-template-columns: 3rem 1fr auto;
+            gap: 0.3rem 0.62rem;
+        }
+        & .task .objective {
+            grid-column: 2;
+            font-size: 0.95rem;
+        }
+        & .task svg {
+            grid-column: 3;
+            grid-row: 1 / 3;
+        }
+        & .task > div {
+            padding-left: 3.62rem;
+        }
+        & .map-viewer button {
+            flex: none;
+        }
+    }
+}
+@media (width <= 455px) {
+    .field-guide {
+        & .field-heading {
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 0.4rem;
+        }
+        & .field-heading::after,
+        & .tour-button span {
+            display: none;
+        }
+        & .field-heading h2 {
+            font-size: 2.13rem;
+        }
+        & .guide-actions > * {
+            font-size: 0.86rem;
+            padding-inline: 0.74rem;
+        }
+        & .phases h3 {
+            font-size: 1.78rem;
+        }
+    }
+}

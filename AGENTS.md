@@ -2,6 +2,8 @@
 
 Read `ARCHITECTURE.md` before making structural changes and keep it updated when adding crates, tables, routes, or completing milestones.
 
+When the user says “the wiki”, they mean the player-facing site in `crates/control-plane`. Update the relevant Inertia pages there and keep gameplay facts tied to the game catalog.
+
 ## Workspace Overview
 
 - `crates/rpg-core` — Shared pure-Rust RPG domain schemas, deterministic stat formulas, equipment/trade/profession validators, network protocol (`ClientIntent` / `ServerSnapshot`), and TOML `GameRegistry`.
@@ -42,8 +44,15 @@ This repo lives at `/home/ltroya/Servers/black-road-rpg` on a shared Docker + Tr
   curl -sI https://blackroad.brokenbutfine.xyz/
   ```
 
+## Combat effects
+
+- Read the [VFX guide](assets/vfx/README.md) before changing a skill, trail, projectile or warning. Start with the existing hooks, meshes, sockets and contact cues. Keep server results authoritative and boss warnings independent of cosmetic toggles.
+- Rebuild the shared art with `python3 assets/vfx/bake.py` and verify with `--check`. Check both forms in the Heroes viewer and at gameplay zoom in the exported playground.
+
 ## 3D Characters (Blender)
 
-- Read `assets/characters/README.md` first. New characters = copy `assets/characters/_template/` and write only `character.py` (palette, unique geometry, sockets, optional signature animations). Rig, skinning, default animations, renders and `.glb` export come from `assets/characters/_kit/brkit.py`.
-- Never write a new standalone 1,000+ line `build_<name>.py`. If something is missing from the kit, add it to `brkit.py` once.
+- Read the [character kit guide](assets/characters/README.md) first. Identify the closest body, rig, gear and clips before generating anything. Inherit an existing definition for variants. For a new character copy `assets/characters/_template/` and put its unique geometry, palette, sockets and signature actions in `character.py`.
+- Preserve editable bind meshes, textures and source motion for offline builds. Check the [generation cost](assets/characters/README.md#before-spending-credits) for the missing work. Verify Unlimited on the exact website job and check automated jobs separately.
+- Use `assets/characters/_kit/brkit.py` for shared rigging, skinning, default actions, rendering and GLB export. Never write a new standalone 1,000+ line `build_<name>.py`. If something is missing from the kit, add it to `brkit.py` once.
 - Iterate with `--quick` (single 512px front render, ~4 s); run the full build only when the shape is approved.
+- Treat combo videos as choreography references. Author each basic attack for one server event and check contact, recovery and movement at [different attack speeds](assets/characters/README.md#basic-attacks-at-different-speeds) from the game camera. Verify both forms after shared changes.

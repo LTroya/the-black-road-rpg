@@ -5,7 +5,8 @@ The repo build reads `data/*.toml` directly; an exported build has no `../data`,
 packs files it can load as resources, so the class list ships as JSON. Generated, not committed.
 
 `obstacles.json` holds every zone's expanded server obstacles (`rpg_core::navigation`, via the
-`zone_obstacles` example) for the offline sandbox; live servers send them in `Welcome`.
+`zone_obstacles` example) for the offline sandbox. `zones.json` contains local map names,
+bounds, stops and waypoints. Live servers send these details in `Welcome`.
 """
 import json
 import pathlib
@@ -46,8 +47,12 @@ for chapter in json.loads((art / "catalog.json").read_text()):
     roster.append({
         "id": hero["id"], "label": chapter["label"], "slug": chapter["slug"],
         "role": hero["role"], "aliases": chapter.get("aliases", []),
+        "hero_name": chapter["forms"]["hero"]["name"],
+        "evolution_name": chapter["forms"]["evolution"]["name"],
     })
-    shutil.copyfile(art / chapter["rig"] / "hero-portrait.webp", images / (hero["id"] + ".webp"))
+    for form, suffix in (("hero", ""), ("evolution", "_evolution")):
+        portrait = art / chapter["rig"] / f"{form}-portrait.webp"
+        shutil.copyfile(portrait, images / f"{hero['id']}{suffix}.webp")
 
 spells = {}
 catalog = tomllib.loads((ROOT / "data" / "abilities.toml").read_text())
@@ -62,7 +67,14 @@ for ability in catalog["abilities"]:
         "targets_fallen": any(e["type"] == "resurrect" for e in ability["effects"]),
     }
 (OUT / "playground.json").write_text(json.dumps({"roster": roster, "spells": spells}, indent=2) + "\n")
-print(f"baked {len(roster)} portraits and {len(spells)} skills for the playground")
+print(f"baked {len(roster)} hero pairs and {len(spells)} skills for the playground")
+
+# Keep offline bounds and interaction markers in lockstep with the live Welcome.
+catalog_zones = tomllib.loads((ROOT / "data" / "zones.toml").read_text())["zones"]
+fields = ("display_name", "half_extent", "sites", "waypoint_pos", "is_safe_town",
+          "recommended_level_min", "recommended_level_max")
+layout = {zone["id"]: {key: zone[key] for key in fields if key in zone} for zone in catalog_zones}
+(OUT / "zones.json").write_text(json.dumps(layout, indent=2) + "\n")
 
 obstacles = subprocess.run(
     ["mise", "exec", "--", "cargo", "run", "-q", "-p", "rpg-core", "--example", "zone_obstacles"],

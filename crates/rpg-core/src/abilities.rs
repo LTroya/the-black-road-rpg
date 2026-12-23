@@ -219,6 +219,10 @@ pub struct AbilityDef {
     pub threat_multiplier: f32,
     #[serde(default)]
     pub effects: Vec<SkillEffect>,
+    /// A ground spell can also heal living heroes inside the same footprint.
+    /// Its ordinary effects and synergies still apply exclusively to enemies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ally_heal: Option<ScalingFormula>,
     #[serde(default)]
     pub synergies: Vec<SynergyTrigger>,
     #[serde(default)]

@@ -24,7 +24,12 @@ test('every gallery entry has a unique link, three complete designs, portraits a
     for (const slug of slugs) assert.match(slug, /^[a-z0-9-]+$/);
     assert.equal(new Set(chapters.map(({ rig }) => rig)).size, chapters.length);
     checkImage('courtyard', 'codex');
-    for (const { rig, forms } of chapters) {
+    for (const { rig, forms, framing, attacks } of chapters) {
+        assert.ok(framing.height > 0 && framing.front > 0 && framing.side >= framing.front, rig);
+        assert.ok(
+            Object.values(attacks).every(({ name, note }) => name && note),
+            rig,
+        );
         checkImage(`${rig}/lineup`, 'codex');
         for (const key of ['hero', 'boss', 'evolution']) {
             const { name, summary, subject, detail, focus } = forms[key];
@@ -48,6 +53,46 @@ test('Vite publishes the ability icons and separate current and deprecated galle
     const archive = manifest['resources/js/pages/DeprecatedHeroes.tsx'];
     assert.ok(gallery && archive);
     assert.notEqual(gallery.file, archive.file);
+});
+
+test('the current gallery loads the renderer on demand and ships only playable rigs', () => {
+    const gallery = manifest['resources/js/pages/Heroes.tsx'];
+    assert.ok(gallery.dynamicImports.includes('resources/js/codex/previewScene.ts'));
+    const models = Object.keys(manifest).filter(
+        (name) => name.endsWith('.glb') && gallery.assets.includes(manifest[name].file),
+    );
+    const expected = chapters.flatMap(({ rig }) =>
+        [rig, `${rig}_evolution`].map((id) => `../../client-godot/assets/models/characters/${id}.glb`),
+    );
+    assert.deepEqual(models.sort(), expected.sort());
+    for (const source of models) {
+        const entry = manifest[source];
+        assert.ok(read(`public/build/${entry.file}`).equals(read(source)), `Outdated animation export: ${source}`);
+    }
+});
+
+test('the animation dialog loads one matching spell library for all playable forms', () => {
+    const source = '../../client-godot/assets/vfx/hero_effects.bin';
+    const binary = read(source);
+    const entry = manifest[source].file;
+    const catalog = JSON.parse(read('../../client-godot/assets/vfx/hero_effects.json').toString());
+    assert.ok(read(`public/build/${entry}`).equals(binary));
+    assert.ok(manifest['resources/js/codex/previewScene.ts'].assets.includes(entry));
+    assert.ok(!manifest['resources/js/pages/Heroes.tsx'].assets.includes(entry));
+    assert.equal(catalog.version, 1);
+    assert.equal(Object.keys(catalog.effects).length, chapters.length * 4);
+    let cursor = 0;
+    for (const { offset, vertices, indices, duration } of catalog.meshes) {
+        assert.equal(cursor, offset);
+        assert.ok(vertices > 0 && indices > 0 && indices % 3 === 0 && duration > 0);
+        cursor += vertices * 56;
+        for (let i = 0; i < indices; i++, cursor += 4) assert.ok(binary.readUInt32LE(cursor) < vertices);
+    }
+    assert.equal(cursor, binary.length);
+    for (const { layers, windup } of Object.values(catalog.effects)) {
+        assert.ok(Object.keys(layers).length);
+        for (const index of [...Object.values(layers), ...Object.values(windup)]) assert.ok(catalog.meshes[index]);
+    }
 });
 
 test('Vite ships both editions of every hero and their direction sheets', () => {

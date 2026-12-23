@@ -22,7 +22,7 @@ use rpg_core::casting::{advance_periodic, tick_statuses, CastError};
 use rpg_core::combat::{auto_attack_interval_secs, auto_attack_raw_damage, DamageRequest};
 use rpg_core::consumables::{ConsumableError, consumable_belt};
 use rpg_core::ids::{CharacterId, ClassId, EntityId, LobbyId, ZoneId};
-use rpg_core::navigation::{ARENA_HALF_EXTENT, NavMap};
+use rpg_core::navigation::NavMap;
 use rpg_core::protocol::{
     ClientIntent, CombatEvent, EntityDescriptor, ItemCount, PlaygroundView, ServerSnapshot, Vec2,
 };
@@ -30,7 +30,7 @@ use rpg_core::quests::QuestProgress;
 use rpg_core::registry::GameRegistry;
 use rpg_core::stats::StatAllocationError;
 use rpg_core::stats::{PrimaryStats, StatModifier};
-use rpg_core::world::{AwakenError, LobbyConfig, TravelError};
+use rpg_core::world::{AwakenError, LobbyConfig, TownService, TravelError, ZoneDef};
 use thiserror::Error;
 
 use self::ai::SpawnSlot;
@@ -39,8 +39,6 @@ use self::prng::RoomRng;
 
 pub use self::loot::PersonalLoot;
 
-/// Walkable square half-extent (`[-40, 40]` on X and Z); scenery inside it comes from the zone.
-pub const DEFAULT_ARENA_HALF_EXTENT: f32 = ARENA_HALF_EXTENT;
 const PLAYER_SPAWN_RING_RADIUS: f32 = 2.5;
 const DUMMY_DEFAULT_POS: Vec2 = Vec2::new(6.0, 0.0);
 const POSITION_EPSILON: f32 = 1e-4;
@@ -178,13 +176,27 @@ impl RoomSim {
         registry: Arc<GameRegistry>,
         rng_seed: u64,
     ) -> Result<Self, SimError> {
+        Self::open_zone(room_id, zone_id, config, registry, rng_seed, Some(DUMMY_DEFAULT_POS))
+    }
+
+    pub(crate) fn open_zone(
+        room_id: LobbyId,
+        zone_id: ZoneId,
+        config: LobbyConfig,
+        registry: Arc<GameRegistry>,
+        rng_seed: u64,
+        training_dummy: Option<Vec2>,
+    ) -> Result<Self, SimError> {
         let Some(zone) = registry.zones.get(&zone_id) else {
             return Err(SimError::UnknownZone(zone_id));
         };
         let nav = NavMap::for_zone(zone);
+        let training_dummy = training_yard(zone).or(training_dummy);
 
         let mut sim = Self::empty(room_id, zone_id, config, registry, rng_seed, nav);
-        sim.spawn_training_dummy("Training Dummy".into(), DUMMY_DEFAULT_POS);
+        if let Some(pos) = training_dummy {
+            sim.spawn_training_dummy("Training Dummy".into(), pos);
+        }
         sim.populate_zone_spawns();
         sim.pending_spawned.clear();
         Ok(sim)
@@ -313,7 +325,13 @@ impl RoomSim {
         let clean_name = sanitize_display_name(&display_name, id);
         let mut player =
             SimEntity::new_player(id, clean_name, &class_def, level, spawn_pos, &self.registry);
-        player.facing_radians = spawn_pos.facing_angle_to(DUMMY_DEFAULT_POS);
+        let facing = self
+            .registry
+            .zones
+            .get(&self.zone_id)
+            .and_then(training_yard)
+            .unwrap_or(DUMMY_DEFAULT_POS);
+        player.facing_radians = spawn_pos.facing_angle_to(facing);
         if let Some(xp) = xp {
             player.set_total_xp(xp);
         }
@@ -597,7 +615,9 @@ impl RoomSim {
                 };
                 let in_sight = self.nav.line_of_sight(actor_pos, target_pos);
 
-                if dist > attack_range || !in_sight {
+                // The final fractional step may round back to the same world position.
+                // Use the movement tolerance here too so the chase can finish.
+                if dist > attack_range + POSITION_EPSILON || !in_sight {
                     // Chase around scenery until in range and in sight. A straight approach stops
                     // exactly at attack_range to prevent overshoot jitter.
                     let max_step = attacker_stats.move_speed * dt;
@@ -775,6 +795,13 @@ impl RoomSim {
     }
 }
 
+fn training_yard(zone: &ZoneDef) -> Option<Vec2> {
+    zone.sites
+        .iter()
+        .find(|s| s.service == TownService::Training)
+        .map(|s| s.pos)
+}
+
 fn sanitize_display_name(raw: &str, id: EntityId) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -880,6 +907,25 @@ mod tests {
         );
         assert!(hero.resource > 0.0, "auto-attacks should build Rage");
         assert!(dummy.hp < dummy.stats.max_hp, "dummy should take damage");
+    }
+
+    #[test]
+    fn melee_attack_starts_when_the_final_chase_step_rounds_to_the_range_boundary() {
+        let mut sim = new_test_room(LobbyConfig::default(), 11);
+        let target = sim.spawn_training_dummy("Range marker".into(), Vec2::new(0.0, 30.0));
+        let hero = sim.spawn_player("Jackal".into(), &ClassId::from("assassin"), 10).unwrap();
+        sim.entities.get_mut(&hero.id).unwrap().pos = Vec2::new(0.0, 22.0);
+        sim.apply_intent(hero.id, ClientIntent::AttackEntity { target: target.id }).unwrap();
+        for _ in 0..60 {
+            sim.step(DT_30HZ);
+        }
+        let hero = sim.entity(hero.id).unwrap();
+        let gap = hero.pos.distance_to(target.pos);
+        assert!(gap <= hero.attack_range + POSITION_EPSILON);
+        assert!(
+            sim.entity(target.id).unwrap().hp < target.hp,
+            "the hero stopped {gap} m away with a {} m reach but never attacked", hero.attack_range
+        );
     }
 
     #[test]
@@ -1001,10 +1047,8 @@ mod tests {
         )
         .unwrap();
         let target = sim.entity(hero.id).unwrap().move_target.unwrap();
-        assert_eq!(
-            target,
-            Vec2::new(DEFAULT_ARENA_HALF_EXTENT, -DEFAULT_ARENA_HALF_EXTENT)
-        );
+        let limit = sim.nav().half_extent();
+        assert_eq!(target, Vec2::new(limit, -limit));
     }
 
     #[test]
@@ -1014,7 +1058,7 @@ mod tests {
         let hero = sim
             .spawn_player("Leonidas".into(), &ClassId::from("spartan_warlord"), 1)
             .unwrap();
-        // Straight west runs into the courtyard's west wall (x = -12, z -11..11).
+        // Straight west runs into the courtyard's west wall (x = -12).
         let dest = Vec2::new(-16.0, 0.0);
         assert!(!sim.nav().segment_clear(Vec2::ZERO, dest));
         sim.apply_intent(hero.id, ClientIntent::MoveTo { pos: dest })

@@ -13,12 +13,23 @@
     <canvas id="canvas" tabindex="0" aria-label="Combat playground" oncontextmenu="event.preventDefault()"></canvas>
     <script src="$GODOT_URL"></script>
     <script>
-        const hero = new URLSearchParams(location.search).get('class') || '';
+        const query = new URLSearchParams(location.search);
+        const hero = query.get('class') || '';
+        const slug = query.get('map') || '';
+        const map = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ? slug : '';
+        const level = query.get('level') || '';
         const notify = (action, value = '') => parent.postMessage('black-road:' + action + ':' + value, location.origin);
         async function play() {
             if (parent === window) {
-                location.replace('/playground?class=' + encodeURIComponent(hero));
+                const path = map ? '/maps/' + map + '/play' : '/playground';
+                const params = new URLSearchParams({ class: hero });
+                if (map && level) params.set('level', level);
+                location.replace(path + '?' + params);
                 return;
+            }
+            if (map) {
+                document.title = 'Black Road · Solo map';
+                document.getElementById('canvas').setAttribute('aria-label', 'Black Road solo map');
             }
             if (Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED }).length) {
                 notify('error', 'unsupported');
@@ -26,8 +37,9 @@
             }
             const config = $GODOT_CONFIG;
             const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-            config.args = ['--', '--playground', '--ws=' + scheme + '//' + location.host + '/ws'];
+            config.args = ['--', map ? '--map=' + map : '--playground', '--ws=' + scheme + '//' + location.host + '/ws'];
             if (/^[a-z0-9_-]+$/.test(hero)) config.args.push('--class=' + hero);
+            if (map && /^[0-9]{1,3}$/.test(level)) config.args.push('--level=' + level);
             const engine = new Engine(config);
             await engine.startGame({
                 onProgress(current, total) {
